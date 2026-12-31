@@ -63,10 +63,7 @@ impl Fixture {
         fs::write(project.join("data"), "original").unwrap();
         let commit = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
         let store = Store::open(&state.join("core.db")).unwrap();
-        let conversation = store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = store.test_conversation(&project).id;
         let specs: Vec<Value> = (1..=tasks)
             .map(|number| {
                 let depends: &[&str] = if number == 2 { &["t1"] } else { &[] };

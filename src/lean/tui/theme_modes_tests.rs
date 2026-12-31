@@ -1,5 +1,6 @@
 //! Owner-level regressions through App::draw; each environment runs in a fresh process.
 use super::*;
+use crate::lean::tui::tests::{key_ctrl, key_press};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
 use serde_json::json;
@@ -785,7 +786,7 @@ fn compact_statuses() {
                 seen_end = true;
                 break;
             }
-            app.key(event::KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+            app.key(key_press(KeyCode::PageDown));
         }
         assert!(seen_end, "{size:?}: error tail inaccessible");
         assert!(
@@ -793,10 +794,10 @@ fn compact_statuses() {
             "{size:?}: skipped visual error rows"
         );
         for _ in 0..expected.len() {
-            app.key(event::KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+            app.key(key_press(KeyCode::PageUp));
         }
         assert!(text(&draw(&mut app, size)).contains("BEGIN"));
-        app.key(event::KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::PageUp));
         let editor = app.flow_editor.as_ref().unwrap();
         assert_eq!(editor.error.as_deref(), Some(error.as_str()));
         assert_eq!(editor.title_input.text, title);
@@ -804,26 +805,23 @@ fn compact_statuses() {
         let buffer = draw(&mut app, size);
         assert!(text(&buffer).contains("Title:") || text(&buffer).contains("Title:"));
         for _ in 0..8 {
-            app.key(event::KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+            app.key(key_press(KeyCode::Tab));
         }
         assert_eq!(app.flow_editor.as_ref().unwrap().field, 8);
-        app.key(event::KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char(' ')));
         assert!(app.flow_editor.as_ref().unwrap().request_ai_review);
         let editor = app.flow_editor.as_ref().unwrap();
         assert!(editor.build_revision(&app.view).unwrap().1);
         let title = editor.title_input.text.clone();
         app.flow_editor.as_mut().unwrap().title_input = InputBuffer::new();
-        app.key(event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Enter));
         assert!(app.flow_editor.as_ref().unwrap().error.is_some());
         assert!(!app.flow_editor.as_ref().unwrap().sending);
         app.flow_editor.as_mut().unwrap().title_input = InputBuffer::with_text(title);
-        app.key(event::KeyEvent::new(
-            KeyCode::Char('s'),
-            KeyModifiers::CONTROL,
-        ));
+        app.key(key_ctrl('s'));
         assert!(app.flow_editor.as_ref().unwrap().sending);
         assert!(text(&draw(&mut app, size)).contains("Saving"));
-        app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Esc));
         assert!(app.flow_editor.is_none());
         app.plan_history = Some(planhistory::Browser::new());
         let buffer = draw(&mut app, size);
@@ -846,7 +844,7 @@ fn compact_statuses() {
             "{size:?}: {}",
             text(&buffer)
         );
-        app.key(event::KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char('[')));
         let browser = app.plan_history.as_ref().unwrap();
         assert!(browser.loading);
         assert_eq!(browser.offset, 1);
@@ -855,10 +853,10 @@ fn compact_statuses() {
         if size.0 >= 80 {
             assert!(text(&buffer).contains("Original plan"));
         }
-        app.key(event::KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char('[')));
         assert_eq!(app.plan_history.as_ref().unwrap().offset, 1);
-        app.key(event::KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
-        app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::PageDown));
+        app.key(key_press(KeyCode::Esc));
         assert!(app.plan_history.is_none());
         assert_eq!(app.input.text, "Zażółć 👩‍💻 e\u{301}");
         assert_eq!(app.view.tasks.len(), 2);

@@ -5,7 +5,7 @@ mod plan_pages;
 
 impl Store {
     pub fn turn_final_answer(&self, conversation: &str, turn: &str) -> Result<Option<String>> {
-        let encoded:Option<String>=self.db().query_row("SELECT payload FROM events WHERE conversation_id=?1 AND turn_id=?2 AND kind='agent_final' ORDER BY seq DESC LIMIT 1",params![conversation,turn],|row|row.get(0)).optional()?;
+        let encoded:Option<String>=self.db().query_value("SELECT payload FROM events WHERE conversation_id=?1 AND turn_id=?2 AND kind='agent_final' ORDER BY seq DESC LIMIT 1",params![conversation,turn]).optional()?;
         encoded
             .map(|encoded| {
                 self.hydrate_event_payload("agent_final", &encoded)
@@ -60,10 +60,9 @@ impl Store {
         event: u64,
         offset: u64,
     ) -> Result<crate::lean::content::Chunk> {
-        let encoded: String = self.db().query_row(
+        let encoded: String = self.db().query_value(
             "SELECT payload FROM events WHERE conversation_id=?1 AND seq=?2 AND kind='code_review'",
             params![conversation, event as i64],
-            |row| row.get(0),
         )?;
         let payload: Value = serde_json::from_str(&encoded)?;
         let selection = &payload["selected_risks"];
@@ -108,9 +107,8 @@ impl Store {
             matches!(field, "text" | "delta"),
             "invalid session content field",
         )?;
-        let encoded: String = self.db().query_row(
-            "SELECT payload FROM events WHERE conversation_id=?1 AND seq=?2 AND kind IN ('agent','agent_final')",
-            params![conversation, event as i64], |row| row.get(0))?;
+        let encoded: String = self.db().query_value("SELECT payload FROM events WHERE conversation_id=?1 AND seq=?2 AND kind IN ('agent','agent_final')",
+            params![conversation, event as i64])?;
         let payload: Value = serde_json::from_str(&encoded)?;
         let reference = payload[field]
             .get("session_content")
@@ -125,11 +123,10 @@ impl Store {
         // specs. Preserve the same first-in-plan resolution as plan().
         let id: Option<String> = self
             .db()
-            .query_row(
+            .query_value(
                 "SELECT id FROM tasks WHERE plan_id=?1 AND (id=?2 OR json_extract(spec, '$.id')=?2)
              ORDER BY (id=?2) DESC,(status='superseded') ASC,position LIMIT 1",
                 params![plan_id, task_id],
-                |row| row.get(0),
             )
             .optional()?;
         id.map(|id| self.task_by_id(&id))
@@ -171,39 +168,36 @@ impl Store {
     }
 
     fn identifiers(&self, query: &str, conversation: Option<&str>) -> Result<Vec<String>> {
-        query_column(&self.db(), query, [conversation])
+        self.db().query_column(query, [conversation])
     }
 
     /// Older plans can have task rows without a separate plan record.
     pub fn plan_belongs_to_conversation(&self, conversation: &str, plan_id: &str) -> Result<bool> {
-        Ok(self.db().query_row(
+        Ok(self.db().query_value(
             "SELECT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1 AND conversation_id=?2)
                  OR EXISTS(SELECT 1 FROM plans WHERE id=?1 AND conversation_id=?2)",
             params![plan_id, conversation],
-            |row| row.get(0),
         )?)
     }
 
     pub fn plan_conversation(&self, plan_id: &str) -> Result<String> {
         self.db()
-            .query_row(
+            .query_value::<Option<String>>(
                 "SELECT COALESCE(
                 (SELECT conversation_id FROM tasks WHERE plan_id=?1 LIMIT 1),
                 (SELECT conversation_id FROM plans WHERE id=?1 LIMIT 1)
             )",
                 [plan_id],
-                |row| row.get::<_, Option<String>>(0),
             )?
             .ok_or_else(|| Error::Invalid(format!("no plan {plan_id} found")))
     }
 
     /// Checks if a task belongs to a plan (by UUID or spec id).
     pub fn task_in_plan(&self, plan_id: &str, task_id: &str) -> Result<bool> {
-        Ok(self.db().query_row(
+        Ok(self.db().query_value(
             "SELECT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1
                 AND (id=?2 OR json_extract(spec, '$.id')=?2))",
             params![plan_id, task_id],
-            |row| row.get(0),
         )?)
     }
 

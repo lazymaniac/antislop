@@ -21,7 +21,7 @@ impl Store {
             .query_row(
                 "SELECT kind,result FROM request_operations WHERE conversation_id=?1 AND operation_id=?2",
                 params![conversation, operation_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.try_into(),
             )
             .optional()?;
         if let Some((saved_kind, result)) = saved {

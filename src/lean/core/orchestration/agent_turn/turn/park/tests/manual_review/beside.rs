@@ -51,7 +51,7 @@ fn deliver_artifact(manual: &Manual) {
 }
 
 fn deliver(core: &Core, project: &Path) {
-    let conversation = new_conversation(core, project);
+    let conversation = core.store.test_conversation(project).id;
     let value = json!({"id":"report","title":"Report","goal":"Write report",
         "kind":"analysis","change_kind":"artifact","delivery":"untracked",
         "outputs":["delivered.md"],"acceptance_criteria":[{"id":"C1","text":"Written"}]});

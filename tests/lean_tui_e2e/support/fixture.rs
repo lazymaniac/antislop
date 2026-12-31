@@ -5,7 +5,7 @@ use antislop::{
     lean::{
         Core,
         content::Content,
-        daemon::{Client, ControlRequest, Request, private_directory, socket},
+        daemon::{Client, private_directory, socket},
         store::Store,
     },
 };
@@ -14,7 +14,7 @@ use rusqlite::{Connection, OpenFlags};
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 pub(super) const BIN: &str = env!("CARGO_BIN_EXE_antislop");
@@ -163,41 +163,13 @@ impl Fixture {
     }
 
     fn start_daemon(&mut self) {
-        let log = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.directory.path().join("daemon.log"))
-            .unwrap();
-        let mut command = Command::new(BIN);
-        command
-            .arg("__core")
-            .arg(&self.project)
-            .arg(self.project.join("antislop.toml"))
-            .arg(&self.state)
-            .current_dir(&self.project)
-            .stdin(Stdio::null())
-            .stdout(log.try_clone().unwrap())
-            .stderr(log);
-        for (key, value) in self.environment() {
-            command.env(key, value);
-        }
-        for key in REMOVED_ENV {
-            command.env_remove(key);
-        }
-        self.daemon = Some(common::ChildGuard::new(command.spawn().unwrap()));
-        common::wait_until(
-            "foreground fixture daemon readiness (see daemon.log)",
-            || {
-                let child = self.daemon.as_mut().unwrap();
-                assert!(
-                    child.try_wait().unwrap().is_none(),
-                    "fixture daemon exited; see daemon.log"
-                );
-                let reply = self
-                    .client
-                    .call(&Request::Control(ControlRequest::Identity));
-                reply.is_ok()
-            },
+        let env = self.environment();
+        start_daemon(
+            &mut self.daemon,
+            &self.client,
+            &self.project,
+            env,
+            &self.directory.path().join("daemon.log"),
         );
     }
 
@@ -213,17 +185,12 @@ impl Fixture {
         keyboard: Keyboard,
         options: impl FnOnce(&mut CommandBuilder),
     ) -> Foreground {
-        let mut command = CommandBuilder::new(BIN);
-        command.cwd(&self.project);
-        command.args(["chat", "--state"]);
-        command.arg(&self.state);
-        command.args(["--conversation", &self.conversation]);
-        for (key, value) in self.environment() {
-            command.env(key, value);
-        }
-        for key in REMOVED_ENV {
-            command.env_remove(key);
-        }
+        let mut command = chat_command(
+            &self.project,
+            &self.state,
+            &self.conversation,
+            self.environment(),
+        );
         options(&mut command);
         self.launches += 1;
         let log = self
@@ -288,21 +255,8 @@ impl Fixture {
     }
 
     pub fn stop(&mut self) {
-        if let Some(mut daemon) = self.daemon.take() {
-            common::stop_daemon(&self.client);
-            daemon.stop();
-            assert!(
-                daemon.try_wait().unwrap().is_some(),
-                "daemon was not reaped"
-            );
-            assert!(!socket(&self.state).exists(), "owned socket remains");
-            common::daemon_lock_released_file(
-                &std::fs::OpenOptions::new()
-                    .write(true)
-                    .open(self.state.join("core.lock"))
-                    .unwrap(),
-            )
-            .unwrap();
+        if let Some(daemon) = self.daemon.take() {
+            stop_daemon(&self.client, daemon);
             self.assert_providers_reaped();
         }
     }
@@ -311,7 +265,7 @@ impl Fixture {
         assert_providers_reaped_in(self.directory.path());
     }
 
-    fn environment(&self) -> [(&'static str, PathBuf); 6] {
+    fn environment(&self) -> Environment {
         let root = self.directory.path();
         [
             ("ANTISLOP_STATE_ROOT", root.join("r")),
@@ -322,6 +276,74 @@ impl Fixture {
             ("LANG", "en_US.UTF-8".into()),
         ]
     }
+}
+
+pub(super) type Environment = [(&'static str, PathBuf); 6];
+
+pub(super) fn chat_command(
+    project: &Path,
+    state: &Path,
+    conversation: &str,
+    env: Environment,
+) -> CommandBuilder {
+    let mut command = CommandBuilder::new(BIN);
+    command.cwd(project);
+    command.args(["chat", "--state"]);
+    command.arg(state);
+    command.args(["--conversation", conversation]);
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    for key in REMOVED_ENV {
+        command.env_remove(key);
+    }
+    command
+}
+
+pub(super) fn start_daemon(
+    slot: &mut Option<common::ChildGuard>,
+    client: &Client,
+    project: &Path,
+    env: Environment,
+    log_path: &Path,
+) {
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)
+        .unwrap();
+    let mut command = common::daemon_command(
+        project,
+        &project.join("antislop.toml"),
+        client.state_dir(),
+        None,
+    );
+    command
+        .current_dir(project)
+        .stdout(log.try_clone().unwrap())
+        .stderr(log)
+        .envs(env);
+    for key in REMOVED_ENV {
+        command.env_remove(key);
+    }
+    let child = slot.insert(common::ChildGuard::new(command.spawn().unwrap()));
+    common::wait_for_daemon(child, client, Some(log_path));
+}
+
+pub(super) fn stop_daemon(client: &Client, mut daemon: common::ChildGuard) {
+    let state = client.state_dir();
+    common::stop_daemon(client);
+    daemon.stop();
+    assert!(
+        daemon.try_wait().unwrap().is_some(),
+        "daemon was not reaped: {state:?}"
+    );
+    assert!(!socket(state).exists(), "owned socket remains: {state:?}");
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .open(state.join("core.lock"))
+        .unwrap();
+    common::daemon_lock_released_file(&lock).unwrap();
 }
 
 /// A killed process may need a moment to go, longest on a busy machine.

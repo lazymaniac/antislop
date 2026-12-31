@@ -6,16 +6,13 @@ impl Store {
         turn: &str,
         session: &str,
     ) -> Result<()> {
-        let conflicting = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM run_contexts r JOIN turns t ON t.id=r.turn_id
+        let conflicting = tx.query_value::<bool>("SELECT EXISTS(SELECT 1 FROM run_contexts r JOIN turns t ON t.id=r.turn_id
                 WHERE t.id=?1 AND
                 ((t.provider='codex' AND r.provider_thread_id IS NOT NULL AND r.provider_thread_id!=?2)
                  OR (t.provider!='codex' AND r.provider_session_id IS NOT NULL AND r.provider_session_id!=?2)))
               OR EXISTS(SELECT 1 FROM turns t JOIN turn_submissions s ON s.turn_id=t.id
                 WHERE t.id=?1 AND t.session_id IS NOT NULL AND t.session_id!=?2)",
-            params![turn, session],
-            |row| row.get::<_, bool>(0),
-        )?;
+            params![turn, session])?;
         crate::require(
             !conflicting,
             "run is already bound to another provider session",

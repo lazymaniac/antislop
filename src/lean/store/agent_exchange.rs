@@ -17,10 +17,9 @@ impl Store {
         crate::require(question.len() <= 16384, "question exceeds 16 KiB")?;
         let mut db = self.db();
         let tx = db.transaction()?;
-        let owns: bool = tx.query_row(
+        let owns: bool = tx.query_value(
             "SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1 AND conversation_id=?2)",
             params![turn, conversation],
-            |r| r.get(0),
         )?;
         crate::require(owns, "question turn belongs to another conversation")?;
         if let Some(id) = previous_question(&tx, turn, key, question)? {
@@ -35,12 +34,8 @@ impl Store {
     /// The first question asked in `turn` that still waits for an answer.
     pub(in crate::lean) fn open_question_of_turn(&self, turn: &str) -> Result<Option<String>> {
         Ok(self
-            .db()
-            .query_row(
-                "SELECT id FROM agent_questions WHERE turn_id=?1 AND state IN ('pending','awaiting_user') ORDER BY rowid LIMIT 1",
-                [turn],
-                |r| r.get(0),
-            )
+            .db().query_value("SELECT id FROM agent_questions WHERE turn_id=?1 AND state IN ('pending','awaiting_user') ORDER BY rowid LIMIT 1",
+                [turn])
             .optional()?)
     }
 
@@ -54,12 +49,12 @@ impl Store {
         let (owner, state, answer): (String, String, Option<String>) = db.query_row(
             "SELECT turn_id,state,answer FROM agent_questions WHERE conversation_id=?1 AND id=?2",
             params![conversation, request],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| r.try_into(),
         ).optional()?.ok_or_else(|| Error::Invalid("request: unknown question ID in this conversation; use the request ID the agent's question message names, not question text".into()))?;
         if let Some(current) = turn
             && current != owner
         {
-            let same: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM turns old JOIN turn_scopes os ON os.turn_id=old.id JOIN turn_inputs oi ON oi.turn_id=old.id JOIN turns cur ON cur.id=?2 JOIN turn_scopes cs ON cs.turn_id=cur.id JOIN turn_inputs ci ON ci.turn_id=cur.id WHERE old.id=?1 AND old.role=cur.role AND os.task_id=cs.task_id AND oi.generation=ci.generation)",params![owner,current],|r|r.get(0))?;
+            let same: bool = db.query_value("SELECT EXISTS(SELECT 1 FROM turns old JOIN turn_scopes os ON os.turn_id=old.id JOIN turn_inputs oi ON oi.turn_id=old.id JOIN turns cur ON cur.id=?2 JOIN turn_scopes cs ON cs.turn_id=cur.id JOIN turn_inputs ci ON ci.turn_id=cur.id WHERE old.id=?1 AND old.role=cur.role AND os.task_id=cs.task_id AND oi.generation=ci.generation)",params![owner,current])?;
             crate::require(
                 same,
                 "question belongs to another task, role or input version",
@@ -69,7 +64,7 @@ impl Store {
             .query_row(
                 "SELECT disposition,target,released FROM agent_answer_waits WHERE request=?1",
                 [request],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| r.try_into(),
             )
             .optional()?;
         let (disposition, target, released) =
@@ -105,10 +100,7 @@ impl Store {
         answer: &str,
     ) -> Result<Value> {
         crate::require(!answer.trim().is_empty(), "answer is required")?;
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        answer_question_tx(&tx, conversation, request, answer)?;
-        tx.commit()?;
+        self.transaction(|tx| answer_question_tx(tx, conversation, request, answer))?;
         Ok(serde_json::json!({"request":request,"state":"answered"}))
     }
 
@@ -139,7 +131,7 @@ impl Store {
                AND t.role=?4 AND t.id<>?5 AND t.status='done' AND json_extract(r.result,'$.type')='review'
              ORDER BY t.rowid DESC LIMIT 1",
             params![conversation,task.id,task.input_generation,format!("reviewer:{}",task.id),turn],
-            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
+            |row| row.try_into(),
         ).optional()?;
         previous
             .map(|(id, round, verdict)| Ok((id, round, serde_json::from_str(&verdict)?)))
@@ -161,12 +153,8 @@ impl Store {
         role: &str,
     ) -> Result<Option<super::super::turn_result::TurnResult>> {
         let encoded: Option<String> = self
-            .db()
-            .query_row(
-                "SELECT r.result FROM agent_results r JOIN turns t ON t.id=r.turn_id WHERE t.conversation_id=?1 AND t.role=?2 ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",
-                params![conversation, role],
-                |r| r.get(0),
-            )
+            .db().query_value("SELECT r.result FROM agent_results r JOIN turns t ON t.id=r.turn_id WHERE t.conversation_id=?1 AND t.role=?2 ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",
+                params![conversation, role])
             .optional()?;
         Ok(encoded
             .map(|encoded| serde_json::from_str(&encoded))
@@ -184,11 +172,7 @@ pub(super) fn invalidate_open_questions_tx(db: &Connection, turn: &str) -> Resul
 
 pub(super) fn turn_result_tx(db: &Connection, turn: &str) -> Result<Option<String>> {
     Ok(db
-        .query_row(
-            "SELECT result FROM agent_results WHERE turn_id=?1",
-            [turn],
-            |r| r.get(0),
-        )
+        .query_value("SELECT result FROM agent_results WHERE turn_id=?1", [turn])
         .optional()?)
 }
 
@@ -202,7 +186,7 @@ fn previous_question(
         .query_row(
             "SELECT id,question FROM agent_questions WHERE turn_id=?1 AND request_key=?2",
             params![turn, key],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     previous
@@ -217,11 +201,8 @@ fn previous_question(
 }
 
 fn ensure_question_capacity(tx: &rusqlite::Transaction<'_>, turn: &str) -> Result<()> {
-    let pending: i64 = tx.query_row(
-        "SELECT count(*) FROM agent_questions q JOIN turns old ON old.id=q.turn_id JOIN turns cur ON cur.id=?1 WHERE old.role=cur.role AND old.conversation_id=cur.conversation_id AND q.state IN ('pending','awaiting_user')",
-        [turn],
-        |row| row.get(0),
-    )?;
+    let pending: i64 = tx.query_value("SELECT count(*) FROM agent_questions q JOIN turns old ON old.id=q.turn_id JOIN turns cur ON cur.id=?1 WHERE old.role=cur.role AND old.conversation_id=cur.conversation_id AND q.state IN ('pending','awaiting_user')",
+        [turn])?;
     crate::require(
         pending < 8,
         "resolve an outstanding question before asking more (limit 8)",
@@ -236,9 +217,7 @@ fn insert_agent_question(
     question: &str,
 ) -> Result<String> {
     let id = crate::id();
-    let role: String = tx.query_row("SELECT role FROM turns WHERE id=?1", [turn], |row| {
-        row.get(0)
-    })?;
+    let role: String = tx.query_value("SELECT role FROM turns WHERE id=?1", [turn])?;
     tx.execute("INSERT INTO agent_questions(id,conversation_id,turn_id,request_key,question,state) VALUES(?1,?2,?3,?4,?5,'pending')", params![id,conversation,turn,key,question])?;
     let message = format!(
         "Agent question {id}, source {role}, turn {turn}: {question}\nAnswer with answer_agent, or hand it to the user with defer_to_user. An answer does not change the task contract or permissions."
@@ -282,7 +261,7 @@ fn question_answer(
     tx.query_row(
         "SELECT state,answer FROM agent_questions WHERE conversation_id=?1 AND id=?2",
         params![conversation, request],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| row.try_into(),
     ).optional()?.ok_or_else(|| Error::Invalid("request: unknown question ID in this conversation; use the request ID the agent's question message names".into()))
 }
 
@@ -307,8 +286,7 @@ impl Store {
         conversation: &str,
         plan: &str,
     ) -> Result<Vec<Value>> {
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             "SELECT q.id,q.state,q.question,t.id,json_extract(t.spec,'$.id')
              FROM agent_questions q JOIN turn_scopes s ON s.turn_id=q.turn_id
              JOIN tasks t ON t.id=s.task_id
@@ -335,7 +313,7 @@ impl Store {
         conversation: &str,
         turn: &str,
     ) -> Result<Vec<Value>> {
-        query_rows(&self.db(), "SELECT q.id,q.state,q.question,q.answer,
+        self.db().query_rows("SELECT q.id,q.state,q.question,q.answer,
             COALESCE((SELECT m.created_ms FROM messages m WHERE m.conversation_id=q.conversation_id AND m.author='runtime' AND instr(m.text,'Agent question '||q.id||',')=1 ORDER BY m.rowid LIMIT 1),t.started_ms),
             (SELECT e.created_ms FROM events e WHERE e.conversation_id=q.conversation_id AND e.kind='agent_question_answered' AND json_extract(e.payload,'$.request')=q.id ORDER BY e.seq DESC LIMIT 1)
             FROM agent_questions q JOIN turns t ON t.id=q.turn_id WHERE q.conversation_id=?1 AND q.turn_id=?2 ORDER BY q.rowid", params![conversation, turn], |r| {
@@ -348,9 +326,7 @@ impl Store {
     }
 
     pub(in crate::lean) fn local_questions(&self, turn: &str) -> Result<Vec<Value>> {
-        query_rows(
-            &self.db(),
-            "SELECT q.id,q.state,q.question,q.answer FROM agent_questions q JOIN turns old ON old.id=q.turn_id JOIN turn_scopes os ON os.turn_id=old.id JOIN turn_inputs oi ON oi.turn_id=old.id JOIN turns cur ON cur.id=?1 JOIN turn_scopes cs ON cs.turn_id=cur.id JOIN turn_inputs ci ON ci.turn_id=cur.id WHERE old.role=cur.role AND os.task_id=cs.task_id AND oi.generation=ci.generation ORDER BY (q.state IN ('pending','awaiting_user')) DESC,q.rowid DESC LIMIT 32",
+        self.db().query_rows("SELECT q.id,q.state,q.question,q.answer FROM agent_questions q JOIN turns old ON old.id=q.turn_id JOIN turn_scopes os ON os.turn_id=old.id JOIN turn_inputs oi ON oi.turn_id=old.id JOIN turns cur ON cur.id=?1 JOIN turn_scopes cs ON cs.turn_id=cur.id JOIN turn_inputs ci ON ci.turn_id=cur.id WHERE old.role=cur.role AND os.task_id=cs.task_id AND oi.generation=ci.generation ORDER BY (q.state IN ('pending','awaiting_user')) DESC,q.rowid DESC LIMIT 32",
             [turn],
             |r| {
                 Ok(
@@ -379,10 +355,9 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         let previous: Option<String> = tx
-            .query_row(
+            .query_value(
                 "SELECT state FROM agent_questions WHERE conversation_id=?1 AND id=?2",
                 params![conversation, request],
-                |row| row.get(0),
             )
             .optional()?;
         let changed = tx.execute("UPDATE agent_questions SET state='awaiting_user',answer=?3 WHERE conversation_id=?1 AND id=?2 AND state IN ('pending','awaiting_user')",params![conversation,request,explanation])?;
@@ -405,15 +380,14 @@ impl Store {
     ) -> Result<String> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        let question: String = tx.query_row("SELECT q.state FROM agent_questions q JOIN turn_scopes s ON s.turn_id=q.turn_id WHERE q.id=?1 AND s.task_id=?2",params![request,task.id],|r|r.get(0)).optional()?.ok_or_else(|| Error::Invalid("request: no question belongs to this task; use the request ID the agent's question message names".into()))?;
+        let question: String = tx.query_value("SELECT q.state FROM agent_questions q JOIN turn_scopes s ON s.turn_id=q.turn_id WHERE q.id=?1 AND s.task_id=?2",params![request,task.id]).optional()?.ok_or_else(|| Error::Invalid("request: no question belongs to this task; use the request ID the agent's question message names".into()))?;
         crate::require(
             matches!(question.as_str(), "pending" | "awaiting_user" | "answered"),
             "question was invalidated",
         )?;
-        let blocked: bool = tx.query_row(
+        let blocked: bool = tx.query_value(
             "SELECT EXISTS(SELECT 1 FROM agent_answer_waits WHERE request=?1 AND released=0)",
             [request],
-            |r| r.get(0),
         )?;
         let state = if question == "answered" && !blocked {
             "queued"

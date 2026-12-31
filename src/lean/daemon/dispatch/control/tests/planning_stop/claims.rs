@@ -8,8 +8,7 @@ use crate::lean::turn_result::TurnResult;
 
 fn turns(fixture: &Fixture) -> i64 {
     let db = fixture.core.store.db();
-    db.query_row("SELECT COUNT(*) FROM turns", [], |row| row.get(0))
-        .unwrap()
+    db.query_value("SELECT COUNT(*) FROM turns", []).unwrap()
 }
 
 fn running_roles(fixture: &Fixture) -> Vec<String> {
@@ -101,7 +100,7 @@ fn what_a_stopped_consultation_delivers_late_is_rejected() {
     let fixture = consulting("architecture");
     let store = &fixture.core.store;
     let query = "SELECT id FROM turns WHERE status='running'";
-    let turn: String = store.db().query_row(query, [], |row| row.get(0)).unwrap();
+    let turn: String = store.db().query_value(query, []).unwrap();
     force_stop(&fixture);
     settled(&fixture);
     let late: TurnResult = serde_json::from_value(json!({"type":"report","text":"late"})).unwrap();
@@ -109,9 +108,7 @@ fn what_a_stopped_consultation_delivers_late_is_rejected() {
     store.finish_turn(&turn, TurnStatus::Done, None).unwrap();
     let status: String = store
         .db()
-        .query_row("SELECT status FROM turns WHERE id=?1", [&turn], |row| {
-            row.get(0)
-        })
+        .query_value("SELECT status FROM turns WHERE id=?1", [&turn])
         .unwrap();
     assert_eq!(status, "interrupted");
 }

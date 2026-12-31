@@ -207,10 +207,7 @@ mod tests {
             crate::test_resources::git_output(&project, &["init", "-q"]);
             std::fs::write(project.join("lib.rs"), "// base\n").unwrap();
             let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-            let conversation = core
-                .store
-                .create_conversation(project.to_str().unwrap())
-                .unwrap();
+            let conversation = core.store.test_conversation(&project);
             let spec: TaskContract = serde_json::from_value(json!({"id":id,"title":summary,"acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":summary,"change_kind":"code","kind":"implementation"})).unwrap();
             let mut task = core
                 .store
@@ -307,9 +304,7 @@ mod tests {
         let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
         let index = std::fs::read(project.join(".git/index")).unwrap();
         let store = store::Store::open(&directory.path().join("core.db")).unwrap();
-        let conversation = store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap();
+        let conversation = store.test_conversation(&project);
         let outputs = [
             ".antislop/continuation-plan-review.md".to_owned(),
             ".antislop/appendix.md".to_owned(),

@@ -1154,6 +1154,7 @@ fn split_csv(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::tui::tests::key_press;
     use crate::lean::tui::tests::left_press;
     use crate::lean::tui::tests::terminal_text;
     use crate::lean::tui::{App, Command, Focus, NavigationFocus};
@@ -1199,7 +1200,7 @@ mod tests {
         app.set_focus(Focus::Chat);
         app.navigation.focus = NavigationFocus::Composer;
         for ch in "/tmp/path @".chars() {
-            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+            app.key(key_press(KeyCode::Char(ch)));
         }
         assert!(app.picker.is_none());
         assert_eq!(app.input.text, "/tmp/path @");
@@ -1303,7 +1304,7 @@ mod tests {
         assert!(rendered.contains("LINKING FROM t1"));
 
         // Esc cancels link mode without leaving Graph focus
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Esc));
         assert!(app.graph_link_source.is_none());
         assert_eq!(app.navigation.background_focus, Focus::Graph);
     }

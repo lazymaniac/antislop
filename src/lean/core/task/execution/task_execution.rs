@@ -1,4 +1,4 @@
-use crate::lean::core::integration::RepairContext;
+use crate::lean::core::integration::{RepairContext, WriterIntegration};
 use crate::lean::core::worktree::cleanup::WorktreeLease;
 use crate::lean::mcp::CANCELLED;
 use crate::lean::prompts;
@@ -198,7 +198,11 @@ impl<'a> Execution<'a> {
             }
             ContinuationPhase::Repair(context) => {
                 self.drop_superseded_resume_hints()?;
-                return self.resume_repair(&context);
+                return self
+                    .writer_integration()
+                    .ok_or_else(|| Error::Invalid("conflict repair has no writer worktree".into()))?
+                    .repair(context.onto, context.change, context.outcome, context.files)
+                    .run();
             }
             ContinuationPhase::InterruptedRound(interrupted) => Some(interrupted),
             ContinuationPhase::NewRound => None,
@@ -218,22 +222,17 @@ impl<'a> Execution<'a> {
         self.core.store.update_task(self.task)
     }
 
-    fn resume_repair(&mut self, context: &RepairContext) -> Result<()> {
-        let worktree = self
-            .worktree
-            .clone()
-            .ok_or_else(|| Error::Invalid("conflict repair has no writer worktree".into()))?;
-        self.core.repair_integration(
-            self.conversation,
-            self.task,
-            &self.spec,
-            &worktree,
-            &context.onto,
-            &context.change,
-            context.outcome,
-            &context.files,
-            self.cancel,
-        )
+    fn writer_integration(&mut self) -> Option<WriterIntegration<'_>> {
+        Some(WriterIntegration {
+            core: self.core,
+            conversation: self.conversation,
+            task: self.task,
+            spec: &self.spec,
+            project: &self.project,
+            worktree: self.worktree.as_deref()?,
+            local_commits: self.config.policy.local_commits,
+            cancel: self.cancel,
+        })
     }
 
     fn round_state(&self) -> Result<RoundState> {
@@ -403,11 +402,7 @@ mod tests {
         let project = directory.join("project");
         std::fs::create_dir(&project).unwrap();
         let core = Core::open_example(&directory.join("state"));
-        let conversation = core
-            .store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(&project).id;
         let task = core
             .store
             .add_plan(
@@ -471,11 +466,7 @@ mod tests {
             std::fs::write(project.join("hello.txt"), "base\n").unwrap();
             let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
             let core = Core::open_example(&directory.path().join("state"));
-            let conversation = core
-                .store
-                .create_conversation(project.to_str().unwrap())
-                .unwrap()
-                .id;
+            let conversation = core.store.test_conversation(&project).id;
             let mut task = core
                 .store
                 .add_plan(

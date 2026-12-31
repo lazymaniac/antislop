@@ -33,9 +33,7 @@ pub(super) fn update_review_selection(core: &Core, turn: &str, gateway: &Gateway
     let role = core
         .store
         .db()
-        .query_row("SELECT role FROM turns WHERE id=?1", [turn], |row| {
-            row.get::<_, String>(0)
-        })
+        .query_value::<String>("SELECT role FROM turns WHERE id=?1", [turn])
         .optional()?;
     let Some(role) = role else {
         return gateway.clear_review_selection();

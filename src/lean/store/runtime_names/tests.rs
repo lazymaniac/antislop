@@ -109,10 +109,7 @@ fn proposed_and_revised_tasks_allocate_compact_names_and_survive_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("core.db");
     let store = Store::open(&db_path).unwrap();
-    let conversation = store
-        .create_conversation(dir.path().to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = store.test_conversation(dir.path()).id;
     let scope = store
         .create_scope(&conversation, "Deliver compact names")
         .unwrap();
@@ -224,10 +221,9 @@ fn forced_digest_collision_widens_only_later_identity_and_respects_target_and_le
         .unwrap();
         // `adopted_id` took width 20 as its `target`.
         let adopted_target: String = tx
-            .query_row(
+            .query_value(
                 "SELECT target FROM runtime_names WHERE namespace='checkout' AND identity=?1",
                 [&adopted_id],
-                |row| row.get(0),
             )
             .unwrap();
         assert_eq!(adopted_target, format!("same-{}", "a".repeat(20)));
@@ -281,10 +277,7 @@ fn backfill_adopts_unregistered_tasks_is_idempotent_and_skips_invalid_rows() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("core.db");
     let store = Store::open(&db_path).unwrap();
-    let conversation = store
-        .create_conversation(dir.path().to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = store.test_conversation(dir.path()).id;
 
     let plan_id = id();
     let named_id = id();
@@ -377,10 +370,7 @@ fn backfill_adopts_unregistered_tasks_is_idempotent_and_skips_invalid_rows() {
 fn delete_session_retains_runtime_names_and_reserves_them() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
-    let conversation = store
-        .create_conversation(dir.path().to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = store.test_conversation(dir.path()).id;
 
     let tasks = store
         .add_plan(&conversation, &[writer_spec("t1", "keep-me")])
@@ -431,11 +421,7 @@ fn task_serialization_and_freshness_ignore_the_checkout_name() {
     create_dir_all(&project).unwrap();
     let state = dir.path().join("state");
     let core = Core::open_example(&state);
-    let conversation = core
-        .store
-        .create_conversation(project.to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = core.store.test_conversation(&project).id;
 
     let tasks = core
         .store

@@ -35,10 +35,9 @@ pub use summary::{FailingPlace, FindingCounts};
 /// Raises the revision of a review and returns it. Dropping the transaction
 /// without a commit takes the raise back.
 fn bump(tx: &Transaction<'_>, review: &str) -> Result<i64> {
-    tx.query_row(
+    tx.query_value(
         "UPDATE code_reviews SET revision=revision+1,updated_ms=?2 WHERE id=?1 RETURNING revision",
         params![review, now_ms()],
-        |row| row.get(0),
     )
     .optional()?
     .ok_or_else(|| Error::Invalid(format!("no code review {review}")))
@@ -74,9 +73,7 @@ impl Store {
 
     /// The rows of a query for two texts.
     fn pairs(&self, sql: &str, values: impl Params) -> Result<Vec<(String, String)>> {
-        query_rows(&self.db(), sql, values, |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
+        self.db().query_rows(sql, values, |row| row.try_into())
     }
 }
 

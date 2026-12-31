@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn a_task_patch_preserves_other_criteria_and_previews_removed_options() {
-        let (_directory, core, conversation) = super::super::tests::core();
+        let (_directory, core, conversation) = Core::example_session();
         let writer: TaskContract = serde_json::from_value(json!({
             "id":"writer","title":"Writer","kind":"implementation","change_kind":"code","goal":"Apply choice",
             "open_decisions":["Choose layout"],

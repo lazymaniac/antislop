@@ -41,21 +41,19 @@ impl Store {
         review: &str,
         position: u32,
     ) -> Result<Option<String>> {
-        let found = self.db().query_row(
+        let found = self.db().query_value(
             "SELECT note FROM code_review_results WHERE review=?1 AND part=?2 AND status=?3",
             params![review, position, word(CheckStatus::NotReached)?],
-            |row| row.get(0),
         );
         Ok(found.optional()?)
     }
 
     /// Whether the check agent of a part has reported.
     pub(in crate::lean) fn judged_reported(&self, review: &str, position: u32) -> Result<bool> {
-        Ok(self.db().query_row(
+        Ok(self.db().query_value(
             "SELECT EXISTS(SELECT 1 FROM code_review_results WHERE review=?1 AND part=?2)
              OR EXISTS(SELECT 1 FROM code_review_findings WHERE review=?1 AND part=?2)",
             params![review, position],
-            |row| row.get(0),
         )?)
     }
 
@@ -113,11 +111,10 @@ impl Store {
 }
 
 fn rechecked_part(db: &Connection, conversation: &str, number: u32) -> Result<Option<Part>> {
-    let check = db.query_row(
+    let check = db.query_value::<String>(
         "SELECT f.check_id FROM code_review_findings f JOIN code_reviews r ON r.id=f.review
          WHERE r.conversation_id=?1 AND f.number=?2",
         params![conversation, number],
-        |row| row.get::<_, String>(0),
     );
     Ok(check.optional()?.map(|check| Part {
         checks: vec![check],
@@ -172,8 +169,7 @@ fn portion_checks(db: &Connection, review: &str, position: u32) -> Result<Vec<St
 /// that is decided while the agent works stays among them.
 fn known_rows(db: &Connection, review: &str, position: u32) -> Result<Vec<ReviewFinding>> {
     let own = "FROM code_review_findings c WHERE c.review=?1 AND c.part=?2 AND c.state='candidate'";
-    query_rows(
-        db,
+    db.query_rows(
         &format!(
             "SELECT {} FROM code_review_findings
          WHERE review=?1 AND part<>?2 AND state<>'note'
@@ -188,8 +184,7 @@ fn known_rows(db: &Connection, review: &str, position: u32) -> Result<Vec<Review
 
 /// The row id and candidate id of every undecided finding of a part.
 fn candidate_rows(db: &Connection, review: &str, position: u32) -> Result<Vec<(String, String)>> {
-    query_rows(
-        db,
+    db.query_rows(
         "SELECT id,number FROM code_review_findings
          WHERE review=?1 AND part=?2 AND state='candidate' ORDER BY number",
         params![review, position],

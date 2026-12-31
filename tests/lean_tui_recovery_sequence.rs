@@ -5,18 +5,21 @@ use antislop::{
     config::Config,
     lean::{
         Core,
-        daemon::{Client, ControlRequest, Request, TerminalRequest},
+        daemon::{Request, TerminalRequest},
         tui::{App, Command, InputBuffer, UpdateReceiver},
     },
 };
-use common::tui::{key_ctrl, key_press};
+use common::{
+    tui::{key_ctrl, key_press},
+    wait_until as wait_for,
+};
 use crossterm::event::KeyCode;
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command as ProcessCommand, Stdio},
+    process::Command as ProcessCommand,
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -25,8 +28,7 @@ use unicode_width::UnicodeWidthStr;
 
 struct Fixture {
     run: PathBuf,
-    child: common::ChildGuard,
-    client: Client,
+    daemon: common::Daemon,
     conversation: String,
     _directory: common::TestDir,
 }
@@ -124,60 +126,23 @@ impl Fixture {
         fs::write(run.join("plan-id.txt"), &plan).unwrap();
         common::wait_until("the core is let go", || Arc::strong_count(&core) == 1);
         drop(core);
-        let daemon_stderr = fs::File::create(run.join("daemon.stderr")).unwrap();
-        let mut child = ProcessCommand::new(env!("CARGO_BIN_EXE_antislop"))
-            .args([
-                "__core",
-                project.to_str().unwrap(),
-                config.to_str().unwrap(),
-                state.to_str().unwrap(),
-            ])
-            .env("ANTISLOP_CONFIG_DIR", &registry)
+        let mut command = common::daemon_command(&project, &config, &state, Some(&registry));
+        let hold = if hold_worker { "1" } else { "0" };
+        command
             .env("ANTISLOP_SKIP_AGY_BRIDGE_CHECK", "1")
-            .env("FIXTURE_HOLD_WORKER", if hold_worker { "1" } else { "0" })
-            .env(
-                "FIXTURE_HOLD_ORCHESTRATOR",
-                if hold_worker { "1" } else { "0" },
-            )
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::from(daemon_stderr))
-            .spawn()
-            .map(common::ChildGuard::new)
-            .unwrap();
-        let client = Client::at(&state);
-        let deadline = Instant::now() + Duration::from_secs(120);
-        loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                panic!(
-                    "isolated daemon exited {status}: {}",
-                    fs::read_to_string(run.join("daemon.stderr")).unwrap_or_default()
-                );
-            }
-            if client
-                .call(&Request::Control(ControlRequest::Identity))
-                .is_ok()
-            {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "timed out waiting for isolated daemon identity: {}",
-                fs::read_to_string(run.join("daemon.stderr")).unwrap_or_default()
-            );
-            thread::sleep(Duration::from_millis(20));
-        }
+            .env("FIXTURE_HOLD_WORKER", hold)
+            .env("FIXTURE_HOLD_ORCHESTRATOR", hold);
+        let daemon = common::Daemon::launch(command, &state, Some(&run.join("daemon.stderr")));
         Self {
             _directory: directory,
             run,
-            child,
-            client,
+            daemon,
             conversation,
         }
     }
 
     fn app(&self) -> (App, UpdateReceiver) {
-        App::test_app_with_client(self.client.clone())
+        App::test_app_with_client(self.daemon.client.clone())
     }
 
     fn new_conversation(&self, app: &mut App, updates: &UpdateReceiver) -> String {
@@ -194,7 +159,7 @@ impl Fixture {
         plan: &str,
         id: &str,
     ) -> antislop::Result<serde_json::Value> {
-        self.client.call(&Request::Conversation(
+        self.daemon.client.call(&Request::Conversation(
             antislop::lean::daemon::ConversationRequest::Task {
                 conversation: Some(conversation.into()),
                 plan: plan.into(),
@@ -205,13 +170,6 @@ impl Fixture {
 
     fn project(&self) -> PathBuf {
         self.run.join("project")
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        common::stop_daemon(&self.client);
-        self.child.stop();
     }
 }
 
@@ -235,14 +193,6 @@ fn git(project: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
-}
-
-fn wait_for(label: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {label}");
-        thread::sleep(Duration::from_millis(20));
-    }
 }
 
 fn pump_until(
@@ -409,7 +359,7 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
         "raw cause: {raw_failure}"
     );
     let original_head = git(&fixture.project(), &["rev-parse", "HEAD"]);
-    let stale_reply = fixture.client.call(&Request::Conversation(
+    let stale_reply = fixture.daemon.client.call(&Request::Conversation(
         antislop::lean::daemon::ConversationRequest::Recover(antislop::lean::TaskRecoveryRequest {
             conversation: conversation.clone(),
             plan: plan.clone(),
@@ -576,6 +526,7 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
         "{consent_screen}"
     );
     let diff = fixture
+        .daemon
         .client
         .call(&Request::Conversation(
             antislop::lean::daemon::ConversationRequest::Diff {
@@ -686,6 +637,7 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
         "{second_consent_screen}"
     );
     let remaining_diff = fixture
+        .daemon
         .client
         .call(&Request::Conversation(
             antislop::lean::daemon::ConversationRequest::Diff {
@@ -852,6 +804,7 @@ fn real_recovery_controls_pause_continue_and_cancel_preserve_reviewed_decision()
         .to_owned();
     let worker_role = format!("worker:{worker_uuid}");
     let terminal_open = fixture
+        .daemon
         .client
         .call(&Request::Terminal(TerminalRequest::TerminalOpen {
             conversation: conversation.clone(),
@@ -948,6 +901,7 @@ fn real_recovery_controls_pause_continue_and_cancel_preserve_reviewed_decision()
     app.key(key_press(KeyCode::Char('y')));
     wait_for("recovery cancellation event", || {
         fixture
+            .daemon
             .client
             .call(&Request::History(
                 antislop::lean::daemon::HistoryRequest::Events {
@@ -971,6 +925,7 @@ fn real_recovery_controls_pause_continue_and_cancel_preserve_reviewed_decision()
         "recovery decision remains\n"
     );
     let terminal_after_cancel = fixture
+        .daemon
         .client
         .call(&Request::Terminal(TerminalRequest::TerminalRead {
             conversation: conversation.clone(),
@@ -1195,6 +1150,7 @@ fn real_daemon_pause_continue_and_cancel_keep_draft_and_raw_failure_is_not_succe
         app.view.tasks.first().unwrap().uuid.as_deref().unwrap()
     );
     let worker_terminal = fixture
+        .daemon
         .client
         .call(&Request::Terminal(TerminalRequest::TerminalOpen {
             conversation: conversation.clone(),
@@ -1261,7 +1217,7 @@ fn real_daemon_pause_continue_and_cancel_keep_draft_and_raw_failure_is_not_succe
     click_workflow_control(&mut app, "Cancel");
     app.key(key_press(KeyCode::Char('y')));
     wait_for("cancel event in isolated daemon", || {
-        let Ok(events) = fixture.client.call(&Request::History(
+        let Ok(events) = fixture.daemon.client.call(&Request::History(
             antislop::lean::daemon::HistoryRequest::Events {
                 conversation: conversation.clone(),
                 after: 0,
@@ -1273,6 +1229,7 @@ fn real_daemon_pause_continue_and_cancel_keep_draft_and_raw_failure_is_not_succe
         events.to_string().contains("cancelled")
     });
     let terminal_after_cancel = fixture
+        .daemon
         .client
         .call(&Request::Terminal(TerminalRequest::TerminalRead {
             conversation: conversation.clone(),

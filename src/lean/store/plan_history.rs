@@ -50,22 +50,17 @@ fn plan_history_timing(
     conversation: &str,
     plan_id: &str,
 ) -> Result<(i64, bool)> {
-    let created_ms: i64 = db.query_row(
+    let created_ms: i64 = db.query_value(
         "SELECT COALESCE(
                 (SELECT created_ms FROM plans WHERE id=?1 AND conversation_id=?2),
                 (SELECT MIN(created_ms) FROM tasks WHERE plan_id=?1 AND conversation_id=?2),
                 0
             )",
         params![plan_id, conversation],
-        |row| row.get(0),
     )?;
 
-    let active_plan_id: Option<String> = db
-            .query_row(
-                "SELECT plan_id FROM tasks WHERE conversation_id=?1 ORDER BY created_ms DESC, rowid DESC LIMIT 1",
-                [conversation],
-                |row| row.get(0),
-            )
+    let active_plan_id: Option<String> = db.query_value("SELECT plan_id FROM tasks WHERE conversation_id=?1 ORDER BY created_ms DESC, rowid DESC LIMIT 1",
+                [conversation])
             .optional()?;
     Ok((created_ms, active_plan_id.as_deref() == Some(plan_id)))
 }
@@ -99,8 +94,7 @@ fn plan_history_turn_rows(
             .collect::<Vec<_>>(),
     )?;
     let select = SessionInfo::SELECT;
-    query_rows(
-        db,
+    db.query_rows(
         &format!(
             "{select} WHERE conversation_id=?1 AND plan_id=?2
          UNION ALL
@@ -119,10 +113,9 @@ fn plan_history_turn_rows(
 
 fn plan_history_scope(db: &rusqlite::Connection, plan_id: &str) -> Result<Option<String>> {
     Ok(db
-        .query_row(
+        .query_value(
             "SELECT scope_id FROM plan_scopes WHERE plan_id=?1 ORDER BY revision DESC LIMIT 1",
             [plan_id],
-            |row| row.get(0),
         )
         .optional()?)
 }

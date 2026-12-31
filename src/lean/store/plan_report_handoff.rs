@@ -26,12 +26,11 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         if let Some(audit_seq) = audit {
-            let already: bool = tx.query_row(
+            let already: bool = tx.query_value(
                 "SELECT EXISTS(SELECT 1 FROM events
                  WHERE conversation_id=?1 AND plan_id=?2 AND kind='plan_report_published'
                    AND json_extract(payload,'$.audit')=?3)",
                 params![conversation, plan, audit_seq as i64],
-                |row| row.get(0),
             )?;
             if already {
                 return Ok(());
@@ -63,11 +62,10 @@ impl Store {
         let Some(floor) = floor else {
             return Ok(false);
         };
-        let published: bool = self.db().query_row(
+        let published: bool = self.db().query_value(
             "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND plan_id=?2
              AND kind='plan_report_published' AND seq>?3)",
             params![conversation, plan, floor as i64],
-            |row| row.get(0),
         )?;
         Ok(published && Task::all_approved(&self.plan(plan)?))
     }
@@ -101,11 +99,10 @@ impl Store {
         let text = self.content.encode(text)?;
         let mut db = self.db();
         let tx = db.transaction()?;
-        let replied: bool = tx.query_row(
+        let replied: bool = tx.query_value(
             "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND plan_id=?2
              AND kind='plan_report_replied' AND json_extract(payload,'$.report_message')=?3)",
             params![conversation, handoff.plan, handoff.message as i64],
-            |row| row.get(0),
         )?;
         if replied {
             return Ok(());
@@ -146,7 +143,7 @@ impl Store {
                     EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND plan_id=?2
                             AND kind='plan_report_replied' AND json_extract(payload,'$.audit')=?3)",
             params![conversation, plan, audit as i64],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )?;
         Ok((published || replied).then_some(replied))
     }
@@ -165,12 +162,11 @@ impl Store {
         if event.payload["automatic"] != true || event.payload["cancelled"] == true {
             return Ok(None);
         }
-        let published: bool = self.db().query_row(
+        let published: bool = self.db().query_value(
             "SELECT EXISTS(SELECT 1 FROM events
              WHERE conversation_id=?1 AND plan_id=?2 AND kind='plan_report_published'
                AND (json_extract(payload,'$.audit')=?3 OR seq>?3))",
             params![conversation, plan, event.seq as i64],
-            |row| row.get(0),
         )?;
         Ok((!published).then_some(event))
     }

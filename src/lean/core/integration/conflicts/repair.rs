@@ -1,41 +1,12 @@
+use super::{RepairContext, conflict_basis};
 use crate::lean::agent_tools::turn_inputs::ReadFor;
+use crate::lean::core::integration::WriterIntegration;
 use crate::lean::core::worktree::paths::worktree_path;
 use crate::lean::prompts;
 use crate::lean::*;
 use rusqlite::params;
-use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(in crate::lean) struct RepairContext {
-    pub(in crate::lean) onto: String,
-    pub(in crate::lean) change: String,
-    pub(in crate::lean) files: Vec<String>,
-    pub(in crate::lean) outcome: Outcome,
-    base: String,
-    after: i64,
-    repaired: Option<String>,
-}
-
-impl RepairContext {
-    pub(in crate::lean) fn of(task: &Task) -> Option<Self> {
-        serde_json::from_value(task.feedback.as_ref()?.get("repair")?.clone()).ok()
-    }
-}
-
-pub(in crate::lean) fn conflict_basis(
-    tree: &Path,
-    base: &str,
-    change: &str,
-    onto: &str,
-) -> Result<String> {
-    crate::hash_json(&(
-        git::tree_identity(tree, base)?,
-        git::tree_identity(tree, change)?,
-        git::tree_identity(tree, onto)?,
-    ))
-}
-
-pub(super) struct Repair<'a> {
+pub(in crate::lean::core) struct Repair<'a> {
     core: &'a Arc<Core>,
     conversation: &'a str,
     task: &'a mut Task,
@@ -46,44 +17,38 @@ pub(super) struct Repair<'a> {
     attempts: u64,
 }
 
-pub(super) struct RepairParts<'a> {
-    pub(super) core: &'a Arc<Core>,
-    pub(super) conversation: &'a str,
-    pub(super) task: &'a mut Task,
-    pub(super) spec: &'a TaskContract,
-    pub(super) worktree: &'a Path,
-    pub(super) onto: &'a str,
-    pub(super) change: &'a str,
-    pub(super) files: &'a [String],
-    pub(super) outcome: Outcome,
-    pub(super) cancel: &'a AtomicBool,
-}
-
-impl<'a> Repair<'a> {
-    pub(super) fn new(parts: RepairParts<'a>) -> Self {
-        let attempts = repair_count(parts.task) + 1;
-        let context = RepairContext {
-            onto: parts.onto.to_owned(),
-            change: parts.change.to_owned(),
-            files: parts.files.to_vec(),
-            outcome: parts.outcome,
-            base: parts.task.base.clone().unwrap_or_default(),
-            after: 0,
-            repaired: None,
-        };
-        Self {
-            core: parts.core,
-            conversation: parts.conversation,
-            task: parts.task,
-            spec: parts.spec,
-            worktree: parts.worktree,
-            cancel: parts.cancel,
-            context,
-            attempts,
+impl<'a> WriterIntegration<'a> {
+    /// Resolve in the writer's checkout and request an independent review.
+    pub(in crate::lean::core) fn repair(
+        self,
+        onto: String,
+        change: String,
+        outcome: Outcome,
+        files: Vec<String>,
+    ) -> Repair<'a> {
+        Repair {
+            attempts: repair_count(self.task) + 1,
+            context: RepairContext {
+                onto,
+                change,
+                files,
+                outcome,
+                base: self.task.base.clone().unwrap_or_default(),
+                after: 0,
+                repaired: None,
+            },
+            core: self.core,
+            conversation: self.conversation,
+            task: self.task,
+            spec: self.spec,
+            worktree: self.worktree,
+            cancel: self.cancel,
         }
     }
+}
 
-    pub(super) fn run(&mut self) -> Result<()> {
+impl Repair<'_> {
+    pub(in crate::lean::core) fn run(mut self) -> Result<()> {
         let pending = self.core.store.pending_repair_recovery(self.task)?;
         let recovery = match (RepairContext::of(self.task), pending) {
             (Some(saved), Some(claim)) => {
@@ -100,11 +65,11 @@ impl<'a> Repair<'a> {
                 self.core
                     .store
                     .settle_workflow_interruption("repair", &self.task.id)?;
-                self.context.after = self.core.store.db().query_row(
-                    "SELECT coalesce(max(rowid),0) FROM turns",
-                    [],
-                    |row| row.get(0),
-                )?;
+                self.context.after = self
+                    .core
+                    .store
+                    .db()
+                    .query_value("SELECT coalesce(max(rowid),0) FROM turns", [])?;
                 None
             }
         };
@@ -136,11 +101,10 @@ impl<'a> Repair<'a> {
     }
 
     fn has_repair_turn_since(&self, after: i64) -> Result<bool> {
-        Ok(self.core.store.db().query_row(
+        Ok(self.core.store.db().query_value(
             "SELECT EXISTS(SELECT 1 FROM turn_assignments a JOIN turns t ON t.id=a.turn_id
              WHERE a.owner_kind='repair' AND a.owner_id=?1 AND t.rowid>?2)",
             params![self.task.id, after],
-            |row| row.get(0),
         )?)
     }
 
@@ -573,11 +537,7 @@ mod tests {
             std::fs::write(project.join("hello.txt"), "base\n").unwrap();
             let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
             let core = Core::open_example(&state);
-            let conversation = core
-                .store
-                .create_conversation(project.to_str().unwrap())
-                .unwrap()
-                .id;
+            let conversation = core.store.test_conversation(&project).id;
             let mut task = core
                 .store
                 .add_plan(
@@ -620,23 +580,22 @@ mod tests {
             conversation,
             mut task,
             worktree,
-            ..
+            project,
         } = Greeting::new("user draft\nfrom worker\n");
         let spec: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
         let cancel = AtomicBool::new(false);
         let files = vec!["hello.txt".to_string()];
-        let mut repair = Repair::new(RepairParts {
+        let mut repair = WriterIntegration {
             core: &core,
             conversation: &conversation,
             task: &mut task,
             spec: &spec,
             worktree: &worktree,
-            onto: &base,
-            change: &base,
-            files: &files,
-            outcome: Outcome::Conflict,
+            project: &project,
+            local_commits: false,
             cancel: &cancel,
-        });
+        }
+        .repair(base.clone(), base.clone(), Outcome::Conflict, files);
         let blocked = json!({
             "type": "blocked",
             "report": "Cannot decide which greeting wins.",
@@ -736,18 +695,17 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let files = vec!["hello.txt".to_string()];
         let run = |task: &mut Task| {
-            Repair::new(RepairParts {
+            WriterIntegration {
                 core: &core,
                 conversation: &conversation,
                 task,
                 spec: &serde_json::from_value(task_spec.clone()).unwrap(),
                 worktree: &worktree,
-                onto: &base,
-                change: &base,
-                files: &files,
-                outcome: Outcome::Conflict,
+                project: &project,
+                local_commits: false,
                 cancel: &cancel,
-            })
+            }
+            .repair(base.clone(), base.clone(), Outcome::Conflict, files.clone())
             .run()
         };
         run(&mut task).unwrap_err();
@@ -783,9 +741,7 @@ mod tests {
         let attempted: i64 = core
             .store
             .db()
-            .query_row("SELECT count(*) FROM integration_attempts", [], |row| {
-                row.get(0)
-            })
+            .query_value("SELECT count(*) FROM integration_attempts", [])
             .unwrap();
         assert_eq!(attempted, 1, "an applied repair counts as attempted");
         let applied = git::tree_identity(&project, task.result.as_ref().unwrap()).unwrap();

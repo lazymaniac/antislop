@@ -11,12 +11,9 @@ impl Store {
         candidate: &[TaskContract],
     ) -> Result<()> {
         let mut seen = BTreeSet::new();
-        let inherited = self.db().prepare(
-            "SELECT DISTINCT d.destination_task,d.destination_criterion FROM review_finding_dispositions d
+        let inherited = self.db().query_rows("SELECT DISTINCT d.destination_task,d.destination_criterion FROM review_finding_dispositions d
              JOIN plan_revision_jobs j ON j.id=d.revision_request WHERE j.plan_id=?1
-               AND j.status='applied' AND d.destination_task IS NOT NULL",
-        )?.query_map([&revision.plan], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+               AND j.status='applied' AND d.destination_task IS NOT NULL", [&revision.plan], |row| <(String, String)>::try_from(row))?;
         for (task, criterion) in inherited {
             if baseline
                 .iter()
@@ -143,16 +140,13 @@ pub(in crate::lean) fn persist_dispositions(
     request: &str,
 ) -> Result<()> {
     for action in &revision.finding_actions {
-        let latest: Option<String> = tx.query_row(
-            "SELECT t.id FROM turns t JOIN agent_results r ON r.turn_id=t.id
+        let latest: Option<String> = tx.query_value("SELECT t.id FROM turns t JOIN agent_results r ON r.turn_id=t.id
              JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs i ON i.turn_id=t.id
              JOIN task_inputs g ON g.task_id=s.task_id AND g.generation=i.generation
              WHERE t.conversation_id=?1 AND t.plan_id=?2 AND s.task_id=?3 AND i.generation=?4
                AND t.role='reviewer:'||s.task_id AND t.status='done' AND json_extract(r.result,'$.type')='review'
              ORDER BY t.rowid DESC LIMIT 1",
-            params![conversation, revision.plan, action.source_task, action.source_generation],
-            |row| row.get(0),
-        ).optional()?;
+            params![conversation, revision.plan, action.source_task, action.source_generation]).optional()?;
         crate::require(
             latest.as_deref() == Some(&action.review_turn),
             "finding_actions: source review changed during independent review",

@@ -277,10 +277,9 @@ impl ParkedRun<'_> {
             return Ok(Continuation::CodeReview { plan: plan() });
         }
         if let Some((task, reviewer)) = task_role(role) {
-            let round: Option<u32> = self.core.store.db().query_row(
+            let round: Option<u32> = self.core.store.db().query_value(
                 "SELECT max(round) FROM turn_scopes WHERE turn_id=?1",
                 [&self.state.turn.id],
-                |row| row.get(0),
             )?;
             let (task, round) = (task.to_owned(), round.unwrap_or_default());
             return Ok(match self.caller {

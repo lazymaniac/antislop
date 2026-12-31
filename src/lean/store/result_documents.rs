@@ -65,7 +65,7 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         validate_document(&tx, conversation, producer, path)?;
-        let exists: bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM session_documents WHERE producer_task=?1 AND path=?2 AND source_commit=?3)",params![producer,path,source_commit],|r|r.get(0))?;
+        let exists: bool=tx.query_value("SELECT EXISTS(SELECT 1 FROM session_documents WHERE producer_task=?1 AND path=?2 AND source_commit=?3)",params![producer,path,source_commit])?;
         if exists {
             return Ok(());
         }
@@ -131,9 +131,7 @@ impl Store {
     }
 
     pub fn result_documents(&self, conversation: &str) -> Result<Vec<ResultDocument>> {
-        query_rows(
-            &self.db(),
-            "SELECT id,producer_task,path,source_commit,created_ms FROM session_documents WHERE conversation_id=?1 ORDER BY rowid",
+        self.db().query_rows("SELECT id,producer_task,path,source_commit,created_ms FROM session_documents WHERE conversation_id=?1 ORDER BY rowid",
             [conversation],
             |row| {
                 Ok(ResultDocument {
@@ -153,10 +151,9 @@ impl Store {
         id: &str,
         offset: u64,
     ) -> Result<crate::lean::content::Chunk> {
-        let encoded: String = self.db().query_row(
+        let encoded: String = self.db().query_value(
             "SELECT content_ref FROM session_documents WHERE conversation_id=?1 AND id=?2",
             params![conversation, id],
-            |row| row.get(0),
         )?;
         let reference = serde_json::from_str(&encoded)?;
         self.content.chunk(&reference, offset)
@@ -173,11 +170,8 @@ fn commit_published_document(
 ) -> Result<bool> {
     let tx = db.transaction()?;
     validate_document(&tx, conversation, producer, path)?;
-    let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM session_documents WHERE producer_task=?1 AND path=?2 AND source_commit=?3)",
-        params![producer, path, source_commit],
-        |row| row.get(0),
-    )?;
+    let exists: bool = tx.query_value("SELECT EXISTS(SELECT 1 FROM session_documents WHERE producer_task=?1 AND path=?2 AND source_commit=?3)",
+        params![producer, path, source_commit])?;
     if exists {
         return Ok(false);
     }
@@ -197,7 +191,7 @@ fn validate_document(
     path: &str,
 ) -> Result<()> {
     crate::require(
-        tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks t, json_each(t.spec,'$.outputs') o WHERE t.id=?1 AND t.conversation_id=?2 AND o.value=?3)",params![producer,conversation,path],|row|row.get::<_,bool>(0))?,
+        tx.query_value::<bool>("SELECT EXISTS(SELECT 1 FROM tasks t, json_each(t.spec,'$.outputs') o WHERE t.id=?1 AND t.conversation_id=?2 AND o.value=?3)",params![producer,conversation,path])?,
         "result document must be a declared output of a task in this conversation",
     )
 }

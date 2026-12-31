@@ -159,10 +159,9 @@ fn insert_findings(
     part: &Finished<'_>,
     findings: &[FindingRow<'_>],
 ) -> Result<()> {
-    let last: u32 = tx.query_row(
+    let last: u32 = tx.query_value(
         "SELECT COALESCE(MAX(number),0) FROM code_review_findings WHERE review=?1",
         [part.review],
-        |row| row.get(0),
     )?;
     for (number, row) in (last + 1..).zip(findings) {
         insert_finding(tx, part, number, row)?;
@@ -208,10 +207,9 @@ fn forget_not_reached(tx: &Transaction<'_>, review: &str, position: u32) -> Resu
 
 fn require_unfinished(tx: &Transaction<'_>, review: &str, position: u32) -> Result<()> {
     let done: Option<bool> = tx
-        .query_row(
+        .query_value(
             "SELECT state='done' FROM code_review_parts WHERE review=?1 AND position=?2",
             params![review, position],
-            |row| row.get(0),
         )
         .optional()?;
     match done {

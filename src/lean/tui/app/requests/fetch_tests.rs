@@ -3,6 +3,7 @@ use crate::config::ProviderKind;
 use crate::lean::daemon::socket;
 use crate::lean::tui::UpdateReceiver;
 use crate::lean::tui::config::DiscoveryTarget;
+use crate::lean::tui::tests::{key_ctrl, key_press};
 use crate::transport::{read, write};
 use crossterm::event::KeyEvent;
 use serde_json::{Value, json};
@@ -247,7 +248,6 @@ fn session_owner_fetch_coalesces_repeated_keys_and_keeps_only_latest_target() {
 
 #[test]
 fn conversation_picker_and_delete_return_before_daemon_reply_and_keep_new_context() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let state = tempdir().unwrap();
     let listener = UnixListener::bind(crate::lean::daemon::socket(state.path())).unwrap();
     let (started_tx, started_rx) = mpsc::channel();
@@ -295,8 +295,8 @@ fn conversation_picker_and_delete_return_before_daemon_reply_and_keep_new_contex
             .unwrap(),
     );
     assert_eq!(app.picker.as_ref().unwrap().query, "Other");
-    app.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Delete));
+    app.key(key_press(KeyCode::Char('y')));
     started_rx
         .recv_timeout(std::time::Duration::from_secs(120))
         .unwrap();
@@ -407,7 +407,6 @@ fn deletion_replies_keep_other_pending_decisions_and_their_selection() {
 
 #[test]
 fn saved_panels_keep_only_their_own_tab_memory() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let mut app = App::test_app();
     for index in 0..40 {
         let key = format!("worker:t{index}");
@@ -415,7 +414,7 @@ fn saved_panels_keep_only_their_own_tab_memory() {
         let details = app.details.as_mut().unwrap();
         details.query = format!("query {index}");
         details.scroll = index;
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Esc));
         assert!(app.details.is_none());
         let saved = &app.detail_states[&(app.active_conversation_key(), key.clone())];
         assert!(
@@ -439,7 +438,7 @@ fn saved_panels_keep_only_their_own_tab_memory() {
         let details = app.details.as_ref().unwrap();
         assert_eq!(details.query, format!("query {index}"));
         assert_eq!(details.scroll, index);
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Esc));
     }
 }
 
@@ -526,7 +525,7 @@ fn round_shortcuts_fetch_each_selected_snapshot_and_scrolling_does_not_refetch_i
                 .any(|(_, text)| text.contains(&format!("Retained report for round {round}")))
         );
         let request = app.task_request_id;
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Down));
         assert_eq!(
             app.task_request_id, request,
             "scrolling reuses the selected snapshot"
@@ -538,7 +537,6 @@ fn round_shortcuts_fetch_each_selected_snapshot_and_scrolling_does_not_refetch_i
 #[test]
 fn apply_model_candidates_drops_stale_generation() {
     use crate::lean::tui::config::ConfigEditor;
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let dir = tempdir().unwrap();
     let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
     app.config_editor =
@@ -561,7 +559,7 @@ fn apply_model_candidates_drops_stale_generation() {
     {
         let editor = app.config_editor.as_mut().unwrap();
         editor.selected = model;
-        editor.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+        editor.key(key_ctrl('o'));
     }
     // Opening the picker established the current discovery generation.
     let generation = app
@@ -621,7 +619,6 @@ fn agy_target(provider: ProviderKind, args: Vec<String>) -> DiscoveryTarget {
 #[test]
 fn apply_model_candidates_routes_to_background_project_draft() {
     use crate::lean::tui::config::ConfigEditor;
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let dir = tempfile::tempdir().unwrap();
     let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
     // The editor that started the fetch was for a project since switched
@@ -641,7 +638,7 @@ fn apply_model_candidates_routes_to_background_project_draft() {
         })
         .unwrap();
     background.selected = model;
-    background.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    background.key(key_ctrl('o'));
     let generation = background.discovery.as_ref().unwrap().generation;
     let background_key = "background-project".to_owned();
     app.config_drafts.insert(background_key.clone(), background);
@@ -793,7 +790,6 @@ fn write_relative_wrapper(project: &Path, model: &str) {
 
 #[test]
 fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let project_a = tempfile::tempdir().unwrap();
     let project_b = tempfile::tempdir().unwrap();
     let state_a = tempfile::tempdir().unwrap();
@@ -813,7 +809,7 @@ fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
     app.active_project = 0;
     app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
     // Frontend launched in A: Ctrl+O spawns in A.
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_ctrl('o'));
     let update_a = recv_candidates(&receiver);
     if let Update::ModelCandidates {
         project, target, ..
@@ -834,7 +830,7 @@ fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
     assert_eq!(app.active_project, 1);
     // B's Ctrl+O must spawn B's wrapper, not A's, despite the frontend's
     // original launch directory.
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_ctrl('o'));
     let update_b = recv_candidates(&receiver);
     if let Update::ModelCandidates {
         project, target, ..
@@ -898,7 +894,6 @@ fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
 
 #[test]
 fn discovery_shutdown_retires_slow_child_and_descendant_before_timeout() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let project = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
     let pid_file = project.path().join("child.pid");
@@ -924,7 +919,7 @@ fn discovery_shutdown_retires_slow_child_and_descendant_before_timeout() {
     )];
     app.active_project = 0;
     app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_ctrl('o'));
     assert_eq!(app.discovery_runs.len(), 1, "fetch must be frontend-owned");
     let child_pid = wait_for_pid_file(&pid_file, "child");
     let desc_pid = wait_for_pid_file(&desc_file, "descendant");
@@ -1100,12 +1095,11 @@ fn discovery_app_for(project: &Path, state: &Path) -> (App, UpdateReceiver) {
 
 #[test]
 fn discovery_repeated_open_coalesces_one_slow_launch() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let project = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
     write_release_gated_wrapper(project.path(), "slow-model");
     let (mut app, receiver) = discovery_app_for(project.path(), state.path());
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_ctrl('o'));
     let child = wait_for_pid_file(&project.path().join("child.pid"), "child");
     let desc = wait_for_pid_file(&project.path().join("desc.pid"), "descendant");
     let generation = app
@@ -1118,8 +1112,8 @@ fn discovery_repeated_open_coalesces_one_slow_launch() {
         .generation;
     assert_eq!(app.discovery_runs.len(), 1);
     assert_eq!(counter_count(project.path()), 1);
-    app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_press(KeyCode::Esc));
+    app.config_key(key_ctrl('o'));
     assert_eq!(
         app.discovery_runs.len(),
         1,
@@ -1170,17 +1164,16 @@ fn discovery_repeated_open_coalesces_one_slow_launch() {
 
 #[test]
 fn discovery_args_drift_retires_without_navigation_launch_and_ctrl_o_replaces() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let project = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
     write_args_gated_wrapper(project.path());
     let (mut app, receiver) = discovery_app_for(project.path(), state.path());
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_ctrl('o'));
     let first_child = wait_for_pid_file(&project.path().join("child.pid"), "first child");
     let first_desc = wait_for_pid_file(&project.path().join("desc.pid"), "first descendant");
-    app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.config_key(key_press(KeyCode::Esc));
     set_args_via_app(&mut app, r#"["--changed"]"#);
-    app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.config_key(key_press(KeyCode::Down));
     assert!(
         app.discovery_runs.is_empty(),
         "args drift must retire the slow run without launching its replacement"
@@ -1190,7 +1183,7 @@ fn discovery_args_drift_retires_without_navigation_launch_and_ctrl_o_replaces() 
     assert_eq!(counter_count(project.path()), 1);
 
     select_model_via_app(&mut app);
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_ctrl('o'));
     wait_for_counter(project.path(), 2);
     let deadline = Instant::now() + Duration::from_secs(120);
     let second_child = loop {
@@ -1238,17 +1231,16 @@ fn discovery_args_drift_retires_without_navigation_launch_and_ctrl_o_replaces() 
 
 #[test]
 fn discovery_invalid_edit_retires_slow_run_and_valid_return_refetches() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let project = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
     write_release_gated_wrapper(project.path(), "slow-model");
     let (mut app, receiver) = discovery_app_for(project.path(), state.path());
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_ctrl('o'));
     let first_child = wait_for_pid_file(&project.path().join("child.pid"), "first child");
     let first_desc = wait_for_pid_file(&project.path().join("desc.pid"), "first descendant");
-    app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.config_key(key_press(KeyCode::Esc));
     set_args_via_app(&mut app, r#"[""]"#);
-    app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.config_key(key_press(KeyCode::Down));
     assert!(
         app.discovery_runs.is_empty(),
         "invalid target must retire the live run"
@@ -1256,7 +1248,7 @@ fn discovery_invalid_edit_retires_slow_run_and_valid_return_refetches() {
     wait_until_dead(first_child, "invalidated child");
     wait_until_dead(first_desc, "invalidated descendant");
     set_args_via_app(&mut app, "[]");
-    app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.config_key(key_press(KeyCode::Down));
     assert_eq!(
         counter_count(project.path()),
         1,
@@ -1264,7 +1256,7 @@ fn discovery_invalid_edit_retires_slow_run_and_valid_return_refetches() {
     );
     assert!(app.discovery_runs.is_empty());
     select_model_via_app(&mut app);
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_ctrl('o'));
     wait_for_counter(project.path(), 2);
     assert_eq!(app.discovery_runs.len(), 1);
     fs::write(project.path().join("release"), "").unwrap();
@@ -1286,7 +1278,6 @@ fn discovery_invalid_edit_retires_slow_run_and_valid_return_refetches() {
 
 #[test]
 fn discovery_project_switch_preserves_slow_run_for_other_owner() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let project_a = tempfile::tempdir().unwrap();
     let project_b = tempfile::tempdir().unwrap();
     let state_a = tempfile::tempdir().unwrap();
@@ -1307,7 +1298,7 @@ fn discovery_project_switch_preserves_slow_run_for_other_owner() {
     ];
     app.active_project = 0;
     app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_ctrl('o'));
     let a_child = wait_for_pid_file(&project_a.path().join("child.pid"), "A child");
     let state_b_key = state_b.path().to_string_lossy().into_owned();
     app.config_drafts.insert(
@@ -1321,7 +1312,7 @@ fn discovery_project_switch_preserves_slow_run_for_other_owner() {
         1,
         "A's run must survive the switch"
     );
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_ctrl('o'));
     let b_child = wait_for_pid_file(&project_b.path().join("child.pid"), "B child");
     assert_eq!(app.discovery_runs.len(), 2);
     assert_eq!(counter_count(project_a.path()), 1);
@@ -1360,7 +1351,6 @@ fn discovery_project_switch_preserves_slow_run_for_other_owner() {
 
 #[test]
 fn discovery_cache_hit_does_not_relaunch_at_app_level() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::os::unix::fs::PermissionsExt;
     let project = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
@@ -1376,12 +1366,12 @@ fn discovery_cache_hit_does_not_relaunch_at_app_level() {
     .unwrap();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
     let (mut app, receiver) = discovery_app_for(project.path(), state.path());
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_ctrl('o'));
     let update = recv_candidates(&receiver);
     app.apply_update(update);
     assert_eq!(counter_count(project.path()), 1);
-    app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_press(KeyCode::Esc));
+    app.config_key(key_ctrl('o'));
     assert_eq!(
         counter_count(project.path()),
         1,
@@ -1396,9 +1386,9 @@ fn discovery_cache_hit_does_not_relaunch_at_app_level() {
             .unwrap()
             .inflight
     );
-    app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.config_key(key_press(KeyCode::Esc));
     set_args_via_app(&mut app, r#"["--other"]"#);
-    app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.config_key(key_press(KeyCode::Down));
     assert_eq!(
         counter_count(project.path()),
         1,
@@ -1406,7 +1396,7 @@ fn discovery_cache_hit_does_not_relaunch_at_app_level() {
     );
     assert!(app.discovery_runs.is_empty());
     select_model_via_app(&mut app);
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_ctrl('o'));
     let update = recv_candidates(&receiver);
     app.apply_update(update);
     assert_eq!(
@@ -1419,7 +1409,6 @@ fn discovery_cache_hit_does_not_relaunch_at_app_level() {
 
 #[test]
 fn discovery_binary_drift_retires_slow_child_at_app_level() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::os::unix::fs::PermissionsExt;
     let project = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
@@ -1438,10 +1427,10 @@ fn discovery_binary_drift_retires_slow_child_at_app_level() {
     )];
     app.active_project = 0;
     app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_ctrl('o'));
     let first_child = wait_for_pid_file(&project.path().join("child.pid"), "first child");
     let first_desc = wait_for_pid_file(&project.path().join("desc.pid"), "first descendant");
-    app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.config_key(key_press(KeyCode::Esc));
     {
         let editor = app.config_editor.as_mut().unwrap();
         let index = editor
@@ -1459,7 +1448,7 @@ fn discovery_binary_drift_retires_slow_child_at_app_level() {
         editor.fields[index].input = InputBuffer::with_text(fast.display().to_string());
         editor.selected = index;
     }
-    app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.config_key(key_press(KeyCode::Down));
     assert!(
         app.discovery_runs.is_empty(),
         "binary drift must retire the slow run without launching its replacement"
@@ -1468,7 +1457,7 @@ fn discovery_binary_drift_retires_slow_child_at_app_level() {
     wait_until_dead(first_desc, "superseded binary descendant");
     assert_eq!(counter_count(project.path()), 1);
     select_model_via_app(&mut app);
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_ctrl('o'));
     let update = recv_candidates(&receiver);
     app.apply_update(update);
     assert_eq!(
@@ -1487,7 +1476,6 @@ fn discovery_binary_drift_retires_slow_child_at_app_level() {
 
 #[test]
 fn discovery_reload_retires_slow_run_and_clears_cache() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use serde_json::json;
     let project = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
@@ -1516,7 +1504,7 @@ fn discovery_reload_retires_slow_run_and_clears_cache() {
         .unwrap();
     editor.selected = model;
     app.config_editor = Some(editor);
-    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.config_key(key_ctrl('o'));
     let child = wait_for_pid_file(&project.path().join("child.pid"), "child");
     let desc = wait_for_pid_file(&project.path().join("desc.pid"), "descendant");
     // A clean reload replaces the editor; the old run must be retired
@@ -1643,7 +1631,6 @@ fn planning_failure_before_and_after_start_opens_with_status_and_error() {
 
 #[test]
 fn planning_family_details_normalizes_exact_role_steps_rounds_and_ignores_stale_replies() {
-    use crossterm::event::{KeyCode, KeyModifiers};
     use std::sync::{Arc, Mutex};
 
     let family = "planning-architecture";

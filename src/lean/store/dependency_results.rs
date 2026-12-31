@@ -9,18 +9,16 @@ impl Store {
         turn: &str,
     ) -> Result<String> {
         let db = self.db();
-        let plan: Option<String> = db.query_row(
-            "SELECT coalesce(t.plan_id,
+        let plan: Option<String> = db.query_value("SELECT coalesce(t.plan_id,
                 (SELECT p.id FROM plans p JOIN plan_activations a ON a.plan_id=p.id WHERE p.conversation_id=t.conversation_id ORDER BY p.created_ms DESC,p.rowid DESC LIMIT 1),
                 (SELECT p.id FROM plans p WHERE p.conversation_id=t.conversation_id ORDER BY p.created_ms DESC,p.rowid DESC LIMIT 1))
              FROM turns t WHERE t.id=?1 AND t.conversation_id=?2 AND t.role=?3 AND t.status='running'",
-            params![turn,conversation,role], |r| r.get(0))?;
+            params![turn,conversation,role])?;
         let plan = plan.ok_or_else(|| Error::Invalid("no plan bound to this turn".into()))?;
         crate::require(
-            db.query_row(
+            db.query_value::<bool>(
                 "SELECT EXISTS(SELECT 1 FROM plans WHERE id=?1 AND conversation_id=?2)",
                 params![plan, conversation],
-                |r| r.get::<_, bool>(0),
             )?,
             "turn plan belongs to another conversation",
         )?;
@@ -69,9 +67,7 @@ impl Store {
                 "historical result belongs to another conversation",
             )?;
             reports.extend(self.worker_report_references(&ancestor, &source)?);
-            let sources = query_column::<String>(
-                &self.db(),
-                "SELECT producer_task_id FROM task_result_sources WHERE task_id=?1 AND generation<=?2 UNION SELECT source_task FROM task_resume_results WHERE task_id=?1 AND generation<=?2 AND source_task<>?1",
+            let sources = self.db().query_column::<String>("SELECT producer_task_id FROM task_result_sources WHERE task_id=?1 AND generation<=?2 UNION SELECT source_task FROM task_resume_results WHERE task_id=?1 AND generation<=?2 AND source_task<>?1",
                 params![ancestor.id, ancestor.input_generation],
             )?;
             for id in sources {
@@ -107,9 +103,7 @@ impl Store {
         ancestor: &Task,
         current: &Task,
     ) -> Result<Vec<ReportReference>> {
-        query_rows(
-            &self.db(),
-            "SELECT t.id,s.round,x.generation,length(cast(json_extract(r.result,'$.report') as blob)),json_extract(r.result,'$.type') FROM agent_results r JOIN turns t ON t.id=r.turn_id JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id WHERE s.task_id=?1 AND s.round<=?2 AND x.generation<=?3 AND t.status='done' AND t.role='worker:'||?1 AND json_extract(r.result,'$.type') IN ('completed','blocked') ORDER BY x.generation DESC,s.round DESC,t.started_ms DESC,t.rowid DESC",
+        self.db().query_rows("SELECT t.id,s.round,x.generation,length(cast(json_extract(r.result,'$.report') as blob)),json_extract(r.result,'$.type') FROM agent_results r JOIN turns t ON t.id=r.turn_id JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id WHERE s.task_id=?1 AND s.round<=?2 AND x.generation<=?3 AND t.status='done' AND t.role='worker:'||?1 AND json_extract(r.result,'$.type') IN ('completed','blocked') ORDER BY x.generation DESC,s.round DESC,t.started_ms DESC,t.rowid DESC",
             params![ancestor.id, ancestor.round, ancestor.input_generation],
             |row| {
                 let generation = row.get(2)?;
@@ -131,10 +125,9 @@ impl Store {
         &self,
         reference: &ReportReference,
     ) -> Result<Value> {
-        let text: String = self.db().query_row(
+        let text: String = self.db().query_value(
             "SELECT result FROM agent_results WHERE turn_id=?1",
             [&reference.result_ref],
-            |row| row.get(0),
         )?;
         Ok(serde_json::from_str(&text)?)
     }
@@ -186,10 +179,9 @@ impl Store {
                         && input.alias != spec.id
                         && !spec.depends_on.contains(&input.alias)
                         && !specs.iter().any(|task| task.id == input.alias)
-                        && !self.db().query_row(
+                        && !self.db().query_value::<bool>(
                             "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)",
                             [&input.alias],
-                            |row| row.get::<_, bool>(0),
                         )?
                         && names.insert(input.alias.clone()),
                     &format!(

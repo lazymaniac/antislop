@@ -15,11 +15,7 @@ pub(super) fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Vec<Task>, Str
     std::fs::write(root.join("initial"), "initial").unwrap();
     let commit = git::commit_all(&root, git::CommitPurpose::TestFixture).unwrap();
     let core = Core::open_example(&root.join(".antislop"));
-    let conversation = core
-        .store
-        .create_conversation(root.to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = core.store.test_conversation(&root).id;
     let tasks = core
         .store
         .add_plan(
@@ -654,11 +650,7 @@ fn registry_cleanup_handles_compact_and_legacy_names_and_leaves_unregistered_for
     );
 
     // A view of a registered task whose session was deleted is still released.
-    let deleted_conversation = core
-        .store
-        .create_conversation(root.to_str().unwrap())
-        .unwrap()
-        .id;
+    let deleted_conversation = core.store.test_conversation(&root).id;
     let deleted_task = core
         .store
         .add_plan(

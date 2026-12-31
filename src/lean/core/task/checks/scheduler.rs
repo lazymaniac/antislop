@@ -301,13 +301,7 @@ mod tests {
 
     #[test]
     fn generated_options_wait_for_each_producer_and_unlock_the_writer_after_approval() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (_dir, core, conversation) = Core::example_session();
         let contract = |id: &str| -> TaskContract {
             serde_json::from_value(json!({
                 "id": id, "title": id, "acceptance_criteria": [{"id":"C1","text":"Output is ready"}],
@@ -383,13 +377,7 @@ mod tests {
 
     #[test]
     fn deferred_tasks_cannot_schedule_or_launch_but_independent_work_is_runnable() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (dir, core, conversation) = Core::example_session();
         let mut tasks = core.store.add_plan(&conversation, &[
             json!({"id":"future","title":"Future","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Preserve future obligation","change_kind": "code", "kind":"implementation","deferred":true}),
             json!({"id":"consumer","title":"Consumer","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Wait for future result","change_kind": "none", "kind":"analysis","depends_on":["future"]}),

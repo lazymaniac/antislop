@@ -1,4 +1,5 @@
-use crate::lean::core::task::feedback_helpers::land;
+use super::WriterIntegration;
+use crate::lean::core::task::feedback_helpers::{land, land_applied};
 use crate::lean::core::worktree::paths::worktree_branch;
 use crate::lean::*;
 use serde_json::Value;
@@ -8,23 +9,40 @@ pub(super) struct Landing {
     pub(super) text: String,
 }
 
-pub(super) fn record(
-    core: &Core,
-    conversation: &str,
-    task: &mut Task,
-    spec: &TaskContract,
-    outcome: &git::Integration,
-    files: &[String],
-    target: &Path,
-) -> Result<Landing> {
-    let landing = record_outcome(core, task, outcome, files)?;
-    if let git::Integration::Committed(commit) = outcome {
-        let message = git::ok(target, &["log", "-1", "--format=%B", commit])?;
-        task.feedback.as_mut().expect("landing feedback")["integration"]["commit_message"] =
-            json!(tasks::bound(&message, tasks::DETAIL_LIMIT));
+impl WriterIntegration<'_> {
+    pub(super) fn publish_landing(
+        &mut self,
+        outcome: &git::Integration,
+        files: &[String],
+        target: &Path,
+    ) -> Result<Landing> {
+        let landing = record_outcome(self.core, self.task, outcome, files)?;
+        if let git::Integration::Committed(commit) = outcome {
+            let message = git::ok(target, &["log", "-1", "--format=%B", commit])?;
+            self.task.feedback.as_mut().expect("landing feedback")["integration"]["commit_message"] =
+                json!(tasks::bound(&message, tasks::DETAIL_LIMIT));
+        }
+        self.append_event(&landing);
+        Ok(landing)
     }
-    append_event(core, conversation, task, spec, &landing);
-    Ok(landing)
+
+    fn append_event(&self, landing: &Landing) {
+        let store = &self.core.store;
+        if landing.status == status::APPROVED
+            && store
+                .landing_reported(self.conversation, self.task, &self.spec.id)
+                .unwrap_or(false)
+        {
+            return;
+        }
+        let _ = store.append_event(
+            self.conversation,
+            None,
+            Some(&self.task.plan_id),
+            "integration",
+            &integration_payload(self.task, self.spec, landing),
+        );
+    }
 }
 
 fn record_outcome(
@@ -33,63 +51,34 @@ fn record_outcome(
     outcome: &git::Integration,
     files: &[String],
 ) -> Result<Landing> {
-    Ok(match outcome {
-        git::Integration::Committed(commit) => approved(
-            task,
-            Outcome::Committed,
-            format!("committed as {commit}"),
-            Some(commit),
-            files,
+    let mut approve = |commit| {
+        Ok(Landing {
+            status: status::APPROVED,
+            text: land_applied(task, "run", commit, files, None),
+        })
+    };
+    let (kind, reason, paths) = match outcome {
+        git::Integration::Committed(commit) => return approve(Some(commit.as_str())),
+        git::Integration::Applied => return approve(None),
+        git::Integration::Conflict(paths) => (
+            Outcome::Conflict,
+            "conflicts with the current branch",
+            paths,
         ),
-        git::Integration::Applied => approved(
-            task,
-            Outcome::Applied,
-            "applied to the working tree, not committed".to_owned(),
-            None,
-            files,
-        ),
-        git::Integration::Conflict(files) | git::Integration::UserEdits(files) => {
-            unresolved(core, task, outcome, files)?
+        git::Integration::UserEdits(paths) => {
+            (Outcome::UserEdits, "you have uncommitted edits", paths)
         }
-    })
-}
-
-fn approved(
-    task: &mut Task,
-    outcome: Outcome,
-    text: String,
-    commit: Option<&str>,
-    files: &[String],
-) -> Landing {
-    land(task, outcome, "run", &text, commit, None, files);
-    Landing {
-        status: status::APPROVED,
-        text,
-    }
-}
-
-fn append_event(
-    core: &Core,
-    conversation: &str,
-    task: &Task,
-    spec: &TaskContract,
-    landing: &Landing,
-) {
-    if landing.status == status::APPROVED
-        && core
-            .store
-            .landing_reported(conversation, task, &spec.id)
-            .unwrap_or(false)
-    {
-        return;
-    }
-    let _ = core.store.append_event(
-        conversation,
-        None,
-        Some(&task.plan_id),
-        "integration",
-        &integration_payload(task, spec, landing),
+    };
+    let branch = worktree_branch(&core.state, task)?;
+    let text = format!(
+        "{reason} in {}; the change is on branch {branch}",
+        paths.join(", ")
     );
+    land(task, kind, "run", &text, None, Some(&branch), paths);
+    Ok(Landing {
+        status: status::NEEDS_USER,
+        text,
+    })
 }
 
 fn integration_payload(task: &Task, spec: &TaskContract, landing: &Landing) -> Value {
@@ -100,29 +89,6 @@ fn integration_payload(task: &Task, spec: &TaskContract, landing: &Landing) -> V
         "result": task.result,
         "detail": tasks::bound(&landing.text, tasks::DETAIL_LIMIT),
         "commit_message": task.feedback.as_ref().map(|feedback| &feedback["integration"]["commit_message"])
-    })
-}
-
-fn unresolved(
-    core: &Core,
-    task: &mut Task,
-    outcome: &git::Integration,
-    files: &[String],
-) -> Result<Landing> {
-    let (kind, reason) = match outcome {
-        git::Integration::Conflict(_) => (Outcome::Conflict, "conflicts with the current branch"),
-        git::Integration::UserEdits(_) => (Outcome::UserEdits, "you have uncommitted edits"),
-        _ => unreachable!("only unresolved integration outcomes reach this helper"),
-    };
-    let branch = worktree_branch(&core.state, task)?;
-    let text = format!(
-        "{reason} in {}; the change is on branch {branch}",
-        files.join(", ")
-    );
-    land(task, kind, "run", &text, None, Some(&branch), files);
-    Ok(Landing {
-        status: status::NEEDS_USER,
-        text,
     })
 }
 

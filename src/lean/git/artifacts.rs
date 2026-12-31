@@ -9,7 +9,7 @@ pub(crate) fn commit_artifacts(
     purpose: CommitPurpose,
     require_all: bool,
 ) -> Result<String> {
-    commit_artifact_files(worktree, outputs, commit_subject(purpose), require_all)
+    commit_artifact_files(worktree, outputs, purpose.subject(), require_all)
 }
 
 pub(crate) fn commit_artifacts_with_message(

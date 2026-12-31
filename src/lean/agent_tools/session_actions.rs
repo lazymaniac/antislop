@@ -35,11 +35,8 @@ impl Core {
     fn merge_session(&self, conversation: &str) -> Result<MergeStep> {
         let finished = |result| Ok(MergeStep::Finished(result));
         let project = PathBuf::from(self.store.conversation(conversation)?.project);
-        let completion = self.store.db().query_row(
-            "SELECT payload FROM events WHERE conversation_id=?1 AND kind='session_completed' AND json_extract(payload,'$.cleanup_complete')=1 ORDER BY seq DESC LIMIT 1",
-            [conversation],
-            |row| row.get::<_, String>(0),
-        ).optional()?.map(|payload| serde_json::from_str::<Value>(&payload)).transpose()?;
+        let completion = self.store.db().query_value::<String>("SELECT payload FROM events WHERE conversation_id=?1 AND kind='session_completed' AND json_extract(payload,'$.cleanup_complete')=1 ORDER BY seq DESC LIMIT 1",
+            [conversation]).optional()?.map(|payload| serde_json::from_str::<Value>(&payload)).transpose()?;
         let recorded = self.persisted_session_branch(conversation)?;
         let branch = match (&completion, &recorded) {
             (Some(completion), _) => completion["branch"].as_str(),
@@ -215,10 +212,7 @@ mod tests {
         git(&project, &["checkout", "main"]);
 
         let core = Core::open_example(&state);
-        let conversation = core
-            .store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap();
+        let conversation = core.store.test_conversation(&project);
         core.store
             .append_event(
                 &conversation.id,
@@ -245,11 +239,8 @@ mod tests {
         assert_eq!(result["status"], "succeeded");
         assert!(result["summary"].as_str().unwrap().contains("into main"));
         assert_eq!(core.store.conversations().unwrap().len(), 1);
-        let event: String = core.store.db().query_row(
-            "SELECT payload FROM events WHERE conversation_id=?1 AND kind='session_action_result' ORDER BY seq DESC LIMIT 1",
-            [&conversation.id],
-            |row| row.get(0),
-        ).unwrap();
+        let event: String = core.store.db().query_value("SELECT payload FROM events WHERE conversation_id=?1 AND kind='session_action_result' ORDER BY seq DESC LIMIT 1",
+            [&conversation.id]).unwrap();
         let event: Value = serde_json::from_str(&event).unwrap();
         assert_eq!(event["action"], "merge_with_main");
         assert_eq!(event["result"], result);
@@ -300,11 +291,7 @@ mod tests {
                 "main edit\n",
             );
             let core = Core::open_example(&directory.path().join("state"));
-            let conversation = core
-                .store
-                .create_conversation(project.to_str().unwrap())
-                .unwrap()
-                .id;
+            let conversation = core.store.test_conversation(&project).id;
             core.store
                 .append_event(
                     &conversation,

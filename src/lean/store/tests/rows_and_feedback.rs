@@ -63,9 +63,7 @@ fn a_newer_schema_is_refused_not_rewritten() {
     let path = dir.path().join("core.db");
     drop(Store::open(&path).unwrap());
     let connection = Connection::open(&path).unwrap();
-    let version: u32 = connection
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .unwrap();
+    let version: u32 = connection.query_value("PRAGMA user_version", []).unwrap();
     assert_eq!(version, SCHEMA);
     connection
         .pragma_update(None, "user_version", SCHEMA + 1)

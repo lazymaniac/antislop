@@ -29,10 +29,9 @@ pub(super) fn load(core: &Core, req: TaskRecoveryRequest, actor: &str) -> Result
         config,
         spec,
         task,
-        token,
         integrated_files: Vec::new(),
         preserved_branch: None,
-        notice: None,
+        notice: String::new(),
         cancel: Arc::new(AtomicBool::new(false)),
         interrupted: None,
     })
@@ -47,8 +46,7 @@ fn validate_request(req: &TaskRecoveryRequest, task: &Task, token: &str) -> Resu
 }
 
 fn allowed_status(action: &RecoveryAction, status: &str) -> bool {
-    is_running_action(action)
-        && matches!(status, status::QUEUED | status::WORKING | status::REVIEWING)
+    can_interrupt(action) && matches!(status, status::QUEUED | status::WORKING | status::REVIEWING)
         || matches!(
             status,
             status::COORDINATING
@@ -60,7 +58,7 @@ fn allowed_status(action: &RecoveryAction, status: &str) -> bool {
         )
 }
 
-fn is_running_action(action: &RecoveryAction) -> bool {
+pub(super) fn can_interrupt(action: &RecoveryAction) -> bool {
     matches!(
         action,
         RecoveryAction::RestartAgent | RecoveryAction::CancelTask
@@ -69,9 +67,9 @@ fn is_running_action(action: &RecoveryAction) -> bool {
 
 pub(super) fn interrupt_if_active(
     core: &Core,
-    work: &mut RecoveryWork,
+    work: &RecoveryWork,
 ) -> Option<TaskRecoveryResponse> {
-    if !is_running_action(&work.req.action) {
+    if !can_interrupt(&work.req.action) {
         return None;
     }
     let active = core
@@ -82,7 +80,10 @@ pub(super) fn interrupt_if_active(
     let (_, cancel) = active.get(&work.task.id)?;
     queue_restart(core, work);
     cancel.store(true, Ordering::SeqCst);
-    Some(response::interrupted(work))
+    Some(response::interrupted(
+        work,
+        "stopping the current round before restarting the agent",
+    ))
 }
 
 fn queue_restart(core: &Core, work: &RecoveryWork) {

@@ -97,7 +97,6 @@ pub(super) fn prepare(
         "effort": spec.effort,
     });
     let status = directory.join("status.json");
-    command.args(&spec.args);
     command.arg("--extension");
     command.arg(adapter);
     command.arg("--session-dir");

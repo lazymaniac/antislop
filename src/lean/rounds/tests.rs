@@ -11,10 +11,7 @@ mod session_loss;
 fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Task) {
     let dir = tempfile::tempdir().unwrap();
     let core = Core::open_example(&dir.path().join(".antislop"));
-    let conversation = core
-        .store
-        .create_conversation(dir.path().to_str().unwrap())
-        .unwrap();
+    let conversation = core.store.test_conversation(dir.path());
     let _message = core
         .store
         .add_message(&conversation.id, "user", "Keep all context")
@@ -1390,11 +1387,7 @@ fn handoff_reads_only_requested_dependency_reports_and_no_dependency_verdicts() 
         let encoded: String = core
             .store
             .db()
-            .query_row(
-                &format!("SELECT {field} FROM tasks WHERE id=?1"),
-                [id],
-                |row| row.get(0),
-            )
+            .query_value(&format!("SELECT {field} FROM tasks WHERE id=?1"), [id])
             .unwrap();
         let reference: serde_json::Value =
             serde_json::from_str(encoded.strip_prefix("\0antislop-content:").unwrap()).unwrap();

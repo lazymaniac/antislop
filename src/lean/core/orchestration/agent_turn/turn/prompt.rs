@@ -345,9 +345,8 @@ mod tests {
     use crate::lean::prompt_context::{SessionContext, SessionStart};
     use crate::lean::risks::default_for_task;
 
-    #[test]
-    fn completed_prompt_layers_preserve_contracts_and_measure_sections_for_every_session() {
-        let (directory, core, conversation) = crate::lean::agent_tools::tests::core();
+    fn repository_session() -> (tempfile::TempDir, Arc<Core>, String) {
+        let (directory, core, conversation) = Core::example_session();
         git::ok(
             directory.path(),
             &["init", "--quiet", "--initial-branch=main"],
@@ -355,6 +354,12 @@ mod tests {
         .unwrap();
         std::fs::write(directory.path().join(".gitignore"), "state/\n").unwrap();
         git::commit_all(directory.path(), git::CommitPurpose::TestFixture).unwrap();
+        (directory, core, conversation)
+    }
+
+    #[test]
+    fn completed_prompt_layers_preserve_contracts_and_measure_sections_for_every_session() {
+        let (_directory, core, conversation) = repository_session();
         for agents in [tasks::AgentSet::NONE, tasks::AgentSet::default()] {
             for delivery in ["none", "artifact", "untracked", "code"] {
                 let contract: TaskContract = serde_json::from_value(json!({
@@ -385,7 +390,8 @@ mod tests {
                     .find(|task| task.spec["id"] == "subject")
                     .unwrap();
                 let contract: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
-                for reviewer in [false, true] {
+                for kind in [RoleKind::Executor, RoleKind::Reviewer] {
+                    let reviewer = kind == RoleKind::Reviewer;
                     let role = format!(
                         "{}:{}",
                         if reviewer { "reviewer" } else { "worker" },
@@ -403,10 +409,7 @@ mod tests {
                                 .finish_turn(&previous.id, store::TurnStatus::Done, None)
                                 .unwrap();
                         }
-                        let turn = core
-                            .store
-                            .start_turn(&conversation, &role, "fixture", 0, Some(&task.plan_id))
-                            .unwrap();
+
                         let project =
                             PathBuf::from(core.store.conversation(&conversation).unwrap().project);
                         let state = TurnState {
@@ -414,32 +417,15 @@ mod tests {
                                 task: task.id.clone(),
                                 round: task.round,
                             },
-                            conversation: &conversation,
-                            role: role.clone(),
-                            profile: core
-                                .config_snapshot()
-                                .resolve(
-                                    WorkKind::Analysis,
-                                    if reviewer {
-                                        RoleKind::Reviewer
-                                    } else {
-                                        RoleKind::Executor
-                                    },
-                                )
-                                .map(ProfileChain::from),
-                            cwd: project.clone(),
-                            add_dirs: vec![],
-                            provider: "fixture".into(),
                             resume: (start != SessionStart::Initial).then_some(session),
-                            decision: None,
-                            handoff: false,
-                            replace_session: false,
-                            inbox: vec![],
-                            history_mail: Default::default(),
-                            comments: vec![],
-                            blocked: vec![],
-                            upto_message: 0,
-                            turn,
+                            ..state_for(
+                                &core,
+                                &conversation,
+                                &role,
+                                &project,
+                                Some(&task.plan_id),
+                                kind,
+                            )
                         };
                         let spec = agent::Spec {
                             resume: state.resume.clone(),
@@ -558,14 +544,7 @@ mod tests {
         store::Task,
         PathBuf,
     ) {
-        let (directory, core, conversation) = crate::lean::agent_tools::tests::core();
-        git::ok(
-            directory.path(),
-            &["init", "--quiet", "--initial-branch=main"],
-        )
-        .unwrap();
-        std::fs::write(directory.path().join(".gitignore"), "state/\n").unwrap();
-        git::commit_all(directory.path(), git::CommitPurpose::TestFixture).unwrap();
+        let (directory, core, conversation) = repository_session();
         let contract: TaskContract = serde_json::from_value(json!({
             "id":"boundary","title":"Boundary","goal":"Verify the read-only boundary",
             "kind":"analysis","change_kind":"none",
@@ -618,31 +597,16 @@ mod tests {
             format!("reviewer:{}", task.id),
         ] {
             for start in [SessionStart::Initial, SessionStart::Resumed] {
-                let turn = core
-                    .store
-                    .start_turn(&conversation, &role, "fixture", 0, Some(&task.plan_id))
-                    .unwrap();
                 let state = TurnState {
-                    session_policy: SessionPolicy::Role,
-                    conversation: &conversation,
-                    role: role.clone(),
-                    profile: core
-                        .config_snapshot()
-                        .resolve(WorkKind::Analysis, RoleKind::Reviewer)
-                        .map(ProfileChain::from),
-                    cwd: project.clone(),
-                    add_dirs: vec![],
-                    provider: "fixture".into(),
                     resume: (start != SessionStart::Initial).then(|| format!("{role}-{start:?}")),
-                    decision: None,
-                    handoff: false,
-                    replace_session: false,
-                    inbox: vec![],
-                    history_mail: Default::default(),
-                    comments: vec![],
-                    blocked: vec![],
-                    upto_message: 0,
-                    turn,
+                    ..state_for(
+                        &core,
+                        &conversation,
+                        &role,
+                        &project,
+                        Some(&task.plan_id),
+                        RoleKind::Reviewer,
+                    )
                 };
                 // The reviewing roles carry their boundary the way production
                 // renders it: the auditor's self-contained boundary and
@@ -730,7 +694,7 @@ mod tests {
 
     #[test]
     fn activation_guidance_interpolates_runtime_flags_only_for_workers() {
-        let (_directory, core, conversation) = crate::lean::agent_tools::tests::core();
+        let (_directory, core, conversation) = Core::example_session();
         let tasks = core
             .store
             .add_plan(
@@ -751,47 +715,27 @@ mod tests {
             task.id,
             core.state.display()
         );
-        for reviewer in [false, true] {
+        for kind in [RoleKind::Executor, RoleKind::Reviewer] {
+            let reviewer = kind == RoleKind::Reviewer;
             let role = format!(
                 "{}:{}",
                 if reviewer { "reviewer" } else { "worker" },
                 task.id
             );
-            let turn = core
-                .store
-                .start_turn(&conversation, &role, "fixture", 0, Some(&task.plan_id))
-                .unwrap();
+
             let state = TurnState {
                 session_policy: SessionPolicy::TaskRound {
                     task: task.id.clone(),
                     round: task.round,
                 },
-                conversation: &conversation,
-                role: role.clone(),
-                profile: core
-                    .config_snapshot()
-                    .resolve(
-                        WorkKind::Analysis,
-                        if reviewer {
-                            RoleKind::Reviewer
-                        } else {
-                            RoleKind::Executor
-                        },
-                    )
-                    .map(ProfileChain::from),
-                cwd: spec.cwd.clone(),
-                add_dirs: vec![],
-                provider: "fixture".into(),
-                resume: None,
-                decision: None,
-                handoff: false,
-                replace_session: false,
-                inbox: vec![],
-                history_mail: Default::default(),
-                comments: vec![],
-                blocked: vec![],
-                upto_message: 0,
-                turn,
+                ..state_for(
+                    &core,
+                    &conversation,
+                    &role,
+                    &spec.cwd,
+                    Some(&task.plan_id),
+                    kind,
+                )
             };
             let contract: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
             let prompt = prepare_prompt(
@@ -838,31 +782,17 @@ mod tests {
                 rusqlite::params![core.opened_ms - 1, previous.id],
             )
             .unwrap();
-        let turn = core
-            .store
-            .start_turn(&conversation, &role, "fixture", 0, Some(&task.plan_id))
-            .unwrap();
+
         let state = TurnState {
-            session_policy: SessionPolicy::Role,
-            conversation: &conversation,
-            role: role.clone(),
-            profile: core
-                .config_snapshot()
-                .resolve(WorkKind::Analysis, RoleKind::Executor)
-                .map(ProfileChain::from),
-            cwd: project.clone(),
-            add_dirs: vec![],
-            provider: "fixture".into(),
             resume: Some("old-session".into()),
-            decision: None,
-            handoff: false,
-            replace_session: false,
-            inbox: vec![],
-            history_mail: Default::default(),
-            comments: vec![],
-            blocked: vec![],
-            upto_message: 0,
-            turn,
+            ..state_for(
+                &core,
+                &conversation,
+                &role,
+                &project,
+                Some(&task.plan_id),
+                RoleKind::Executor,
+            )
         };
         let mut spec = spec_at(&project);
         spec.runtime = core.state.clone();
@@ -890,10 +820,17 @@ mod tests {
             .unwrap();
     }
 
-    fn state_for<'a>(core: &Core, conversation: &'a str, role: &str, cwd: &Path) -> TurnState<'a> {
+    fn state_for<'a>(
+        core: &Core,
+        conversation: &'a str,
+        role: &str,
+        cwd: &Path,
+        plan: Option<&str>,
+        kind: RoleKind,
+    ) -> TurnState<'a> {
         let turn = core
             .store
-            .start_turn(conversation, role, "fixture", 0, None)
+            .start_turn(conversation, role, "fixture", 0, plan)
             .unwrap();
         TurnState {
             session_policy: SessionPolicy::Role,
@@ -901,7 +838,7 @@ mod tests {
             role: role.into(),
             profile: core
                 .config_snapshot()
-                .resolve(WorkKind::Analysis, RoleKind::Executor)
+                .resolve(WorkKind::Analysis, kind)
                 .map(ProfileChain::from),
             cwd: cwd.into(),
             add_dirs: vec![],
@@ -973,7 +910,14 @@ mod tests {
             (ORCHESTRATOR.into(), &orchestrator, "LAST_MESSAGE_SENTINEL"),
         ];
         for (role, mut prompt, marker) in roles {
-            let state = state_for(&core, &conversation, &role, &project);
+            let state = state_for(
+                &core,
+                &conversation,
+                &role,
+                &project,
+                None,
+                RoleKind::Executor,
+            );
             let mut build = || {
                 let mut inputs = TurnInputs::default();
                 let spec = spec_at(&project);
@@ -1000,7 +944,14 @@ mod tests {
     #[test]
     fn only_a_switched_session_is_told_the_previous_agent_was_cut_off() {
         let (_directory, core, conversation, _task, project) = boundary_fixture();
-        let state = state_for(&core, &conversation, PLAN_REVIEWER, &project);
+        let state = state_for(
+            &core,
+            &conversation,
+            PLAN_REVIEWER,
+            &project,
+            None,
+            RoleKind::Executor,
+        );
         let spec = spec_at(&project);
         let build = |switched| {
             prepare_prompt(

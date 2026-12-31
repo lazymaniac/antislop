@@ -37,10 +37,9 @@ impl Core {
         let payload = json!({"plan":revision.plan,"scope_revision":request,"scope":scope,"previous_scope":old,"base_revision":revision.base_revision,"document":document,"tasks":specs,"parallel":tasks::parallel_peers(specs),"review":{"approved":true},"automatic":false,"revision_token":fingerprint});
         let mut db = self.store.db();
         let tx = db.transaction()?;
-        let current: i64 = tx.query_row(
+        let current: i64 = tx.query_value(
             "SELECT revision FROM plan_heads WHERE plan_id=?1",
             [&revision.plan],
-            |r| r.get(0),
         )?;
         require(current == revision.base_revision, "stale plan revision")?;
         tx.execute(
@@ -70,10 +69,9 @@ impl Core {
             .store
             .pending_scope_revision(plan)?
             .ok_or_else(|| Error::Invalid("no scope amendment awaiting acceptance".into()))?;
-        let proposal: String = self.store.db().query_row(
+        let proposal: String = self.store.db().query_value(
             "SELECT proposal FROM plan_revision_jobs WHERE id=?1 AND conversation_id=?2",
             rusqlite::params![request, conversation],
-            |r| r.get(0),
         )?;
         let mut revision: PlanRevision = serde_json::from_str(&proposal)?;
         require(
@@ -204,10 +202,9 @@ impl Core {
         key: &str,
     ) -> Result<()> {
         if let Some(request) = self.store.pending_scope_revision(plan)? {
-            let previous: String = self.store.db().query_row(
+            let previous: String = self.store.db().query_value(
                 "SELECT request_key FROM plan_revision_jobs WHERE id=?1",
                 [request],
-                |r| r.get(0),
             )?;
             if previous != key {
                 self.discard_scope_revision(
@@ -259,11 +256,7 @@ mod tests {
         let state = dir.path().join("state");
         let config = Config::example();
         let core = Core::open(&state, config.clone()).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(dir.path()).id;
         core.store
             .add_message(&conversation, "user", "Export CSV locally")
             .unwrap();
@@ -458,11 +451,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path().join("state");
         let core = Core::open_example(&state);
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(dir.path()).id;
         core.store
             .add_message(&conversation, "user", "Build tool")
             .unwrap();
@@ -589,12 +578,8 @@ mod tests {
         );
         let stored_turn: String = core
             .store
-            .db()
-            .query_row(
-                "SELECT review_turn FROM review_finding_dispositions WHERE task_id=?1 AND finding_id='C1:deadbeef'",
-                [&baseline[0].id],
-                |r| r.get(0),
-            )
+            .db().query_value("SELECT review_turn FROM review_finding_dispositions WHERE task_id=?1 AND finding_id='C1:deadbeef'",
+                [&baseline[0].id])
             .unwrap();
         assert_eq!(stored_turn, second_review);
 

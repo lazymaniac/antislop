@@ -69,7 +69,7 @@ impl Core {
         round: u32,
     ) -> Result<Vec<RoundInterruption>> {
         let db = self.store.db();
-        crate::lean::store::query_rows(&db, "SELECT s.round,t.role,t.status,t.error FROM turns t JOIN turn_scopes s ON s.turn_id=t.id
+        db.query_rows("SELECT s.round,t.role,t.status,t.error FROM turns t JOIN turn_scopes s ON s.turn_id=t.id
              WHERE s.task_id=?1 AND s.round=(SELECT max(round) FROM turn_scopes WHERE task_id=?1 AND round<?2)
              AND t.role IN ('worker:'||?1,'reviewer:'||?1) AND t.status IN ('failed','interrupted','cancelled')
              AND t.rowid=(SELECT max(n.rowid) FROM turns n JOIN turn_scopes ns ON ns.turn_id=n.id WHERE ns.task_id=s.task_id AND ns.round=s.round AND n.role=t.role)

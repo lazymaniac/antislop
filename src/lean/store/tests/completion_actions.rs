@@ -22,7 +22,7 @@ fn counts(store: &Store, conversation: &str) -> (i64, i64, i64) {
                     (SELECT count(*) FROM events WHERE conversation_id=?1),
                     (SELECT count(*) FROM completion_action_receipts WHERE conversation_id=?1)",
             [conversation],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .unwrap()
 }

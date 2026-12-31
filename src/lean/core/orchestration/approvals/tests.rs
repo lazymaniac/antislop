@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::ProviderKind;
+use crate::lean::store::QueryExt;
 
 const COMMAND: &str = include_str!("../../../../../tests/fixtures/approvals/claude/command.txt");
 const TRUST: &str = include_str!("../../../../../tests/fixtures/approvals/claude/trust.txt");
@@ -21,16 +22,6 @@ mod repository;
 
 fn dialog(fixture: &str) -> Approval {
     approvals::detect(ProviderKind::Claude, fixture.split_once('\n').unwrap().1).unwrap()
-}
-
-fn setup() -> (tempfile::TempDir, Arc<Core>, String) {
-    let directory = tempfile::tempdir().unwrap();
-    let core = Core::open_example(&directory.path().join("state"));
-    let conversation = core
-        .store
-        .create_conversation(directory.path().to_str().unwrap())
-        .unwrap();
-    (directory, core, conversation.id)
 }
 
 fn seat(core: &Core, conversation: &str, role: &str) -> ApprovalSeat {
@@ -72,7 +63,7 @@ fn open_request(core: &Core, conversation: &str) -> (String, String) {
             .query_row(
                 "SELECT id,decider FROM approvals WHERE conversation_id=?1 AND state='open'",
                 [conversation],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.try_into(),
             )
             .ok();
         if let Some(found) = found {
@@ -85,7 +76,7 @@ fn open_request(core: &Core, conversation: &str) -> (String, String) {
 
 #[test]
 fn a_supervised_approval_waits_for_the_user_and_presses_their_choice() {
-    let (_directory, core, conversation) = setup();
+    let (_directory, core, conversation) = Core::example_session();
     let seat = seat(&core, &conversation, "worker:t1");
     let done = settle(&core, &seat, dialog(COMMAND), true);
     let (request, decider) = open_request(&core, &conversation);
@@ -106,7 +97,7 @@ fn a_supervised_approval_waits_for_the_user_and_presses_their_choice() {
 
 #[test]
 fn an_autonomous_approval_goes_to_the_orchestrator_who_may_escalate() {
-    let (_directory, core, conversation) = setup();
+    let (_directory, core, conversation) = Core::example_session();
     // This test supplies the orchestrator's decisions directly. Reserve its
     // activity so wake() cannot also launch an unrelated provider process.
     assert!(core.activity.start_orchestrator(&conversation).is_some());
@@ -200,7 +191,7 @@ fn automatic_approvals_choose_once_even_when_mode_changes_during_a_dialog() {
         (false, "automatic"),
         (true, "automatic"),
     ] {
-        let (_directory, core, conversation) = setup();
+        let (_directory, core, conversation) = Core::example_session();
         let mut config = (*core.config_snapshot()).clone();
         config.policy.single_agent = single_agent;
         core.replace_config(config);
@@ -264,7 +255,7 @@ fn planning_dependencies_and_the_deciding_roles_ask_the_user() {
         "planning-research:consultation",
         crate::lean::PLAN_REVIEWER,
     ] {
-        let (_directory, core, conversation) = setup();
+        let (_directory, core, conversation) = Core::example_session();
         core.store
             .interview_summary(&conversation, "Inspect", 0)
             .unwrap();
@@ -287,7 +278,7 @@ fn planning_dependencies_and_the_deciding_roles_ask_the_user() {
 
 #[test]
 fn a_dialog_that_left_the_screen_closes_the_approval_without_keys() {
-    let (_directory, core, conversation) = setup();
+    let (_directory, core, conversation) = Core::example_session();
     let seat = seat(&core, &conversation, "worker:t1");
     let done = settle(&core, &seat, dialog(COMMAND), false);
     let (verdict, _) = done.recv_timeout(Duration::from_secs(120)).unwrap();
@@ -306,7 +297,7 @@ fn a_dialog_that_left_the_screen_closes_the_approval_without_keys() {
 
 #[test]
 fn cancelling_the_turn_stops_the_wait_and_closes_the_approval() {
-    let (_directory, core, conversation) = setup();
+    let (_directory, core, conversation) = Core::example_session();
     let seat = seat(&core, &conversation, "worker:t1");
     let cancel = Arc::new(AtomicBool::new(false));
     let (worker_core, worker_cancel) = (core.clone(), cancel.clone());
@@ -326,7 +317,7 @@ fn cancelling_the_turn_stops_the_wait_and_closes_the_approval() {
 
 #[test]
 fn trusting_a_directory_the_runtime_allocated_is_answered_without_asking() {
-    let (_directory, core, conversation) = setup();
+    let (_directory, core, conversation) = Core::example_session();
     let mut seat = seat(&core, &conversation, "worker:t1");
     let approval = dialog(TRUST);
     assert_eq!(approval.kind, Kind::Trust);
@@ -346,7 +337,7 @@ fn trusting_a_directory_the_runtime_allocated_is_answered_without_asking() {
     let asked: i64 = core
         .store
         .db()
-        .query_row("SELECT count(*) FROM approvals", [], |row| row.get(0))
+        .query_value("SELECT count(*) FROM approvals", [])
         .unwrap();
     assert_eq!(asked, 0);
 
@@ -364,7 +355,7 @@ fn trusting_a_directory_the_runtime_allocated_is_answered_without_asking() {
 
 #[test]
 fn trust_approval_does_not_match_a_sibling_prefix_or_ambiguous_target() {
-    let (_directory, core, conversation) = setup();
+    let (_directory, core, conversation) = Core::example_session();
     let mut seat = seat(&core, &conversation, "worker:t1");
     let mut approval = dialog(TRUST);
     let allocated = PathBuf::from("/runtime/work/project");
@@ -388,7 +379,7 @@ fn trust_approval_does_not_match_a_sibling_prefix_or_ambiguous_target() {
 
 #[test]
 fn claude_2_1_353_trust_live_matches_only_the_exact_allocated_directory() {
-    let (_directory, core, conversation) = setup();
+    let (_directory, core, conversation) = Core::example_session();
     let mut seat = seat(&core, &conversation, "worker:t1");
     let approval = dialog(TRUST_LIVE);
     assert_eq!(approval.kind, Kind::Trust);
@@ -400,7 +391,7 @@ fn claude_2_1_353_trust_live_matches_only_the_exact_allocated_directory() {
     let asked: i64 = core
         .store
         .db()
-        .query_row("SELECT count(*) FROM approvals", [], |row| row.get(0))
+        .query_value("SELECT count(*) FROM approvals", [])
         .unwrap();
     assert_eq!(asked, 0);
     let mut sibling = dialog(TRUST_LIVE);
@@ -421,7 +412,7 @@ fn claude_2_1_353_trust_live_matches_only_the_exact_allocated_directory() {
 
 #[test]
 fn claude_2_1_353_own_mcp_is_automatic_but_foreign_mcp_is_delegated() {
-    let (_directory, core, conversation) = setup();
+    let (_directory, core, conversation) = Core::example_session();
     let seat = seat(&core, &conversation, "worker:t1");
     let own_text = MCP_LIVE.replace("probe", "antislop");
     let own =
@@ -450,7 +441,7 @@ fn claude_2_1_353_own_mcp_is_automatic_but_foreign_mcp_is_delegated() {
 #[test]
 fn claude_2_1_353_automatic_mode_picks_only_the_one_time_yes() {
     for fixture in [BASH_LIVE, MCP_LIVE, WRITE_LIVE, READ_LIVE] {
-        let (_directory, core, conversation) = setup();
+        let (_directory, core, conversation) = Core::example_session();
         core.set_approval_mode(&conversation, "automatic").unwrap();
         let seat = seat(&core, &conversation, "worker:t1");
         let approval = dialog(fixture);
@@ -462,11 +453,11 @@ fn claude_2_1_353_automatic_mode_picks_only_the_one_time_yes() {
         let asked: i64 = core
             .store
             .db()
-            .query_row("SELECT count(*) FROM approvals", [], |row| row.get(0))
+            .query_value("SELECT count(*) FROM approvals", [])
             .unwrap();
         assert_eq!(asked, 0);
     }
-    let (_directory, core, conversation) = setup();
+    let (_directory, core, conversation) = Core::example_session();
     core.set_approval_mode(&conversation, "automatic").unwrap();
     let seat = seat(&core, &conversation, "worker:t1");
     let mut persistent = dialog(BASH_LIVE);
@@ -489,7 +480,7 @@ fn claude_2_1_353_automatic_mode_picks_only_the_one_time_yes() {
 
 #[test]
 fn claude_trust_of_a_wrapped_path_is_automatic_only_for_the_allocated_directory() {
-    let (_directory, core, conversation) = setup();
+    let (_directory, core, conversation) = Core::example_session();
     let mut seat = seat(&core, &conversation, "worker:t1");
     let assert_user_decides = |seat: &ApprovalSeat, approval: Approval| {
         let done = settle(&core, seat, approval, true);
@@ -550,7 +541,7 @@ fn claude_sibling_trust_and_foreign_mcp_go_to_the_orchestrator_in_autonomous_mod
     let mut sibling = dialog(TRUST_LIVE);
     sibling.summary = "/private/tmp/claude353/trustproj-evil".into();
     for (approval, choice) in [(sibling, "1"), (dialog(MCP_LIVE), "3")] {
-        let (_directory, core, conversation) = setup();
+        let (_directory, core, conversation) = Core::example_session();
         assert!(core.activity.start_orchestrator(&conversation).is_some());
         core.store
             .interview_summary(&conversation, "Inspect", 0)
@@ -573,7 +564,7 @@ fn claude_sibling_trust_and_foreign_mcp_go_to_the_orchestrator_in_autonomous_mod
 
 #[test]
 fn a_restart_closes_the_approvals_nobody_waits_for_any_more() {
-    let (_directory, core, conversation) = setup();
+    let (_directory, core, conversation) = Core::example_session();
     let seat = seat(&core, &conversation, "worker:t1");
     let _done = settle(&core, &seat, dialog(COMMAND), true);
     let (request, _) = open_request(&core, &conversation);

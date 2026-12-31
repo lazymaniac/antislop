@@ -67,18 +67,14 @@ fn infer_event_plan(
 
 fn query_turn_plan(db: &rusqlite::Connection, turn_id: &str) -> Result<Option<String>> {
     Ok(db
-        .query_row("SELECT plan_id FROM turns WHERE id=?1", [turn_id], |row| {
-            row.get::<_, Option<String>>(0)
-        })
+        .query_value::<Option<String>>("SELECT plan_id FROM turns WHERE id=?1", [turn_id])
         .optional()?
         .flatten())
 }
 
 fn query_task_plan(db: &rusqlite::Connection, task_id: &str) -> Result<Option<String>> {
     Ok(db
-        .query_row("SELECT plan_id FROM tasks WHERE id=?1", [task_id], |row| {
-            row.get::<_, Option<String>>(0)
-        })
+        .query_value::<Option<String>>("SELECT plan_id FROM tasks WHERE id=?1", [task_id])
         .optional()?
         .flatten())
 }

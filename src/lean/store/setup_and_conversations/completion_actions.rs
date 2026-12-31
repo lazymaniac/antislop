@@ -62,7 +62,7 @@ impl Store {
                 "SELECT completion_seq,action,message_seq FROM completion_action_receipts
                  WHERE conversation_id=?1 AND operation_id=?2",
                 params![conversation, operation_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| row.try_into(),
             )
             .optional()?;
         if let Some((saved_completion, saved_action, message)) = saved {
@@ -101,7 +101,7 @@ impl Store {
                 "SELECT seq,COALESCE(json_extract(payload,'$.cleanup_complete')=1,0) FROM events
                  WHERE conversation_id=?1 AND kind='session_completed' ORDER BY seq DESC LIMIT 1",
                 [conversation],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.try_into(),
             )
             .optional()?;
         crate::require(
@@ -143,13 +143,12 @@ impl Store {
         conversation: &str,
         completion: i64,
     ) -> Result<bool> {
-        let last_result: Option<i64> = tx.query_row(
+        let last_result: Option<i64> = tx.query_value(
             "SELECT MAX(seq) FROM events
              WHERE conversation_id=?1 AND seq>?2 AND kind='session_action_result'
              AND json_extract(payload,'$.action')='continue_work'
              AND json_type(payload,'$.result') IS NOT NULL",
             params![conversation, completion],
-            |row| row.get(0),
         )?;
         let Some(last_result) = last_result else {
             return Ok(false);

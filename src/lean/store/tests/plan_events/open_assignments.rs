@@ -131,10 +131,9 @@ fn apply(store: &Store, conversation: &str, task: &Task, kind: &str) {
 fn disposition(store: &Store, kind: &str) -> String {
     store
         .db()
-        .query_row(
+        .query_value(
             "SELECT disposition FROM interruption_claims WHERE owner_kind=?1",
             [kind],
-            |row| row.get(0),
         )
         .expect(kind)
 }

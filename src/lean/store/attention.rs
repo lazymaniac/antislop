@@ -106,8 +106,7 @@ impl Store {
     pub(in crate::lean) fn attention_snapshot(&self) -> Result<AttentionSnapshot> {
         let mut connection = self.db();
         let db = connection.transaction()?;
-        let conversations = query_rows(
-            &db,
+        let conversations = db.query_rows(
             "SELECT id,project,created_ms FROM conversations ORDER BY created_ms,id",
             [],
             Conversation::from_row,
@@ -140,10 +139,9 @@ impl Store {
         }
         // The last sequence ever assigned: deleting a conversation removes
         // its events but never moves this back.
-        let watermark: i64 = db.query_row(
+        let watermark: i64 = db.query_value(
             "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='events'),0)",
             [],
-            |row| row.get(0),
         )?;
         items.sort_by(|a, b| a.arrival_order().cmp(&b.arrival_order()));
         Ok(AttentionSnapshot {
@@ -161,10 +159,9 @@ impl Store {
         attention_agent_questions(scope, plan.as_deref(), &mut items)?;
         self.attention_question(scope, &mut items)?;
         self.attention_completion(scope, &mut items)?;
-        let paused: bool = scope.db.query_row(
+        let paused: bool = scope.db.query_value(
             "SELECT EXISTS(SELECT 1 FROM pauses WHERE conversation_id=?1)",
             [&scope.conversation.id],
-            |row| row.get(0),
         )?;
         if !paused {
             if let Some(plan) = &plan {
@@ -177,10 +174,9 @@ impl Store {
 
     fn attention_label(&self, db: &Connection, id: &str) -> Result<String> {
         let title: Option<String> = db
-            .query_row(
+            .query_value(
                 "SELECT title FROM session_titles WHERE conversation=?1",
                 [id],
-                |row| row.get(0),
             )
             .optional()?;
         if let Some(title) = title.filter(|title| !title.trim().is_empty()) {
@@ -205,11 +201,10 @@ impl Store {
     /// of review findings gives the session another goal, which ends any
     /// question. Free text answers nothing.
     fn attention_question(&self, scope: &Scope<'_>, items: &mut Vec<AttentionItem>) -> Result<()> {
-        let asked: Option<i64> = scope.db.query_row(
+        let asked: Option<i64> = scope.db.query_value(
             "SELECT MAX(seq) FROM events WHERE conversation_id=?1
              AND kind IN ('user_decision_requested','interview_question')",
             [&scope.conversation.id],
-            |row| row.get(0),
         )?;
         let Some(asked) = asked else {
             return Ok(());
@@ -288,14 +283,7 @@ impl Store {
                 "SELECT seq,plan_id,payload,created_ms FROM events
                  WHERE conversation_id=?1 AND kind='session_completed' ORDER BY seq DESC LIMIT 1",
                 [&scope.conversation.id],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, i64>(3)?,
-                    ))
-                },
+                |row| <(i64, Option<String>, String, i64)>::try_from(row),
             )
             .optional()?;
         let Some((seq, plan, payload, ms)) = latest else {
@@ -423,11 +411,10 @@ fn attention_agent_questions(
 fn latest_plan_id(scope: &Scope<'_>) -> Result<Option<String>> {
     Ok(scope
         .db
-        .query_row(
+        .query_value(
             "SELECT plan_id FROM tasks WHERE conversation_id=?1
              ORDER BY created_ms DESC, rowid DESC LIMIT 1",
             [&scope.conversation.id],
-            |row| row.get(0),
         )
         .optional()?)
 }
@@ -475,13 +462,10 @@ fn stopped_tasks(scope: &Scope<'_>, plan: &str) -> Result<Vec<StoppedTask>> {
 
 fn attention_tasks(scope: &Scope<'_>, plan: &str, items: &mut Vec<AttentionItem>) -> Result<()> {
     // A coordination wait is normal while other work of the session runs.
-    let working: bool = scope.db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status IN ('running','parked'))
+    let working: bool = scope.db.query_value("SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status IN ('running','parked'))
              OR EXISTS(SELECT 1 FROM tasks WHERE conversation_id=?1 AND plan_id=?2
                        AND status IN ('working','reviewing'))",
-        params![scope.conversation.id, plan],
-        |row| row.get(0),
-    )?;
+        params![scope.conversation.id, plan])?;
     for task in stopped_tasks(scope, plan)? {
         let found = match task.status.as_str() {
             status::QUEUED => interrupted_task(scope, plan, &task)?,
@@ -683,11 +667,10 @@ impl Store {
                 }
                 _ => continue,
             };
-            let superseded: bool = scope.db.query_row(
+            let superseded: bool = scope.db.query_value(
                 "SELECT EXISTS(SELECT 1 FROM events
                  WHERE conversation_id=?1 AND kind='session_completed' AND seq>?2)",
                 params![scope.conversation.id, at.seq as i64],
-                |row| row.get(0),
             )?;
             if at.seq > 0 && superseded {
                 continue;

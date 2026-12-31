@@ -72,7 +72,7 @@ impl Core {
         let (upto, plan): (i64, Option<String>) = self.store.db().query_row(
             "SELECT upto_message,plan_id FROM turns WHERE id=?1 AND conversation_id=?2",
             rusqlite::params![turn, conversation],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )?;
         self.pending_plan_report(conversation, upto as u64, plan.as_deref())
     }

@@ -8,11 +8,8 @@ impl Core {
         role: &str,
         turn: &str,
     ) -> Result<()> {
-        let open: bool = self.store.db().query_row(
-            "SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1 AND conversation_id=?2 AND role=?3 AND status='running')",
-            rusqlite::params![turn, conversation, role],
-            |row| row.get(0),
-        )?;
+        let open: bool = self.store.db().query_value("SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1 AND conversation_id=?2 AND role=?3 AND status='running')",
+            rusqlite::params![turn, conversation, role])?;
         require(open, "turn is closed or belongs to another agent")?;
         if let Some((task, _)) = task_role(role) {
             self.require_current_task_generation(turn, task)?;
@@ -21,11 +18,8 @@ impl Core {
     }
 
     pub(super) fn require_current_task_generation(&self, turn: &str, task: &str) -> Result<()> {
-        let current: bool = self.store.db().query_row(
-            "SELECT x.generation=coalesce(i.generation,0) FROM turn_inputs x LEFT JOIN task_inputs i ON i.task_id=?2 WHERE x.turn_id=?1",
-            rusqlite::params![turn, task],
-            |row| row.get(0),
-        ).optional()?.ok_or_else(|| Error::Invalid(format!("turn {turn}: missing task input binding; start a fresh task turn")))?;
+        let current: bool = self.store.db().query_value("SELECT x.generation=coalesce(i.generation,0) FROM turn_inputs x LEFT JOIN task_inputs i ON i.task_id=?2 WHERE x.turn_id=?1",
+            rusqlite::params![turn, task]).optional()?.ok_or_else(|| Error::Invalid(format!("turn {turn}: missing task input binding; start a fresh task turn")))?;
         require(current, "task inputs changed; this turn is superseded")
     }
 

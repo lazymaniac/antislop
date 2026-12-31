@@ -957,10 +957,9 @@ fn interview_reframing_on_an_existing_database_keeps_exact_fields_and_the_origin
         .unwrap();
     let stored: i64 = store
         .db()
-        .query_row(
+        .query_value(
             "SELECT length(payload) FROM events WHERE kind='interview_reframing'",
             [],
-            |row| row.get(0),
         )
         .unwrap();
     assert!(stored < 4096, "event row grew to {stored} bytes");
@@ -1061,7 +1060,7 @@ fn interview_reframing_failed_write_leaves_no_partial_state() {
     let results = || -> i64 {
         store
             .db()
-            .query_row("SELECT COUNT(*) FROM agent_results", [], |row| row.get(0))
+            .query_value("SELECT COUNT(*) FROM agent_results", [])
             .unwrap()
     };
     assert_eq!(results(), 0);

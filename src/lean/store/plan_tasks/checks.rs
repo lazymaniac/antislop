@@ -124,7 +124,7 @@ fn previous_check(store: &Store, task: &str, round: u32, check: &str) -> Result<
         .query_row(
             "SELECT state,status,note FROM checks WHERE task_id=?1 AND round=?2 AND check_id=?3",
             params![task, round, check],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .optional()?)
 }
@@ -208,10 +208,9 @@ fn encode_snapshot_field(snapshot: &mut Value, field: &str, encoded: Option<&str
 fn retain_previous_result(store: &Store, task: &Task, snapshot: &mut Value) -> Result<()> {
     let previous: Option<String> = store
         .db()
-        .query_row(
+        .query_value(
             "SELECT content FROM task_rounds WHERE task_id=?1 AND round=?2",
             params![task.id, task.round],
-            |row| row.get(0),
         )
         .optional()?;
     let Some(previous) = previous else {
@@ -266,7 +265,7 @@ fn enters_stop(transaction: &Transaction<'_>, task: &Task) -> Result<bool> {
         .query_row(
             "SELECT status,round,json_extract(feedback,'$.current_reason') FROM tasks WHERE id=?1",
             [&task.id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     let reason = task

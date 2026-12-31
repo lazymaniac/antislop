@@ -172,10 +172,9 @@ mod tests {
         let count: i64 = core
             .store
             .db()
-            .query_row(
+            .query_value(
                 "SELECT count(*) FROM events WHERE conversation_id=?1 AND kind='task_recovery'",
                 [&conversation],
-                |row| row.get(0),
             )
             .unwrap();
         assert_eq!(count, 5);

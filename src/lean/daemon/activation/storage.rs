@@ -29,7 +29,7 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Activation> {
 }
 
 pub(super) fn load(db: &Connection, id: Option<&str>, active: bool) -> Result<Option<Activation>> {
-    let table: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='runtime_activations')",[],|r|r.get(0))?;
+    let table: bool = db.query_value("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='runtime_activations')",[])?;
     if !table {
         return Ok(None);
     }
@@ -49,7 +49,7 @@ pub(super) fn load(db: &Connection, id: Option<&str>, active: bool) -> Result<Op
         db.query_row(&sql, [], row).optional()?
     };
     if let Some(operation) = &mut operation {
-        operation.resume = db.prepare("SELECT conversation,plan,cancelled FROM runtime_activation_conversations WHERE operation=?1 ORDER BY rowid")?.query_map([&operation.id],|r|Ok(Resume{conversation:r.get(0)?,plan:r.get(1)?,cancelled:r.get(2)?}))?.collect::<std::result::Result<_,_>>()?;
+        operation.resume = db.query_rows("SELECT conversation,plan,cancelled FROM runtime_activation_conversations WHERE operation=?1 ORDER BY rowid", [&operation.id], |r|Ok(Resume{conversation:r.get(0)?,plan:r.get(1)?,cancelled:r.get(2)?}))?;
     }
     Ok(operation)
 }
@@ -69,7 +69,7 @@ pub(super) fn save(core: &Core, operation: &Activation) -> Result<()> {
 
 pub(super) fn for_task(core: &Core, task: &crate::lean::store::Task) -> Result<Option<Activation>> {
     let db = core.store.db();
-    let id: Option<String>=db.query_row("SELECT id FROM runtime_activations WHERE task=?1 AND generation=?2 ORDER BY created_ms DESC,rowid DESC LIMIT 1",params![task.id,task.input_generation],|r|r.get(0)).optional()?;
+    let id: Option<String>=db.query_value("SELECT id FROM runtime_activations WHERE task=?1 AND generation=?2 ORDER BY created_ms DESC,rowid DESC LIMIT 1",params![task.id,task.input_generation]).optional()?;
     match id {
         Some(id) => load(&db, Some(&id), false),
         None => Ok(None),

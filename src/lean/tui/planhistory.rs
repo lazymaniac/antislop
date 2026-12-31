@@ -255,8 +255,9 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::tui::tests::key_press;
     use crate::lean::tui::tests::terminal_text;
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crossterm::event::KeyCode;
     use serde_json::json;
 
     #[test]
@@ -268,10 +269,10 @@ mod tests {
         }}));
         app.plan_history = Some(Browser::new());
         app.paste("must not reach the draft");
-        app.key(event::KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char('x')));
         assert_eq!(app.input.text, "draft 👩‍💻");
         assert_eq!(app.view.plan.as_deref(), Some("live"));
-        app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Esc));
         assert!(app.plan_history.is_none());
         assert_eq!(app.input.text, "draft 👩‍💻");
     }
@@ -372,8 +373,8 @@ mod tests {
             !text.contains("c comment"),
             "history must not advertise editing: {text}"
         );
-        browser.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
-        browser.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        browser.key(key_press(KeyCode::PageDown));
+        browser.key(key_press(KeyCode::PageDown));
         term.draw(|frame| browser.draw(frame)).unwrap();
         let scrolled = terminal_text(&term);
         assert!(scrolled.contains("saved-line-"), "{scrolled}");
@@ -384,15 +385,15 @@ mod tests {
         let mut browser = Browser::new();
         browser.loading = false;
         browser.total = 2;
-        assert!(browser.key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE)));
+        assert!(browser.key(key_press(KeyCode::Char('['))));
         assert_eq!(browser.offset, 1);
         assert!(browser.loading);
-        browser.key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE));
+        browser.key(key_press(KeyCode::Char('[')));
         assert_eq!(browser.offset, 1);
         browser.loading = false;
-        browser.key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE));
+        browser.key(key_press(KeyCode::Char(']')));
         assert_eq!(browser.offset, 0);
-        browser.key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE));
+        browser.key(key_press(KeyCode::Char(']')));
         assert_eq!(browser.offset, 0);
     }
 

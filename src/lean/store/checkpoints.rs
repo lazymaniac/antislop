@@ -8,7 +8,7 @@ impl Store {
         plan: &str,
     ) -> Result<Vec<Value>> {
         let db = self.db();
-        let ids = query_column::<String>(&db, "SELECT id FROM tasks WHERE conversation_id=?1 AND plan_id<>?2
+        let ids = db.query_column::<String>("SELECT id FROM tasks WHERE conversation_id=?1 AND plan_id<>?2
              AND status IN ('coordinating','failed','cancelled','needs_user','waiting','stale')
              AND base IS NOT NULL AND result IS NOT NULL AND base<>result
              AND coalesce(json_extract(spec,'$.change_kind'),'code')='code'
@@ -76,16 +76,7 @@ fn checkpoint_source(
          coalesce((SELECT generation FROM task_inputs WHERE task_id=tasks.id),0)
          FROM tasks WHERE id=?1 AND conversation_id=?2",
             params![source, conversation],
-            |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                ))
-            },
+            |r| r.try_into(),
         )
         .optional()?
         .ok_or_else(|| {
@@ -102,11 +93,9 @@ fn checkpoint_source(
         ),
         "checkpoint source must be unfinished; integrated or active work cannot be adopted",
     )?;
-    let continued: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM task_resume_results r JOIN tasks t ON t.id=r.task_id
+    let continued: bool = db.query_value("SELECT EXISTS(SELECT 1 FROM task_resume_results r JOIN tasks t ON t.id=r.task_id
          WHERE r.source_task=?1 AND t.id<>?1 AND t.status IN ('queued','working','reviewing','approved'))",
-        [source], |r| r.get(0),
-    )?;
+        [source])?;
     crate::require(
         !continued,
         "checkpoint source already has an active or approved successor; continue that task instead",

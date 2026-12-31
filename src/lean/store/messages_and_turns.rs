@@ -26,7 +26,7 @@ impl Store {
         let (author, text): (String, String) = tx.query_row(
             "SELECT author,text FROM messages WHERE seq=?1 AND conversation_id=?2",
             params![message as i64, conversation],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.try_into(),
         )?;
         let text = self.content.decode(&text)?;
         crate::require(
@@ -68,8 +68,7 @@ impl Store {
         after: u64,
         orchestration: bool,
     ) -> Result<Vec<Message>> {
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             "SELECT seq,author,text FROM messages WHERE conversation_id=?1 AND seq>?2
                AND seq NOT IN (SELECT message FROM message_classifications)
                AND (NOT ?3 OR seq NOT IN (
@@ -88,18 +87,17 @@ impl Store {
         author: &str,
         after: u64,
     ) -> Result<Vec<Message>> {
-        query_rows(&self.db(), "SELECT seq,author,text FROM messages
+        self.db().query_rows("SELECT seq,author,text FROM messages
              WHERE conversation_id=?1 AND author=?2 AND seq>?3 AND seq NOT IN (SELECT message FROM message_classifications) ORDER BY seq", params![conversation, author, after as i64], |row| self.message_from_row(row))
     }
 
     /// How many messages `author` wrote since the user's last message.
     pub fn count_since_user(&self, conversation: &str, author: &str) -> Result<usize> {
-        let count: i64 = self.db().query_row(
+        let count: i64 = self.db().query_value(
             "SELECT COUNT(*) FROM messages WHERE conversation_id=?1 AND author=?2
                AND seq > COALESCE((SELECT MAX(seq) FROM messages
                                    WHERE conversation_id=?1 AND author='user'), 0)",
             params![conversation, author],
-            |row| row.get(0),
         )?;
         Ok(count as usize)
     }
@@ -151,18 +149,16 @@ impl Store {
 
     /// The position of the newest turn of `conversation`; later turns follow it.
     pub(in crate::lean) fn newest_turn_position(&self, conversation: &str) -> Result<i64> {
-        Ok(self.db().query_row(
+        Ok(self.db().query_value(
             "SELECT coalesce(max(rowid),0) FROM turns WHERE conversation_id=?1",
             [conversation],
-            |row| row.get(0),
         )?)
     }
 
     pub(in crate::lean) fn turn_started_after(&self, turn: &str, position: i64) -> Result<bool> {
-        Ok(self.db().query_row(
+        Ok(self.db().query_value(
             "SELECT rowid>?2 FROM turns WHERE id=?1",
             params![turn, position],
-            |row| row.get(0),
         )?)
     }
 
@@ -175,10 +171,9 @@ impl Store {
             Some(pid) => Some(pid.to_string()),
             None => {
                 if let Some(task_uuid) = crate::lean::task_role(role).map(|(id, _)| id) {
-                    tx.query_row(
+                    tx.query_value::<Option<String>>(
                         "SELECT plan_id FROM tasks WHERE id=?1",
                         [task_uuid],
-                        |row| row.get::<_, Option<String>>(0),
                     )
                     .optional()?
                     .flatten()
@@ -259,25 +254,23 @@ impl Store {
     /// provider). Read before those turns become interrupted.
     pub fn running_processes(&self) -> Result<Vec<(u32, i64, String)>> {
         let db = self.db();
-        let rows = query_rows(
-            &db,
+        let rows = db.query_rows(
             "SELECT pid, started_ms, provider FROM turns
              WHERE status IN ('running','parked') AND pid IS NOT NULL",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )?;
         Ok(rows)
     }
 
     pub fn recorded_processes(&self) -> Result<Vec<(u32, i64, String)>> {
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             "SELECT pid,started_ms,provider FROM native_processes
              UNION
              SELECT pid,started_ms,provider FROM turns
              WHERE status IN ('running','parked') AND pid IS NOT NULL",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
     }
 

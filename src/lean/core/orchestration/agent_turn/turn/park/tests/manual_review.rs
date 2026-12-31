@@ -44,7 +44,7 @@ impl Manual {
         let project = harness.directory.path().join("repo");
         std::fs::create_dir(&project).unwrap();
         let base = init_git_project(&project);
-        harness.conversation = new_conversation(&harness.core, &project);
+        harness.conversation = harness.core.store.test_conversation(&project).id;
         let (mut task, mut other) = planned(&harness);
         task.base = Some(base);
         task.status = status::NEEDS_USER.into();

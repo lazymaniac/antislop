@@ -115,13 +115,7 @@ mod tests {
 
     #[test]
     fn a_plan_keeps_named_approved_tasks_unchanged() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let id = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (_dir, core, id) = Core::example_session();
         let map = json!({"id":"map","title":"Map","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Map the code","change_kind": "none", "kind":"research","reviewer":{"summary": "f"}});
         let options = json!({"id":"build-options","title":"Options","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Compare","change_kind": "none", "kind":"analysis","options_for":"build","reviewer":{"summary": "f"}});
         let build = json!({"id":"build","title":"Build","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Build it","change_kind": "code", "kind":"implementation","depends_on":["map","build-options"],"reviewer":{"summary": "f"}});
@@ -182,11 +176,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let config = Config::example();
         let core = Core::open(&dir.path().join("state"), config.clone()).unwrap();
-        let id = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let id = core.store.test_conversation(dir.path()).id;
         let planned = |value: serde_json::Value| -> Vec<PlannedTask> {
             serde_json::from_value(value).unwrap()
         };

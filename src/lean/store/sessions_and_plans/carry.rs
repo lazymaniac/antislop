@@ -635,11 +635,7 @@ fn rows(tx: &rusqlite::Transaction<'_>, sql: &str, plan: &str) -> Result<Vec<Row
     let mut statement = tx.prepare(sql)?;
     let encoded = statement
         .query_map([plan], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
+            <(String, String, Option<String>)>::try_from(row)
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     #[cfg(test)]
@@ -677,12 +673,11 @@ fn options_owner_current(
     let Some(owner) = spec["options_for"].as_str() else {
         return Ok(true);
     };
-    let previous: Option<String> = tx.query_row("SELECT spec FROM tasks WHERE plan_id=(SELECT plan_id FROM tasks WHERE id=?1) AND json_extract(spec,'$.id')=?2", params![old, owner], |row| row.get(0)).optional()?;
+    let previous: Option<String> = tx.query_value("SELECT spec FROM tasks WHERE plan_id=(SELECT plan_id FROM tasks WHERE id=?1) AND json_extract(spec,'$.id')=?2", params![old, owner]).optional()?;
     let current: Option<String> = tx
-        .query_row(
+        .query_value(
             "SELECT spec FROM tasks WHERE plan_id=?1 AND json_extract(spec,'$.id')=?2",
             params![plan, owner],
-            |row| row.get(0),
         )
         .optional()?;
     let (Some(previous), Some(current)) = (previous, current) else {

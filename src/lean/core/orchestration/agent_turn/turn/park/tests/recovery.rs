@@ -1153,9 +1153,7 @@ impl Harness {
         self.core
             .store
             .db()
-            .query_row("SELECT count(*) FROM parked_continuations", [], |row| {
-                row.get(0)
-            })
+            .query_value("SELECT count(*) FROM parked_continuations", [])
             .unwrap()
     }
 

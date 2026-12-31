@@ -24,7 +24,7 @@ pub(in crate::lean) struct ReviewSnapshot {
 pub(in crate::lean) fn review_snapshot(dir: &Path) -> Result<ReviewSnapshot> {
     with_scratch_index(dir, |index| {
         let Pass { left, errors } = settled_pass(dir, index)?;
-        let subject = commit_subject(CommitPurpose::ReviewSnapshot);
+        let subject = CommitPurpose::ReviewSnapshot.subject();
         let commit = seal_index(dir, index, subject)?;
         let unreadable = unreadable(dir, &commit, left, &errors)?;
         Ok(ReviewSnapshot { commit, unreadable })

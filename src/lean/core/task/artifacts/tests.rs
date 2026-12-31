@@ -812,11 +812,7 @@ fn receipt_allows_same_conversation_without_an_old_edge_but_denies_foreign_conve
     let f = fixture("report.md", false);
     for foreign in [false, true] {
         let conversation = if foreign {
-            f.core
-                .store
-                .create_conversation(f.project.to_str().unwrap())
-                .unwrap()
-                .id
+            f.core.store.test_conversation(&f.project).id
         } else {
             f.conversation.clone()
         };

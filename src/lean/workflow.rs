@@ -1,7 +1,7 @@
 //! Durable interview checkpoint. Every conversation starts in its interview.
 use super::session_agents::{answered_agents, choose_agents, suggest_agents, suggested_agents};
 use super::setup_and_conversations::insert_message;
-use super::{Store, now_ms, suggested_set};
+use super::{QueryExt, Store, now_ms, suggested_set};
 use crate::lean::PLANNER_DECISION_PREFIX;
 use crate::lean::tasks::SuggestedAgent;
 use crate::{Result, require};
@@ -88,11 +88,8 @@ impl Store {
 
     /// Whether some goal of this conversation was finalized on its branch.
     pub(in crate::lean) fn has_finished_goal(&self, conversation: &str) -> Result<bool> {
-        Ok(self.db().query_row(
-            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
-            [conversation],
-            |row| row.get(0),
-        )?)
+        Ok(self.db().query_value("SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
+            [conversation])?)
     }
 
     /// Execution decisions are independent of worker questions and workflow approval.
@@ -112,10 +109,8 @@ impl Store {
         question.validate()?;
         let payload = serde_json::to_string(question)?;
         crate::require(payload.len() <= 16384, "user decision exceeds 16 KiB")?;
-        let previous: Option<String> = tx.query_row(
-            "SELECT payload FROM events WHERE conversation_id=?1 AND kind='user_decision_requested' AND json_extract(payload,'$.id')=?2 ORDER BY seq DESC LIMIT 1",
-            params![conversation, question.id], |row| row.get(0),
-        ).optional()?;
+        let previous: Option<String> = tx.query_value("SELECT payload FROM events WHERE conversation_id=?1 AND kind='user_decision_requested' AND json_extract(payload,'$.id')=?2 ORDER BY seq DESC LIMIT 1",
+            params![conversation, question.id]).optional()?;
         if let Some(previous) = previous {
             crate::require(
                 previous == payload,
@@ -136,14 +131,10 @@ impl Store {
         conversation: &str,
     ) -> Result<Option<crate::lean::interview::Question>> {
         let latest: Option<String> = self
-            .db()
-            .query_row(
-                "SELECT payload FROM events WHERE conversation_id=?1 AND kind='user_decision_requested'
+            .db().query_value("SELECT payload FROM events WHERE conversation_id=?1 AND kind='user_decision_requested'
                    AND seq>COALESCE((SELECT MAX(started) FROM code_review_fixes WHERE conversation_id=?1),0)
                  ORDER BY seq DESC LIMIT 1",
-                [conversation],
-                |row| row.get(0),
-            )
+                [conversation])
             .optional()?;
         latest
             .map(|payload| serde_json::from_str(&payload).map_err(crate::Error::from))
@@ -189,7 +180,7 @@ impl Store {
         // A user message after the question means the user moved on without
         // answering it; the runtime has already handed that message to the
         // planner, so the stale question no longer holds the plan.
-        let superseded: bool = self.db().query_row(
+        let superseded: bool = self.db().query_value(
             "SELECT EXISTS(
                  SELECT 1 FROM events later
                  WHERE later.conversation_id=?1
@@ -198,7 +189,6 @@ impl Store {
                    AND later.seq > (SELECT MAX(seq) FROM events
                                     WHERE conversation_id=?1 AND kind='user_decision_requested'))",
             [conversation],
-            |row| row.get(0),
         )?;
         Ok((!superseded).then_some(question))
     }
@@ -207,7 +197,7 @@ impl Store {
     /// conversation is planning, and no plan was drafted since the interview
     /// that led here ended. Plans of earlier cycles do not count.
     pub fn awaiting_first_plan(&self, conversation: &str) -> Result<bool> {
-        Ok(self.db().query_row(
+        Ok(self.db().query_value(
             "SELECT w.phase='planning' AND NOT EXISTS(
                  SELECT 1 FROM tasks t WHERE t.conversation_id=?1 AND t.created_ms >= COALESCE(
                      (SELECT max(created_ms) FROM events
@@ -215,7 +205,6 @@ impl Store {
                         AND json_extract(payload,'$.phase')='planning'),0))
              FROM session_workflow w WHERE w.conversation_id=?1",
             [conversation],
-            |row| row.get(0),
         )?)
     }
 
@@ -301,10 +290,9 @@ impl Store {
         conversation: &str,
     ) -> Result<Option<String>> {
         self.db()
-            .query_row(
+            .query_value(
                 "SELECT branch FROM session_branch_names WHERE conversation=?1",
                 [conversation],
-                |row| row.get(0),
             )
             .optional()
             .map_err(Into::into)
@@ -312,10 +300,9 @@ impl Store {
 
     pub(in crate::lean) fn session_title(&self, conversation: &str) -> Result<Option<String>> {
         self.db()
-            .query_row(
+            .query_value(
                 "SELECT title FROM session_titles WHERE conversation=?1",
                 [conversation],
-                |row| row.get(0),
             )
             .optional()
             .map_err(Into::into)
@@ -485,12 +472,8 @@ fn is_latest_user_decision(
     conversation: &str,
     question_id: &str,
 ) -> Result<bool> {
-    let latest: Option<String> = tx
-        .query_row(
-            "SELECT json_extract(payload,'$.id') FROM events WHERE conversation_id=?1 AND kind='user_decision_requested' ORDER BY seq DESC LIMIT 1",
-            [conversation],
-            |row| row.get(0),
-        )
+    let latest: Option<String> = tx.query_value("SELECT json_extract(payload,'$.id') FROM events WHERE conversation_id=?1 AND kind='user_decision_requested' ORDER BY seq DESC LIMIT 1",
+            [conversation])
         .optional()?;
     Ok(latest.as_deref() == Some(question_id))
 }
@@ -574,12 +557,8 @@ fn latest_scope_confirmation(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
 ) -> Result<Option<(crate::lean::interview::Question, String, u64, String)>> {
-    let payload: Option<String> = tx
-        .query_row(
-            "SELECT payload FROM events WHERE conversation_id=?1 AND kind='scope_confirmation_requested' ORDER BY seq DESC LIMIT 1",
-            [conversation],
-            |row| row.get(0),
-        )
+    let payload: Option<String> = tx.query_value("SELECT payload FROM events WHERE conversation_id=?1 AND kind='scope_confirmation_requested' ORDER BY seq DESC LIMIT 1",
+            [conversation])
         .optional()?;
     payload
         .map(|payload| {
@@ -600,21 +579,16 @@ fn scope_is_confirmed(
     summary: &str,
     upto_message: u64,
 ) -> Result<bool> {
-    let payload: Option<String> = tx
-        .query_row(
-            "SELECT payload FROM events WHERE conversation_id=?1 AND kind='scope_confirmed' ORDER BY seq DESC LIMIT 1",
-            [conversation],
-            |row| row.get(0),
-        )
+    let payload: Option<String> = tx.query_value("SELECT payload FROM events WHERE conversation_id=?1 AND kind='scope_confirmed' ORDER BY seq DESC LIMIT 1",
+            [conversation])
         .optional()?;
     let Some(payload) = payload else {
         return Ok(false);
     };
     let payload: serde_json::Value = serde_json::from_str(&payload)?;
-    let latest_user: i64 = tx.query_row(
+    let latest_user: i64 = tx.query_value(
         "SELECT COALESCE(MAX(seq),0) FROM messages WHERE conversation_id=?1 AND author='user'",
         [conversation],
-        |row| row.get(0),
     )?;
     Ok(
         payload["title"].as_str().unwrap_or_default() == scope_title(tx, conversation)?
@@ -627,10 +601,9 @@ fn scope_is_confirmed(
 
 fn scope_title(tx: &rusqlite::Transaction<'_>, conversation: &str) -> Result<String> {
     Ok(tx
-        .query_row(
+        .query_value(
             "SELECT title FROM session_titles WHERE conversation=?1",
             [conversation],
-            |r| r.get(0),
         )
         .optional()?
         .unwrap_or_default())

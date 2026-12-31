@@ -28,10 +28,9 @@ fn default_selection(task: &Task) -> Vec<ReviewRiskSelection> {
 fn generation_of(store: &Store, task: &str) -> i64 {
     store
         .db()
-        .query_row(
+        .query_value(
             "SELECT coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0)",
             [task],
-            |row| row.get(0),
         )
         .unwrap()
 }
@@ -39,10 +38,9 @@ fn generation_of(store: &Store, task: &str) -> i64 {
 fn index_exists(store: &Store, name: &str) -> bool {
     store
         .db()
-        .query_row(
+        .query_value(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?1)",
             [name],
-            |row| row.get(0),
         )
         .unwrap()
 }
@@ -75,12 +73,8 @@ fn turn_review_risk_bindings_index_is_created_on_fresh_install() {
         "idx_turn_review_risk_bindings_task_generation"
     ));
     let sql: String = store
-        .db()
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE type='index' AND name='idx_turn_review_risk_bindings_task_generation'",
-            [],
-            |row| row.get(0),
-        )
+        .db().query_value("SELECT sql FROM sqlite_schema WHERE type='index' AND name='idx_turn_review_risk_bindings_task_generation'",
+            [])
         .unwrap();
     assert!(
         sql.contains("turn_review_risk_bindings(task_id, generation)")
@@ -126,7 +120,7 @@ fn turn_review_risk_bindings_index_migrates_pre_index_database() {
             .db()
             .prepare("SELECT turn_id, task_id, generation, format FROM turn_review_risk_bindings ORDER BY turn_id")
             .unwrap()
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+            .query_map([], |row| row.try_into())
             .unwrap()
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap()
@@ -188,10 +182,9 @@ fn turn_review_risk_bindings_index_migrates_pre_index_database() {
 fn marker_count(store: &Store, task: &str, generation: i64) -> i64 {
     store
         .db()
-        .query_row(
+        .query_value(
             "SELECT count(*) FROM task_review_risk_bindings WHERE task_id=?1 AND generation=?2",
             params![task, generation],
-            |row| row.get(0),
         )
         .unwrap()
 }
@@ -462,12 +455,8 @@ fn task_review_risk_pin_is_immutable_and_generation_scoped() {
         ReviewRiskBinding::Pinned(next.clone())
     );
     let bound: i64 = store
-        .db()
-        .query_row(
-            "SELECT count(*) FROM turn_review_risk_bindings WHERE turn_id=?1 AND task_id=?2 AND generation=1",
-            params![turn.id, task.id],
-            |row| row.get(0),
-        )
+        .db().query_value("SELECT count(*) FROM turn_review_risk_bindings WHERE turn_id=?1 AND task_id=?2 AND generation=1",
+            params![turn.id, task.id])
         .unwrap();
     assert_eq!(bound, 1);
 
@@ -640,10 +629,9 @@ fn historical_oversized_pins_are_read_and_carried_exactly() {
     );
     let carried_raw: String = store
         .db()
-        .query_row(
+        .query_value(
             "SELECT risks FROM task_review_risks WHERE task_id=?1 AND generation=0",
             [&destination.id],
-            |row| row.get(0),
         )
         .unwrap();
     assert_eq!(carried_raw, raw);

@@ -507,11 +507,7 @@ mod tests {
         let project = dir.path().join("project");
         std::fs::create_dir(&project).unwrap();
         let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(&project).id;
         let tasks = core
             .store
             .add_plan(
@@ -572,11 +568,7 @@ mod tests {
         let project = dir.path().join("project");
         std::fs::create_dir(&project).unwrap();
         let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(&project).id;
         core.store
             .choose_agents(&conversation, tasks::AgentSet::NONE)
             .unwrap();
@@ -623,11 +615,7 @@ mod tests {
             }
             std::fs::write(project.join("report.md"), "accepted artifact").unwrap();
             let core = Core::open_example(&dir.path().join("state"));
-            let conversation = core
-                .store
-                .create_conversation(project.to_str().unwrap())
-                .unwrap()
-                .id;
+            let conversation = core.store.test_conversation(&project).id;
             let tasks=core.store.add_plan(&conversation,&[json!({"id":"deliver","title":"Deliver","goal":"Deliver the result","outputs":["result.txt"],"kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Result contains the accepted text"}]}), json!({"id":"report","title":"Report","goal":"Deliver the report","kind":"writing","change_kind":"artifact","delivery":"untracked","outputs":["report.md"],"acceptance_criteria":[{"id":"C1","text":"Report matches the accepted artifact"}]})]).unwrap();
             let plan = &tasks[0].plan_id;
             let integrated = if git_project {

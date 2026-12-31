@@ -13,7 +13,7 @@ pub(crate) fn snapshot_with_artifacts(
     purpose: CommitPurpose,
 ) -> Result<String> {
     let files = super::artifacts::artifact_files(dir, outputs, false)?;
-    let subject = commit_subject(purpose);
+    let subject = purpose.subject();
     with_scratch_index(dir, |scratch| write_snapshot(dir, scratch, subject, &files))
 }
 
@@ -101,7 +101,7 @@ fn with_index(dir: &Path, index: &Path, args: &[&str]) -> Result<String> {
 /// HEAD can still record the removal; a path HEAD does not hold either is
 /// absent on both sides, so `commit --only` would reject it as well.
 pub fn commit_paths(dir: &Path, files: &[String], purpose: CommitPurpose) -> Result<String> {
-    commit_paths_with_message(dir, files, commit_subject(purpose))
+    commit_paths_with_message(dir, files, purpose.subject())
 }
 
 pub(crate) fn commit_paths_with_message(

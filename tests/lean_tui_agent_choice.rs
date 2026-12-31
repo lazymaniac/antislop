@@ -7,25 +7,21 @@ use antislop::{
     config::Config,
     lean::{
         Core,
-        daemon::{Client, ControlRequest, HistoryRequest, Request},
+        daemon::{HistoryRequest, Request},
         tasks::{AgentSet, OptionalAgent},
         tui::{App, Command, Focus, InputBuffer, Update, UpdateReceiver},
     },
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyCode;
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    process::{Command as ProcessCommand, Stdio},
-};
+use std::path::{Path, PathBuf};
 
 const REQUEST: &str = "Implement a contained behavior change.";
 
 /// The daemon of a project whose scope waits for the user.
 struct Fixture {
+    daemon: common::Daemon,
     _root: common::TestDir,
-    child: common::ChildGuard,
-    client: Client,
     conversation: String,
 }
 
@@ -36,27 +32,17 @@ impl Fixture {
         let config = configuration(root.path());
         let state = project.join(".antislop");
         let conversation = unconfirmed_scope(&project, &state, &config);
-        common::assert_test_socket(&state, Path::new("."));
-        let child = ProcessCommand::new(env!("CARGO_BIN_EXE_antislop"))
-            .arg("__core")
-            .args([&project, &config, &state])
-            .env("ANTISLOP_CONFIG_DIR", root.path().join("registry"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let fixture = Self {
+        let daemon = common::Daemon::start(
+            &project,
+            &config,
+            &state,
+            Some(&root.path().join("registry")),
+        );
+        Self {
+            daemon,
             _root: root,
-            child: common::ChildGuard::new(child),
-            client: Client::at(&state),
             conversation,
-        };
-        let identity = Request::Control(ControlRequest::Identity);
-        common::wait_until("the daemon answers", || {
-            fixture.client.call(&identity).is_ok()
-        });
-        fixture
+        }
     }
 
     fn reply(&self, after: u64) -> Value {
@@ -65,7 +51,7 @@ impl Fixture {
             after,
             wait_ms: 0,
         });
-        self.client.call(&request).unwrap()
+        self.daemon.client.call(&request).unwrap()
     }
 
     fn events(&self) -> Vec<Value> {
@@ -103,26 +89,14 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        common::stop_daemon(&self.client);
-        self.child.stop();
-    }
-}
-
 fn project(root: &Path) -> PathBuf {
     let project = root.join("project");
     std::fs::create_dir_all(&project).unwrap();
     common::initialize_git_project(&project);
     std::fs::write(project.join("required-format.txt"), "A\n").unwrap();
     for args in [&["add", "."][..], &["commit", "-qm", "required format"]] {
-        let git = ProcessCommand::new("git")
-            .current_dir(&project)
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(git.status.success(), "{git:?}");
+        let options = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+        common::git_output(&project, &[&options[..], args].concat());
     }
     common::runtime_environment(&project);
     project.canonicalize().unwrap()
@@ -169,7 +143,7 @@ fn unconfirmed_scope(project: &Path, state: &Path, config: &Path) -> String {
 }
 
 fn replayed(fixture: &Fixture) -> (App, UpdateReceiver) {
-    let (mut app, updates) = App::test_app_with_client(fixture.client.clone());
+    let (mut app, updates) = App::test_app_with_client(fixture.daemon.client.clone());
     app.conversation = fixture.conversation.clone();
     app.set_focus(Focus::Chat);
     let update = Update::Events {
@@ -189,7 +163,7 @@ fn press(app: &mut App, keys: &str) {
             '\n' => KeyCode::Enter,
             key => KeyCode::Char(key),
         };
-        app.key(KeyEvent::new(code, KeyModifiers::NONE));
+        app.key(common::tui::key_press(code));
     }
 }
 

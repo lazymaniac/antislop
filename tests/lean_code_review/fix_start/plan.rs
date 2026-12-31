@@ -6,11 +6,9 @@ use crate::freshness::{marked, preview};
 use crate::project::{Project, run};
 use antislop::config::Config;
 use antislop::lean::Core;
-use antislop::lean::daemon::{Client, Request};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 /// The five-file project after its review, reopened with agents that answer.
@@ -86,20 +84,11 @@ fn served(project: Project, request: Value) -> antislop::Result<Value> {
         Arc::strong_count(&project.core) == 1
     });
     drop(project.core);
-    common::runtime_environment(&project.root);
-    let daemon = Command::new(env!("CARGO_BIN_EXE_antislop"))
-        .arg("__core")
-        .arg(&project.root)
-        .arg(project.directory.path().join("antislop.toml"))
-        .arg(&state)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .spawn();
-    let _daemon = common::ChildGuard::new(daemon.unwrap());
-    let client = Client::at(&state);
-    let identity: Request = serde_json::from_value(json!({"op": "identity"})).unwrap();
-    common::wait_until("the daemon answers", || client.call(&identity).is_ok());
-    client.call(&serde_json::from_value(request).unwrap())
+    let config = project.directory.path().join("antislop.toml");
+    let daemon = common::Daemon::start(&project.root, &config, &state, None);
+    daemon
+        .client
+        .call(&serde_json::from_value(request).unwrap())
 }
 
 #[test]

@@ -2624,10 +2624,7 @@ fn ac_modal_04_esc_stays_open_and_explicit_quit_detaches() {
     assert!(app.input.is_empty());
     assert!(app.key(key_press(KeyCode::Esc)));
     assert!(!app.key(key_press(KeyCode::Char('q'))));
-    assert!(!app.key(event::KeyEvent::new(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL
-    )));
+    assert!(!app.key(key_ctrl('c')));
 }
 
 #[test]
@@ -2719,7 +2716,7 @@ fn interview_draft_survives_background_failure_and_conversation_switches() {
         .unwrap()
         .paste("My own answer 👩‍💻");
     app.help = Some(Help::Chat);
-    app.key(event::KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('q')));
     app.paste("must stay out of every draft");
     assert_eq!(app.interview_forms[&key_a].input.text, "My own answer 👩‍💻");
     app.help = None;
@@ -2945,7 +2942,7 @@ fn agent_canvas_remains_available_in_every_workflow_phase() {
             terminal.draw(|frame| app.draw(frame)).unwrap();
             assert!(app.graph_area.is_some(), "{phase}");
             assert!(!app.interview_visible(), "{phase}");
-            app.key(event::KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+            app.key(key_press(KeyCode::Tab));
             terminal.draw(|frame| app.draw(frame)).unwrap();
             assert_eq!(app.navigation.background_focus, Focus::Graph, "{phase}");
             assert!(app.graph_area.is_some(), "{phase}");
@@ -3256,7 +3253,7 @@ fn ac_help_app_draw_all_shortcuts_accessible_at_60x12() {
     // 2. Navigate/scroll help down and review modal isolation
     let bottom = app.help_max_scroll();
     for _ in 0..bottom {
-        app.key(event::KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Down));
     }
     assert_eq!(
         app.help_scroll, bottom,
@@ -3278,7 +3275,7 @@ fn ac_help_app_draw_all_shortcuts_accessible_at_60x12() {
     let mut text2: String = buffer2.content.iter().map(|c| c.symbol()).collect();
     // Additional help entries may move a shortcut off the last page.
     for _ in 0..bottom {
-        app.key(event::KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Up));
         terminal.draw(|frame| app.draw(frame)).unwrap();
         text2.extend(
             terminal
@@ -3305,19 +3302,19 @@ fn ac_help_app_draw_all_shortcuts_accessible_at_60x12() {
     let max_scroll = app.help_max_scroll();
     assert!(max_scroll >= 8);
 
-    app.key(event::KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::End));
     assert_eq!(app.help_scroll, max_scroll);
 
     // Down at bottom stays clamped to max_scroll without integer overflow
-    app.key(event::KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Down));
     assert_eq!(app.help_scroll, max_scroll);
 
     // PageDown at bottom stays clamped to max_scroll without integer overflow
-    app.key(event::KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::PageDown));
     assert_eq!(app.help_scroll, max_scroll);
 
     // Up immediately decrements to max_scroll - 1 without deadlock
-    app.key(event::KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Up));
     assert_eq!(app.help_scroll, max_scroll - 1);
 
     // 5. Review resizing clamps stored help scroll
@@ -3364,7 +3361,7 @@ fn ac_help_app_draw_all_shortcuts_accessible_at_60x12() {
     assert!(text_graph.contains("supervision"));
 
     // 7. Modal dismissal and draft preservation
-    app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     assert!(app.help.is_none(), "Esc must close help modal");
     assert_eq!(
         app.input.text, "draft message to preserve",

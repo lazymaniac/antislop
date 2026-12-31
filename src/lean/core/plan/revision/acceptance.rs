@@ -2,10 +2,9 @@ use super::*;
 
 /// Revisions belong to an activated plan in the same conversation.
 pub(super) fn ensure_accepted_plan(core: &Core, conversation: &str, plan: &str) -> Result<()> {
-    let accepted: bool = core.store.db().query_row(
+    let accepted: bool = core.store.db().query_value(
         "SELECT EXISTS(SELECT 1 FROM plan_activations WHERE plan_id=?1 AND conversation_id=?2)",
         rusqlite::params![plan, conversation],
-        |row| row.get(0),
     )?;
     if accepted {
         Ok(())
@@ -42,18 +41,8 @@ mod tests {
 
     #[test]
     fn plan_activation_is_required_and_bound_to_its_conversation() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
-        let foreign = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (dir, core, conversation) = Core::example_session();
+        let foreign = core.store.test_conversation(dir.path()).id;
         let tasks = core.store.add_plan(&conversation, &[json!({
             "id":"inspect", "title":"Inspect", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Inspect the project", "change_kind": "none", "kind":"analysis"
         })]).unwrap();

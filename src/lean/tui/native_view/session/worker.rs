@@ -125,13 +125,8 @@ impl Worker {
             // terminal_open can legitimately return the same live child whose
             // reader is gone. That is not a recovered attachment: abandon the
             // handle and retain the pacing instead of publishing or using it.
-            self.detach_handle(screen.handle);
-            self.clear_output();
-            self.sequence = 0;
-            self.blocked = None;
-            self.retry = true;
-            self.recovering = true;
-            self.schedule_reopen();
+            self.screen = Some(screen);
+            self.handle_dead();
             return;
         }
         self.screen = Some(screen);
@@ -182,15 +177,17 @@ impl Worker {
         self.next_open_at = Some(std::time::Instant::now() + delay);
     }
 
-    fn retry_session(&mut self) {
-        if let Some(old) = self.screen.take() {
-            self.detach_handle(old.handle);
-        }
+    fn reset_attachment(&mut self) {
+        self.detach();
         self.clear_output();
         self.sequence = 0;
         self.blocked = None;
         self.retry = true;
         self.ended = false;
+    }
+
+    fn retry_session(&mut self) {
+        self.reset_attachment();
         self.recovering = false;
         self.attempts = 0;
         self.next_open_at = None;
@@ -337,31 +334,21 @@ impl Worker {
         output.screen = self.screen.clone();
     }
 
-    fn detach(&self) {
-        if let Some(screen) = &self.screen {
-            self.detach_handle(screen.handle.clone());
-        }
-    }
-
-    fn detach_handle(&self, handle: String) {
+    fn detach(&mut self) {
+        let Some(screen) = self.screen.take() else {
+            return;
+        };
         let _ = self.client.call(&Request::Terminal(
             crate::lean::daemon::TerminalRequest::TerminalDetach {
                 conversation: self.conversation.clone(),
                 role: self.role.clone(),
-                handle,
+                handle: screen.handle,
             },
         ));
     }
 
     fn handle_dead(&mut self) {
-        if let Some(old) = self.screen.take() {
-            self.detach_handle(old.handle);
-        }
-        self.clear_output();
-        self.sequence = 0;
-        self.blocked = None;
-        self.retry = true;
-        self.ended = false;
+        self.reset_attachment();
         self.recovering = true;
         self.schedule_reopen();
     }

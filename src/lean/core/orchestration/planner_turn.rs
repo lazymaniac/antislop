@@ -569,10 +569,9 @@ impl Core {
         {
             return Ok(json!({"state":"requested"}));
         }
-        let user_message: i64 = self.store.db().query_row(
+        let user_message: i64 = self.store.db().query_value(
             "SELECT coalesce(max(seq),0) FROM messages WHERE conversation_id=?1 AND author='user'",
             [conversation],
-            |r| r.get(0),
         )?;
         let target = self
             .store
@@ -614,13 +613,7 @@ mod tests {
 
     #[test]
     fn a_planner_reports_a_blocker_only_after_its_plan_was_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let id = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (_dir, core, id) = Core::example_session();
         let turn = core
             .store
             .start_turn(&id, PLANNER, "codex", 0, None)
@@ -659,13 +652,7 @@ mod tests {
 
     #[test]
     fn requested_replan_can_return_a_capability_blocker_without_faking_a_submission() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (_dir, core, conversation) = Core::example_session();
         let tasks = core.store.add_plan(&conversation, &[task()]).unwrap();
         let request = core
             .store
@@ -725,13 +712,7 @@ mod tests {
 
     #[test]
     fn reviewer_findings_and_user_decisions_return_to_the_planner() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let id = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (dir, core, id) = Core::example_session();
         let request = core.store.add_message(&id, "user", "Inspect").unwrap();
         core.store
             .interview_summary(&id, "Inspect", request.seq)
@@ -864,13 +845,7 @@ mod tests {
 
     #[test]
     fn planner_blocks_on_mockup_decision_until_answered() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let id = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (_dir, core, id) = Core::example_session();
         core.store
             .choose_agents(&id, tasks::AgentSet::NONE)
             .unwrap();
@@ -959,13 +934,7 @@ mod tests {
     /// planner question the user has moved on from, never wedge the plan.
     #[test]
     fn submit_plan_ignores_foreign_and_superseded_open_decisions() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let id = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (_dir, core, id) = Core::example_session();
         core.store
             .choose_agents(&id, tasks::AgentSet::NONE)
             .unwrap();
@@ -1089,11 +1058,7 @@ mod tests {
     fn revise_answer_triggers_ui_design_reconsult() {
         let directory = tempfile::tempdir().unwrap();
         let core = crate::lean::agent_tools::tests::fake_cli_core(&directory, false);
-        let id = core
-            .store
-            .create_conversation(directory.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let id = core.store.test_conversation(directory.path()).id;
         core.store
             .choose_agents(&id, tasks::AgentSet::all())
             .unwrap();
@@ -1233,13 +1198,7 @@ mod tests {
 
     #[test]
     fn a_replan_request_hands_the_next_turn_to_the_planner() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let id = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (_dir, core, id) = Core::example_session();
         let request = core.store.add_message(&id, "user", "Inspect").unwrap();
         core.store
             .interview_summary(&id, "Inspect", request.seq)
@@ -1295,13 +1254,7 @@ mod replan_blocker_tests {
     use super::*;
     #[test]
     fn identical_replans_leave_one_blocker_until_new_user_input() {
-        let directory = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&directory.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(directory.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (_directory, core, conversation) = Core::example_session();
         core.store
             .add_plan(
                 &conversation,

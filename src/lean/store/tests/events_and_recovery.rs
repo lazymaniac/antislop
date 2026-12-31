@@ -140,11 +140,7 @@ fn large_agent_text_is_kept_out_of_the_sqlite_event_row() {
         .unwrap();
     let stored: String = store
         .db()
-        .query_row(
-            "SELECT payload FROM events WHERE seq=?1",
-            [seq as i64],
-            |row| row.get(0),
-        )
+        .query_value("SELECT payload FROM events WHERE seq=?1", [seq as i64])
         .unwrap();
     assert!(
         stored.len() < 256,
@@ -310,10 +306,9 @@ fn project_identity_metadata_survives_reopen_without_permission_tables() {
     );
     let obsolete: i64 = store
         .db()
-        .query_row(
+        .query_value(
             "SELECT count(*) FROM sqlite_master WHERE name='trusted_projects'",
             [],
-            |row| row.get(0),
         )
         .unwrap();
     assert_eq!(obsolete, 0);
@@ -486,10 +481,9 @@ fn committed_turn_result_is_reconciled_without_replay() {
     assert!(store.save_turn_result(&turn.id, &late).is_err());
     let saved: String = store
         .db()
-        .query_row(
+        .query_value(
             "SELECT result FROM agent_results WHERE turn_id=?1",
             [&turn.id],
-            |row| row.get(0),
         )
         .unwrap();
     assert!(saved.contains("committed report"));
@@ -667,7 +661,7 @@ fn recovery_rows(store: &Store) -> [i64; 3] {
     ]
     .map(|table| {
         let count = format!("SELECT COUNT(*) FROM {table}");
-        store.db().query_row(&count, [], |row| row.get(0)).unwrap()
+        store.db().query_value(&count, []).unwrap()
     })
 }
 
@@ -767,7 +761,7 @@ fn deleting_a_session_removes_pending_and_completed_interview_reframings() {
             [retained_request as i64],
         )
         .unwrap();
-    let count = |sql: &str| -> i64 { store.db().query_row(sql, [], |row| row.get(0)).unwrap() };
+    let count = |sql: &str| -> i64 { store.db().query_value(sql, []).unwrap() };
     let files = |name: &str| std::fs::read_dir(dir.path().join(name)).unwrap().count();
     assert_eq!(count("PRAGMA foreign_keys"), 1);
     // The request and the five reframing fields of each conversation.

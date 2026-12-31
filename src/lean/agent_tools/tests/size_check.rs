@@ -12,7 +12,7 @@ struct Change {
 impl Change {
     /// A code task whose checkout holds one new function of 40 lines.
     fn new() -> Self {
-        let (directory, core, conversation) = core();
+        let (directory, core, conversation) = Core::example_session();
         let contract = json!({"id":"code","title":"Code","goal":"Add steps","change_kind":"code","kind":"implementation","acceptance_criteria":[{"id":"C1","text":"Steps run"}]});
         let task = core.store.add_plan(&conversation, &[contract]).unwrap();
         let mut task = task.into_iter().next().unwrap();

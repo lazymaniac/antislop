@@ -29,10 +29,9 @@ impl Store {
 }
 
 fn plan_count(db: &rusqlite::Connection, conversation: &str) -> Result<usize> {
-    Ok(db.query_row(
+    Ok(db.query_value::<i64>(
         "SELECT COUNT(*) FROM plans WHERE conversation_id=?1",
         [conversation],
-        |row| row.get::<_, i64>(0),
     )? as usize)
 }
 
@@ -42,20 +41,14 @@ fn plan_ids(
     offset: usize,
     limit: usize,
 ) -> Result<Vec<String>> {
-    query_rows(
-        db,
-        "SELECT id FROM plans WHERE conversation_id=?1 ORDER BY created_ms DESC, rowid DESC LIMIT ?2 OFFSET ?3",
+    db.query_rows("SELECT id FROM plans WHERE conversation_id=?1 ORDER BY created_ms DESC, rowid DESC LIMIT ?2 OFFSET ?3",
         params![conversation, limit as i64, offset as i64],
         |row| row.get(0),
     )
 }
 
 fn active_plan(db: &rusqlite::Connection, conversation: &str) -> Result<Option<String>> {
-    Ok(db
-        .query_row(
-            "SELECT plan_id FROM tasks WHERE conversation_id=?1 ORDER BY created_ms DESC, rowid DESC LIMIT 1",
-            [conversation],
-            |row| row.get(0),
-        )
+    Ok(db.query_value("SELECT plan_id FROM tasks WHERE conversation_id=?1 ORDER BY created_ms DESC, rowid DESC LIMIT 1",
+            [conversation])
         .optional()?)
 }

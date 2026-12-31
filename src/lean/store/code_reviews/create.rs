@@ -8,10 +8,9 @@ impl Store {
         let id = review.id.clone();
         let mut db = self.db();
         let tx = db.transaction()?;
-        let exists: bool = tx.query_row(
+        let exists: bool = tx.query_value(
             "SELECT EXISTS(SELECT 1 FROM code_reviews WHERE conversation_id=?1)",
             [conversation],
-            |row| row.get(0),
         )?;
         require(!exists, HOLDS_REVIEW)?;
         insert_review(&tx, conversation, review)?;

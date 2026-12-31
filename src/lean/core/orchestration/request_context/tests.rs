@@ -130,11 +130,7 @@ impl Fixture {
             .core
             .store
             .db()
-            .query_row(
-                "SELECT text FROM messages WHERE seq=?1",
-                [message as i64],
-                |row| row.get(0),
-            )
+            .query_value("SELECT text FROM messages WHERE seq=?1", [message as i64])
             .unwrap();
         let reference = Content::reference(&stored).unwrap();
         let path = self.core.store.content.path(&reference).unwrap();

@@ -1,13 +1,7 @@
 use super::*;
 
 pub(super) fn recovery_fixture() -> (tempfile::TempDir, Arc<Core>, String, Task, store::Turn) {
-    let directory = tempfile::tempdir().unwrap();
-    let core = Core::open_example(&directory.path().join("state"));
-    let conversation = core
-        .store
-        .create_conversation(directory.path().to_str().unwrap())
-        .unwrap()
-        .id;
+    let (directory, core, conversation) = Core::example_session();
     let message = core
         .store
         .add_message(&conversation, "user", "Validate results")

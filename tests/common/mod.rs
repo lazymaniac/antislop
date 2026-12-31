@@ -68,6 +68,107 @@ pub fn assert_test_socket(state: &Path, process_cwd: &Path) {
     );
 }
 
+/// A fixture daemon and the client that stops it before its directory is dropped.
+pub struct Daemon {
+    child: ChildGuard,
+    pub client: antislop::lean::daemon::Client,
+}
+
+pub fn daemon_command(
+    project: &Path,
+    config: &Path,
+    state: &Path,
+    registry: Option<&Path>,
+) -> std::process::Command {
+    use std::process::{Command, Stdio};
+    runtime_environment(project);
+    assert_test_socket(state, Path::new("."));
+    antislop::lean::daemon::private_directory(state).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_antislop"));
+    command
+        .arg("__core")
+        .arg(project)
+        .arg(config)
+        .arg(state)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit());
+    if let Some(registry) = registry {
+        command.env("ANTISLOP_CONFIG_DIR", registry);
+    }
+    command
+}
+
+impl Daemon {
+    pub fn start(project: &Path, config: &Path, state: &Path, registry: Option<&Path>) -> Self {
+        Self::launch(
+            daemon_command(project, config, state, registry),
+            state,
+            None,
+        )
+    }
+
+    pub fn launch(
+        mut command: std::process::Command,
+        state: &Path,
+        stderr_log: Option<&Path>,
+    ) -> Self {
+        use antislop::lean::daemon::Client;
+        if let Some(path) = stderr_log {
+            command.stderr(std::fs::File::create(path).unwrap());
+        }
+        let mut child = ChildGuard::new(command.spawn().expect("start isolated test daemon"));
+        let client = Client::at(state);
+        wait_for_daemon(&mut child, &client, stderr_log);
+        Self { child, client }
+    }
+}
+
+pub fn wait_for_daemon(
+    child: &mut ChildGuard,
+    client: &antislop::lean::daemon::Client,
+    stderr_log: Option<&Path>,
+) {
+    use antislop::lean::daemon::{ControlRequest, Request};
+    let stderr = || {
+        stderr_log
+            .map(|path| {
+                format!(
+                    "{}: {}",
+                    path.display(),
+                    std::fs::read_to_string(path).unwrap_or_default()
+                )
+            })
+            .unwrap_or_default()
+    };
+    wait_until_or(
+        || {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!(
+                    "fixture daemon exited during startup ({status}): {}",
+                    stderr()
+                );
+            }
+            client
+                .call(&Request::Control(ControlRequest::Identity))
+                .is_ok()
+        },
+        || {
+            format!(
+                "timed out waiting for fixture daemon identity: {}",
+                stderr()
+            )
+        },
+    );
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        stop_daemon(&self.client);
+        self.child.stop();
+    }
+}
+
 /// Own an autostarted daemon's state for the whole consumer scope.
 /// Declare before starting the frontend, after allocating the fixture directory.
 pub struct DaemonStateGuard(pub std::path::PathBuf);

@@ -39,6 +39,15 @@ fn cleanup_pending_text(error: &Error) -> String {
     format!("Session cleanup is pending: {error}")
 }
 
+impl SessionBranch {
+    fn reject_symlink(&self) -> Result<()> {
+        require(
+            !std::fs::symlink_metadata(&self.worktree)?.is_symlink(),
+            "session checkout is a symlink; preserved",
+        )
+    }
+}
+
 impl Core {
     /// Read a completed result without recreating its disposable checkout.
     pub(in crate::lean) fn session_result_fingerprint(
@@ -52,12 +61,7 @@ impl Core {
         let record = self.load_session_branch(conversation)?;
         self.validate_session_record(conversation, &project.canonicalize()?, &record)?;
         if record.worktree.exists() {
-            require(
-                !std::fs::symlink_metadata(&record.worktree)?
-                    .file_type()
-                    .is_symlink(),
-                "session checkout is a symlink; preserved",
-            )?;
+            record.reject_symlink()?;
             self.ensure_session_worktree(conversation, &project.canonicalize()?, &record)?;
             git::integrated_fingerprint(&record.worktree)
         } else {
@@ -97,9 +101,8 @@ impl Core {
             Some((former, current)) if current == record.branch => former,
             _ => record.branch.clone(),
         };
-        Ok(self.store.db().query_row(
-            "SELECT json_extract(payload,'$.commit') FROM events WHERE conversation_id=?1 AND kind='session_completed' AND json_extract(payload,'$.branch') IN (?2,?4) AND json_extract(payload,'$.project')=?3 AND json_extract(payload,'$.cleanup_complete')=1 ORDER BY seq DESC LIMIT 1",
-            rusqlite::params![conversation,record.branch,record.project,former], |row| row.get(0)).optional()?.flatten())
+        Ok(self.store.db().query_value("SELECT json_extract(payload,'$.commit') FROM events WHERE conversation_id=?1 AND kind='session_completed' AND json_extract(payload,'$.branch') IN (?2,?4) AND json_extract(payload,'$.project')=?3 AND json_extract(payload,'$.cleanup_complete')=1 ORDER BY seq DESC LIMIT 1",
+            rusqlite::params![conversation,record.branch,record.project,former]).optional()?.flatten())
     }
 
     /// Streaming clients stay until the final branch and cleanup summary are recorded.
@@ -251,9 +254,8 @@ impl Core {
         if audit.payload["approved"] != true {
             return Ok(None);
         }
-        let plan: Option<String> = self.store.db().query_row(
-            "SELECT plan_id FROM tasks WHERE conversation_id=?1 ORDER BY created_ms DESC,rowid DESC LIMIT 1",
-            [&conversation.id], |row| row.get(0)).optional()?;
+        let plan: Option<String> = self.store.db().query_value("SELECT plan_id FROM tasks WHERE conversation_id=?1 ORDER BY created_ms DESC,rowid DESC LIMIT 1",
+            [&conversation.id]).optional()?;
         let Some(plan) = plan.filter(|plan| audit.payload["plan"] == *plan) else {
             return Ok(None);
         };
@@ -263,9 +265,8 @@ impl Core {
             self.store.plan_revision(&plan)?,
             audit.seq
         );
-        let completed: Option<String> = self.store.db().query_row(
-            "SELECT json_extract(payload,'$.key') FROM events WHERE conversation_id=?1 AND kind='session_completed' ORDER BY seq DESC LIMIT 1",
-            [&conversation.id], |row| row.get(0)).optional()?;
+        let completed: Option<String> = self.store.db().query_value("SELECT json_extract(payload,'$.key') FROM events WHERE conversation_id=?1 AND kind='session_completed' ORDER BY seq DESC LIMIT 1",
+            [&conversation.id]).optional()?;
         if completed.as_deref() == Some(key.as_str()) {
             return Ok(None);
         }
@@ -286,9 +287,8 @@ impl Core {
         }
         let answered = match self.store.audit_reply_received(&conversation.id, &plan, audit.seq)? {
             Some(answered) => answered,
-            None => self.store.db().query_row(
-                "SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=?1 AND author='orchestrator' AND seq>coalesce((SELECT max(seq) FROM messages WHERE conversation_id=?1 AND author='runtime'),9223372036854775807))",
-                [&conversation.id], |row| row.get(0))?,
+            None => self.store.db().query_value("SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=?1 AND author='orchestrator' AND seq>coalesce((SELECT max(seq) FROM messages WHERE conversation_id=?1 AND author='runtime'),9223372036854775807))",
+                [&conversation.id])?,
         };
         if !answered {
             return Ok(None);
@@ -304,9 +304,8 @@ impl Core {
             self.final_audit_current(&conversation.id, &plan)?,
             "the final audit no longer matches the current result; review current changes before finalizing",
         )?;
-        let finalizing: bool = self.store.db().query_row(
-            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_finalizing' AND json_extract(payload,'$.key')=?2)",
-            rusqlite::params![conversation.id,key], |row| row.get(0))?;
+        let finalizing: bool = self.store.db().query_value("SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_finalizing' AND json_extract(payload,'$.key')=?2)",
+            rusqlite::params![conversation.id,key])?;
         if !finalizing {
             let branch = if git::is_repository(Path::new(&conversation.project)) {
                 Some(self.load_session_branch(&conversation.id)?.branch)
@@ -416,12 +415,7 @@ impl Core {
     fn preserve_final_result(&self, record: &SessionBranch, tasks: &[Task]) -> Result<String> {
         let project = Path::new(&record.project);
         if record.worktree.exists() {
-            require(
-                !std::fs::symlink_metadata(&record.worktree)?
-                    .file_type()
-                    .is_symlink(),
-                "session checkout is a symlink; preserved",
-            )?;
+            record.reject_symlink()?;
             require(
                 git::worktree_branch(&record.worktree)? == record.branch,
                 "session checkout branch changed; preserved",

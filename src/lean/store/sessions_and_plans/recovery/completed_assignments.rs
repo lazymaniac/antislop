@@ -82,16 +82,15 @@ fn claim_completed(tx: &Transaction<'_>, completed: &CompletedAssignment) -> Res
 
 fn claim_settled(tx: &Transaction<'_>, key: &str) -> Result<Option<bool>> {
     Ok(tx
-        .query_row(
+        .query_value(
             "SELECT disposition='settled' FROM interruption_claims WHERE claim_key=?1",
             [key],
-            |row| row.get(0),
         )
         .optional()?)
 }
 
 fn open_assignments(tx: &Transaction<'_>) -> Result<Vec<CompletedAssignment>> {
-    query_rows(tx, OPEN_ASSIGNMENTS, [], |row| {
+    tx.query_rows(OPEN_ASSIGNMENTS, [], |row| {
         Ok(CompletedAssignment {
             owner_kind: row.get(0)?,
             owner_id: row.get(1)?,
@@ -110,8 +109,7 @@ fn assignment_applied(tx: &Transaction<'_>, completed: &CompletedAssignment) -> 
         floor,
         conversation,
     } = completed;
-    let holds =
-        |sql: &str, values: &[&dyn ToSql]| tx.query_row(sql, values, |row| row.get::<_, bool>(0));
+    let holds = |sql: &str, values: &[&dyn ToSql]| tx.query_value::<bool>(sql, values);
     Ok(match owner_kind.as_str() {
         "proposal" => !holds(PROPOSAL_UNPUBLISHED, params![conversation, owner])?,
         "audit" => holds(AUDIT_RECORDED, params![conversation, owner, floor])?,

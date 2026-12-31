@@ -268,7 +268,7 @@ pub(super) fn nul_paths(listing: &[u8]) -> Result<Vec<String>> {
 /// own commit subject, or the fixed subject of `purpose` when it has none.
 pub fn squash(worktree: &Path, base: &str, purpose: CommitPurpose) -> Result<String> {
     let subject = task_subject(worktree, base, "HEAD")?;
-    let message = subject.as_deref().unwrap_or(commit_subject(purpose));
+    let message = subject.as_deref().unwrap_or(purpose.subject());
     let tree = ok(worktree, &["rev-parse", "HEAD^{tree}"])?;
     ok(worktree, &["commit-tree", &tree, "-p", base, "-m", message])
 }

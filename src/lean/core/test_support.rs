@@ -31,6 +31,15 @@ impl Core {
         Self::open(state, Config::example()).unwrap()
     }
 
+    /// One conversation in an otherwise empty example state next to the fixture files.
+    #[track_caller]
+    pub(in crate::lean) fn example_session() -> (tempfile::TempDir, Arc<Self>, String) {
+        let directory = tempfile::tempdir().unwrap();
+        let core = Self::open_example(&directory.path().join("state"));
+        let id = core.store.test_conversation(directory.path()).id;
+        (directory, core, id)
+    }
+
     pub(in crate::lean) fn test_spec(
         &self,
         provider: crate::config::ProviderKind,

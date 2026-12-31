@@ -3,10 +3,7 @@ use crate::lean::store::runtime_names::task_names::unnamed_tasks;
 
 fn registry_with_conversation() -> (TempDir, Store, String) {
     let (dir, store) = registry();
-    let conversation = store
-        .create_conversation(dir.path().to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = store.test_conversation(dir.path()).id;
     (dir, store, conversation)
 }
 

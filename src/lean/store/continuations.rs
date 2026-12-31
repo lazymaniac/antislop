@@ -27,12 +27,12 @@ impl Store {
         generation: i64,
         reason: &str,
     ) -> Result<()> {
-        let owner: bool = tx.query_row("SELECT a.conversation_id=b.conversation_id FROM tasks a,tasks b WHERE a.id=?1 AND b.id=?2",params![source,target],|r|r.get(0))?;
+        let owner: bool = tx.query_value("SELECT a.conversation_id=b.conversation_id FROM tasks a,tasks b WHERE a.id=?1 AND b.id=?2",params![source,target])?;
         crate::require(owner, "continuation belongs to another conversation")?;
-        let result: Option<String> = tx.query_row("SELECT r.turn_id FROM agent_results r JOIN turns t ON t.id=r.turn_id JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id WHERE s.task_id=?1 AND x.generation=?2 AND t.role='worker:'||?1 AND json_extract(r.result,'$.type')='completed' ORDER BY s.round DESC,t.started_ms DESC,t.rowid DESC LIMIT 1",params![source,source_generation],|r|r.get(0)).optional()?;
+        let result: Option<String> = tx.query_value("SELECT r.turn_id FROM agent_results r JOIN turns t ON t.id=r.turn_id JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id WHERE s.task_id=?1 AND x.generation=?2 AND t.role='worker:'||?1 AND json_extract(r.result,'$.type')='completed' ORDER BY s.round DESC,t.started_ms DESC,t.rowid DESC LIMIT 1",params![source,source_generation]).optional()?;
         let result = match result {
             Some(result)=>Some(result),
-            None=>tx.query_row("SELECT result_turn FROM task_resume_results WHERE task_id=?1 AND generation=?2",params![source,source_generation],|r|r.get::<_,Option<String>>(0)).optional()?.flatten(),
+            None=>tx.query_value::<Option<String>>("SELECT result_turn FROM task_resume_results WHERE task_id=?1 AND generation=?2",params![source,source_generation]).optional()?.flatten(),
         };
         tx.execute(
             "INSERT OR REPLACE INTO task_resume_results VALUES(?1,?2,?3,?4)",
@@ -46,10 +46,9 @@ impl Store {
     pub(in crate::lean) fn retained_result_ref(&self, task: &Task) -> Result<Option<String>> {
         Ok(self
             .db()
-            .query_row(
+            .query_value::<Option<String>>(
                 "SELECT result_turn FROM task_resume_results WHERE task_id=?1 AND generation=?2",
                 params![task.id, task.input_generation],
-                |r| r.get::<_, Option<String>>(0),
             )
             .optional()?
             .flatten())

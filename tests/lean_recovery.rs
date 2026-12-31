@@ -256,6 +256,24 @@ fn propose(core: &std::sync::Arc<Core>, conversation: &str, name: &str) -> Strin
     plan
 }
 
+fn recovery(
+    conversation: &str,
+    plan: &str,
+    task: &str,
+    action: RecoveryAction,
+    freshness_token: String,
+) -> TaskRecoveryRequest {
+    TaskRecoveryRequest {
+        conversation: conversation.into(),
+        plan: plan.into(),
+        task: task.into(),
+        action,
+        consent_files: None,
+        message: None,
+        freshness_token,
+    }
+}
+
 fn statuses(core: &Core, plan: &str) -> Vec<String> {
     core.store
         .plan(plan)
@@ -501,15 +519,13 @@ fn test_freshness_token_staleness_and_rejection() {
     task_waiting.status = "needs_user".into();
     core.store.update_task(&task_waiting).unwrap();
 
-    let res = core.recover_task(TaskRecoveryRequest {
-        conversation: conversation.clone(),
-        plan: plan.clone(),
-        task: task_id.clone(),
-        action: RecoveryAction::CancelTask,
-        consent_files: None,
-        freshness_token: token1, // stale!
-        message: None,
-    });
+    let res = core.recover_task(recovery(
+        &conversation,
+        plan,
+        task_id,
+        RecoveryAction::CancelTask,
+        token1,
+    ));
     assert!(res.is_err());
     assert!(res.unwrap_err().to_string().contains("stale_token"));
 
@@ -525,15 +541,13 @@ fn test_freshness_token_staleness_and_rejection() {
         .task_freshness_token(&conversation, plan, task_id)
         .unwrap();
     let invalid_state = core
-        .recover_task(TaskRecoveryRequest {
-            conversation: conversation.clone(),
-            plan: plan.clone(),
-            task: task_id.clone(),
-            action: RecoveryAction::CancelTask,
-            consent_files: None,
-            freshness_token: fresh_token,
-            message: None,
-        })
+        .recover_task(recovery(
+            &conversation,
+            plan,
+            task_id,
+            RecoveryAction::CancelTask,
+            fresh_token,
+        ))
         .unwrap_err();
     assert!(
         invalid_state
@@ -778,18 +792,21 @@ fn test_recover_task_integrate_with_consent_and_dag_cascade() {
         .task_freshness_token(&conversation, &plan, w1_id)
         .unwrap();
 
-    // Consent cannot proceed until an independent review approves the result.
-    let error = core
-        .recover_task(TaskRecoveryRequest {
-            conversation: conversation.clone(),
-            plan: plan.clone(),
-            task: w1_id.clone(),
-            action: RecoveryAction::IntegrateWithConsent,
+    let integrate = |token| {
+        core.recover_task(TaskRecoveryRequest {
             consent_files: Some(vec!["hello.txt".into()]),
-            freshness_token: token.clone(),
-            message: None,
+            ..recovery(
+                &conversation,
+                &plan,
+                w1_id,
+                RecoveryAction::IntegrateWithConsent,
+                token,
+            )
         })
-        .unwrap_err();
+    };
+
+    // Consent cannot proceed until an independent review approves the result.
+    let error = integrate(token).unwrap_err();
     assert!(
         error
             .to_string()
@@ -809,17 +826,7 @@ fn test_recover_task_integrate_with_consent_and_dag_cascade() {
     let token = core
         .task_freshness_token(&conversation, &plan, w1_id)
         .unwrap();
-    let resp = core
-        .recover_task(TaskRecoveryRequest {
-            conversation: conversation.clone(),
-            plan: plan.clone(),
-            task: w1_id.clone(),
-            action: RecoveryAction::IntegrateWithConsent,
-            consent_files: Some(vec!["hello.txt".into()]),
-            freshness_token: token.clone(),
-            message: None,
-        })
-        .unwrap();
+    let resp = integrate(token).unwrap();
 
     assert_eq!(resp.status, "approved");
     assert_eq!(
@@ -880,15 +887,13 @@ fn preserving_a_branch_keeps_integration_and_dependents_pending() {
 
     // Recover with KeepOnBranch
     let resp = core
-        .recover_task(TaskRecoveryRequest {
-            conversation: conversation.clone(),
-            plan: plan.clone(),
-            task: w1_id.clone(),
-            action: RecoveryAction::KeepOnBranch,
-            consent_files: None,
-            freshness_token: token,
-            message: None,
-        })
+        .recover_task(recovery(
+            &conversation,
+            &plan,
+            &w1_id,
+            RecoveryAction::KeepOnBranch,
+            token,
+        ))
         .unwrap();
 
     assert_eq!(resp.status, "needs_user");
@@ -949,15 +954,13 @@ fn manual_snapshot_cancellation_preserves_snapshot_and_finishes_cancelled() {
     let token = core
         .task_freshness_token(&conversation, &plan, &task.id)
         .unwrap();
-    let request = TaskRecoveryRequest {
-        conversation: conversation.clone(),
-        plan: plan.clone(),
-        task: task.id.clone(),
-        action: RecoveryAction::ReviewManualSnapshot,
-        consent_files: None,
-        freshness_token: token,
-        message: None,
-    };
+    let request = recovery(
+        &conversation,
+        &plan,
+        &task.id,
+        RecoveryAction::ReviewManualSnapshot,
+        token,
+    );
     let (tx, rx) = std::sync::mpsc::channel();
     let worker = core.clone();
     std::thread::spawn(move || {
@@ -976,15 +979,13 @@ fn manual_snapshot_cancellation_preserves_snapshot_and_finishes_cancelled() {
         .task_freshness_token(&conversation, &plan, &task.id)
         .unwrap();
     let response = core
-        .recover_task(TaskRecoveryRequest {
-            conversation: conversation.clone(),
-            plan: plan.clone(),
-            task: task.id.clone(),
-            action: RecoveryAction::CancelTask,
-            consent_files: None,
-            freshness_token: token,
-            message: None,
-        })
+        .recover_task(recovery(
+            &conversation,
+            &plan,
+            &task.id,
+            RecoveryAction::CancelTask,
+            token,
+        ))
         .unwrap();
     assert!(response.notice.contains("cancelling"));
     assert!(
@@ -1027,15 +1028,13 @@ fn a_manual_snapshot_review_holds_the_change_on_a_hygiene_issue() {
     let token = core
         .task_freshness_token(&conversation, &plan, &task.id)
         .unwrap();
-    core.recover_task(TaskRecoveryRequest {
-        conversation: conversation.clone(),
-        plan: plan.clone(),
-        task: task.id.clone(),
-        action: RecoveryAction::ReviewManualSnapshot,
-        consent_files: None,
-        freshness_token: token,
-        message: None,
-    })
+    core.recover_task(recovery(
+        &conversation,
+        &plan,
+        &task.id,
+        RecoveryAction::ReviewManualSnapshot,
+        token,
+    ))
     .unwrap();
 
     let updated = core.task_unscoped(&plan, &task.id).unwrap();
@@ -1100,15 +1099,13 @@ fn test_recover_task_review_manual_snapshot() {
         .task_freshness_token(&conversation, &plan, &task.id)
         .unwrap();
     let resp = core
-        .recover_task(TaskRecoveryRequest {
-            conversation: conversation.clone(),
-            plan: plan.clone(),
-            task: task.id.clone(),
-            action: RecoveryAction::ReviewManualSnapshot,
-            consent_files: None,
-            freshness_token: token,
-            message: None,
-        })
+        .recover_task(recovery(
+            &conversation,
+            &plan,
+            &task.id,
+            RecoveryAction::ReviewManualSnapshot,
+            token,
+        ))
         .unwrap();
 
     assert_eq!(resp.status, "needs_user");
@@ -1160,15 +1157,19 @@ fn test_recover_task_review_manual_snapshot() {
     let changed_token = core
         .task_freshness_token(&conversation, &plan, &task.id)
         .unwrap();
-    let changed = core.recover_task(TaskRecoveryRequest {
-        conversation: conversation.clone(),
-        plan: plan.clone(),
-        task: task.id.clone(),
-        action: RecoveryAction::IntegrateWithConsent,
-        consent_files: Some(vec!["hello.txt".into()]),
-        freshness_token: changed_token,
-        message: None,
-    });
+    let integrate = |token, consent_files| {
+        core.recover_task(TaskRecoveryRequest {
+            consent_files,
+            ..recovery(
+                &conversation,
+                &plan,
+                &task.id,
+                RecoveryAction::IntegrateWithConsent,
+                token,
+            )
+        })
+    };
+    let changed = integrate(changed_token, Some(vec!["hello.txt".into()]));
     assert!(
         changed
             .unwrap_err()
@@ -1185,15 +1186,7 @@ fn test_recover_task_review_manual_snapshot() {
     let token = core
         .task_freshness_token(&conversation, &plan, &task.id)
         .unwrap();
-    let no_consent = core.recover_task(TaskRecoveryRequest {
-        conversation: conversation.clone(),
-        plan: plan.clone(),
-        task: task.id.clone(),
-        action: RecoveryAction::IntegrateWithConsent,
-        consent_files: None,
-        freshness_token: token.clone(),
-        message: None,
-    });
+    let no_consent = integrate(token.clone(), None);
     assert!(
         no_consent.is_err(),
         "missing consent cannot integrate reviewed files"
@@ -1202,17 +1195,18 @@ fn test_recover_task_review_manual_snapshot() {
         core.task_unscoped(&plan, &task.id).unwrap().status,
         "needs_user"
     );
-    let partial = core
-        .recover_task(TaskRecoveryRequest {
-            conversation: conversation.clone(),
-            plan: plan.clone(),
-            task: task.id.clone(),
-            action: RecoveryAction::IntegrateWithConsent,
-            consent_files: Some(vec!["hello.txt".into()]),
-            freshness_token: token.clone(),
-            message: None,
-        })
-        .unwrap();
+    for (files, reason) in [
+        (vec![], "choose at least one file"),
+        (
+            vec!["hello.txt".into(), "hello.txt".into()],
+            "duplicate paths",
+        ),
+        (vec!["outside.txt".into()], "not in changed files"),
+    ] {
+        let error = integrate(token.clone(), Some(files)).unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+    }
+    let partial = integrate(token.clone(), Some(vec!["hello.txt".into()])).unwrap();
     assert_eq!(partial.status, "needs_user");
     assert_eq!(partial.integrated_files, ["hello.txt"]);
 
@@ -1220,15 +1214,7 @@ fn test_recover_task_review_manual_snapshot() {
     let changed_token = core
         .task_freshness_token(&conversation, &plan, &task.id)
         .unwrap();
-    let changed = core.recover_task(TaskRecoveryRequest {
-        conversation: conversation.clone(),
-        plan: plan.clone(),
-        task: task.id.clone(),
-        action: RecoveryAction::IntegrateWithConsent,
-        consent_files: Some(vec!["notes.txt".into()]),
-        freshness_token: changed_token,
-        message: None,
-    });
+    let changed = integrate(changed_token, Some(vec!["notes.txt".into()]));
     assert!(
         changed
             .unwrap_err()
@@ -1243,28 +1229,10 @@ fn test_recover_task_review_manual_snapshot() {
     let completion_token = core
         .task_freshness_token(&conversation, &plan, &task.id)
         .unwrap();
-    let integrated = core
-        .recover_task(TaskRecoveryRequest {
-            conversation: conversation.clone(),
-            plan: plan.clone(),
-            task: task.id.clone(),
-            action: RecoveryAction::IntegrateWithConsent,
-            consent_files: Some(vec!["notes.txt".into()]),
-            freshness_token: completion_token,
-            message: None,
-        })
-        .unwrap();
+    let integrated = integrate(completion_token, Some(vec!["notes.txt".into()])).unwrap();
     assert_eq!(integrated.status, "approved");
     assert_eq!(integrated.integrated_files, ["notes.txt"]);
-    let replay = core.recover_task(TaskRecoveryRequest {
-        conversation: conversation.clone(),
-        plan: plan.clone(),
-        task: task.id.clone(),
-        action: RecoveryAction::IntegrateWithConsent,
-        consent_files: Some(vec!["hello.txt".into()]),
-        freshness_token: token,
-        message: None,
-    });
+    let replay = integrate(token, Some(vec!["hello.txt".into()]));
     assert!(
         replay.is_err(),
         "a token from before consent cannot be replayed"
@@ -1468,15 +1436,13 @@ answer = cover(answer)"#,
         .task_freshness_token(&conversation, &plan, &task.id)
         .unwrap();
     let response = core
-        .recover_task(TaskRecoveryRequest {
-            conversation: conversation.clone(),
-            plan: plan.clone(),
-            task: task.id.clone(),
-            action: RecoveryAction::ReviewManualSnapshot,
-            consent_files: None,
-            freshness_token: token,
-            message: None,
-        })
+        .recover_task(recovery(
+            &conversation,
+            &plan,
+            &task.id,
+            RecoveryAction::ReviewManualSnapshot,
+            token,
+        ))
         .unwrap();
     assert_eq!(response.status, "needs_user");
     let updated = core.task_unscoped(&plan, &task.id).unwrap();

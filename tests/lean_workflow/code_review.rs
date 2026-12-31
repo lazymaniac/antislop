@@ -1,14 +1,11 @@
 //! A review asked for in chat goes to the review screen.
 
 use super::{common, shim_records, support};
-use antislop::lean::daemon::{
-    Client, ControlRequest, ConversationRequest, HistoryRequest, Request,
-};
+use antislop::lean::daemon::{ControlRequest, ConversationRequest, HistoryRequest, Request};
+use common::Daemon;
 use serde_json::{Value, json};
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
@@ -30,18 +27,6 @@ print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 't
 print(json.dumps({'type': 'turn.completed'}))
 "#;
 
-struct Daemon {
-    child: common::ChildGuard,
-    client: Client,
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        common::stop_daemon(&self.client);
-        self.child.stop();
-    }
-}
-
 fn start_daemon(root: &Path, project: &Path) -> Daemon {
     let script = root.join("codex");
     fs::write(&script, ORCHESTRATOR).unwrap();
@@ -49,22 +34,7 @@ fn start_daemon(root: &Path, project: &Path) -> Daemon {
     common::interactive(&script);
     let config = root.join("antislop.toml");
     fs::write(&config, common::fixture_config_toml(&script, None)).unwrap();
-    common::runtime_environment(project);
-    let state = root.join("state");
-    fs::create_dir(&state).unwrap();
-    fs::set_permissions(&state, Permissions::from_mode(0o700)).unwrap();
-    let child = Command::new(env!("CARGO_BIN_EXE_antislop"))
-        .arg("__core")
-        .args([project, &config, &state])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .spawn()
-        .map(common::ChildGuard::new)
-        .unwrap();
-    let client = Client::at(&state);
-    let identity = Request::Control(ControlRequest::Identity);
-    common::wait_until("daemon did not start", || client.call(&identity).is_ok());
-    Daemon { child, client }
+    Daemon::start(project, &config, &root.join("state"), None)
 }
 
 fn project(root: &Path) -> PathBuf {
@@ -84,11 +54,7 @@ fn project(root: &Path) -> PathBuf {
             "a",
         ],
     ] {
-        let run = Command::new("git")
-            .args(arguments)
-            .current_dir(&project)
-            .status();
-        assert!(run.unwrap().success());
+        common::git_output(&project, &arguments);
     }
     project
 }

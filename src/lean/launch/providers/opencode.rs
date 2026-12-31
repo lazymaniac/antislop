@@ -1,7 +1,6 @@
 use super::*;
 pub(super) fn opencode(command: &mut CommandBuilder, spec: &Spec, gateway: &Gateway) -> Result<()> {
     let mut config = read_config()?;
-    install_agent(&mut config)?;
     install_gateway(&mut config, gateway)?;
     command.env("OPENCODE_CONFIG_CONTENT", config.to_string());
     command.args(["--agent", SERVER]);
@@ -18,37 +17,27 @@ fn read_config() -> Result<Value> {
     }
 }
 
-fn install_agent(config: &mut Value) -> Result<()> {
+fn install_gateway(config: &mut Value, gateway: &Gateway) -> Result<()> {
     let root = config
         .as_object_mut()
         .ok_or_else(|| Error::Invalid("OPENCODE_CONFIG_CONTENT must be a JSON object".into()))?;
     // A dedicated primary agent keeps user-defined agents from replacing the
     // one this runtime talks to. It sets no permissions: the user's own
     // OpenCode policy decides, and its dialogs reach the runtime.
-    root.entry("agent")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or_else(|| Error::Invalid("OpenCode agent configuration must be an object".into()))?
-        .insert(
-            SERVER.into(),
-            json!({"description": "Antislop managed agent", "mode": "primary"}),
-        );
-    Ok(())
-}
-
-fn install_gateway(config: &mut Value, gateway: &Gateway) -> Result<()> {
-    let root = config
-        .as_object_mut()
-        .ok_or_else(|| Error::Invalid("OPENCODE_CONFIG_CONTENT must be a JSON object".into()))?;
-    root.entry("mcp")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or_else(|| Error::Invalid("OpenCode mcp configuration must be an object".into()))?
-        .insert(
-            SERVER.into(),
-            json!({"type": "remote", "url": gateway.url(),
-                   "headers": {"Authorization": format!("Bearer {}", gateway.token())}}),
-        );
+    let agent = json!({"description": "Antislop managed agent", "mode": "primary"});
+    let mcp = json!({"type": "remote", "url": gateway.url(),
+                     "headers": {"Authorization": format!("Bearer {}", gateway.token())}});
+    for (section, value) in [("agent", agent), ("mcp", mcp)] {
+        let entries = root.entry(section).or_insert_with(|| json!({}));
+        entries
+            .as_object_mut()
+            .ok_or_else(|| {
+                Error::Invalid(format!(
+                    "OpenCode {section} configuration must be an object"
+                ))
+            })?
+            .insert(SERVER.into(), value);
+    }
     Ok(())
 }
 
@@ -75,7 +64,6 @@ mod tests {
             "mcp": {"personal": {"type": "remote", "url": "https://example.invalid/mcp"}}
         });
         let original = config.clone();
-        install_agent(&mut config).unwrap();
         install_gateway(&mut config, &gateway).unwrap();
         assert_eq!(config["permission"], original["permission"]);
         assert_eq!(config["model"], original["model"]);

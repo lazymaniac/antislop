@@ -80,7 +80,7 @@ impl Store {
         let (state, error): (String, Option<String>) = self.db().query_row(
             "SELECT status,error FROM plan_revision_jobs WHERE id=?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.try_into(),
         )?;
         Ok(json!({"request":id,"state":state,"error":error}))
     }
@@ -89,7 +89,7 @@ impl Store {
         let (request_key, proposal): (String, String) = self.db().query_row(
             "SELECT request_key,proposal FROM plan_revision_jobs WHERE id=?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.try_into(),
         )?;
         Ok((request_key, serde_json::from_str(&proposal)?))
     }
@@ -101,13 +101,12 @@ impl Store {
     ) -> Result<Option<String>> {
         Ok(self
             .db()
-            .query_row(
+            .query_value(
                 "SELECT error FROM plan_revision_jobs
              WHERE plan_id=?1 AND status='rejected' AND json_extract(proposal,'$.base_revision')=?2
                AND error LIKE 'revision review rejected%'
              ORDER BY rowid DESC LIMIT 1",
                 params![plan, base],
-                |row| row.get(0),
             )
             .optional()?)
     }
@@ -133,13 +132,10 @@ impl Store {
 
     /// Revision reviews of this plan rejected since one was last applied.
     pub(in crate::lean) fn rejected_revisions_in_a_row(&self, plan: &str) -> Result<usize> {
-        let count: i64 = self.db().query_row(
-            "SELECT count(*) FROM plan_revision_jobs WHERE plan_id=?1 AND status='rejected' \
+        let count: i64 = self.db().query_value("SELECT count(*) FROM plan_revision_jobs WHERE plan_id=?1 AND status='rejected' \
              AND error LIKE 'revision review rejected%' \
              AND rowid>coalesce((SELECT max(rowid) FROM plan_revision_jobs WHERE plan_id=?1 AND status='applied'),0)",
-            [plan],
-            |row| row.get(0),
-        )?;
+            [plan])?;
         Ok(count as usize)
     }
 
@@ -153,7 +149,7 @@ impl Store {
                 "SELECT request_key,proposal FROM plan_revision_jobs
                  WHERE plan_id=?1 AND status='interrupted' ORDER BY rowid DESC LIMIT 1",
                 [plan],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.try_into(),
             )
             .optional()?;
         job.map(|(key, proposal)| Ok((key, serde_json::from_str(&proposal)?)))
@@ -163,26 +159,15 @@ impl Store {
     pub fn interrupt_revision_jobs(&self) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        let jobs: Vec<RevisionJobRow> = {
-            let mut s = tx.prepare(
-                "SELECT j.id,j.conversation_id,j.plan_id,j.request_key,j.proposal,
+        let jobs: Vec<RevisionJobRow> = tx.query_rows(
+            "SELECT j.id,j.conversation_id,j.plan_id,j.request_key,j.proposal,
                    (SELECT a.turn_id FROM turn_assignments a
                     WHERE a.owner_kind='revision_job' AND a.owner_id=j.id
                     ORDER BY a.rowid DESC LIMIT 1)
             FROM plan_revision_jobs j WHERE j.status='reviewing'",
-            )?;
-            s.query_map([], |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                ))
-            })?
-            .collect::<std::result::Result<_, _>>()?
-        };
+            [],
+            |r| r.try_into(),
+        )?;
         for (id, conversation, plan, request_key, payload, origin) in &jobs {
             if Self::cancellation_exists_tx(&tx, "revision_job", id)? {
                 tx.execute(
@@ -225,7 +210,7 @@ fn resume_revision_job(
     let previous: Option<(String, String, String)> = tx.query_row(
         "SELECT id,proposal,status FROM plan_revision_jobs WHERE conversation_id=?1 AND request_key=?2",
         params![conversation,key],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| row.try_into(),
     ).optional()?;
     let Some((id, previous, status)) = previous else {
         return Ok(None);
@@ -261,6 +246,6 @@ fn insert_revision_job(
 }
 
 fn require_no_review(tx: &Transaction<'_>, conversation: &str) -> Result<()> {
-    let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM plan_revision_jobs WHERE conversation_id=?1 AND status IN ('reviewing','awaiting_acceptance'))",[conversation],|r|r.get(0))?;
+    let busy:bool=tx.query_value("SELECT EXISTS(SELECT 1 FROM plan_revision_jobs WHERE conversation_id=?1 AND status IN ('reviewing','awaiting_acceptance'))",[conversation])?;
     crate::require(!busy, "another plan revision is still under review")
 }

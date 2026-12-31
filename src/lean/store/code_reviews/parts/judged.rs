@@ -111,7 +111,7 @@ fn taken_by(db: &Connection, turn: &str) -> Result<Option<Taken>> {
     let agent: (String, String) = db.query_row(
         "SELECT conversation_id,role FROM turns WHERE id=?1",
         [turn],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| row.try_into(),
     )?;
     taken(db, &agent.0, &agent.1)
 }

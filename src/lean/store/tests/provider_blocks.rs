@@ -22,10 +22,7 @@ pub(super) struct Fixture {
 pub(super) fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
-    let conversation = store
-        .create_conversation(dir.path().to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = store.test_conversation(dir.path()).id;
     store
         .add_message(&conversation, "user", "keep this request")
         .unwrap();
@@ -287,10 +284,7 @@ fn after_a_restart_the_successor_is_the_interrupted_turn_to_resume() {
     drop(store);
 
     let store = Store::open(&dir.path().join("core.db")).unwrap();
-    let schema: u32 = store
-        .db()
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .unwrap();
+    let schema: u32 = store.db().query_value("PRAGMA user_version", []).unwrap();
     assert_eq!(schema, 17);
     assert_eq!(
         store.interrupt_running_turns().unwrap(),
@@ -405,7 +399,7 @@ fn a_switched_turn_cannot_record_a_late_result_or_switch_again() {
     let results: i64 = fixture
         .store
         .db()
-        .query_row("SELECT count(*) FROM agent_results", [], |row| row.get(0))
+        .query_value("SELECT count(*) FROM agent_results", [])
         .unwrap();
     assert_eq!(results, 1);
 }
@@ -487,10 +481,9 @@ fn a_reviewer_successor_keeps_the_pinned_risk_selection() {
     let marked: bool = fixture
         .store
         .db()
-        .query_row(
+        .query_value(
             "SELECT EXISTS(SELECT 1 FROM turn_review_risk_bindings WHERE turn_id=?1)",
             [&successor.id],
-            |row| row.get(0),
         )
         .unwrap();
     assert!(marked);
@@ -636,7 +629,7 @@ fn an_existing_database_gains_the_block_table_on_open() {
     assert!(reopened.remembered_block("signature", 0).unwrap().is_none());
     let version: u32 = reopened
         .db()
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .query_value("PRAGMA user_version", [])
         .unwrap();
     assert_eq!(version, 17);
 }

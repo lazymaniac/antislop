@@ -16,8 +16,7 @@ impl Store {
     /// Task events give completion order, including writers from older plans
     /// and conversations; creation order need not match execution order.
     pub fn approved_writer_results(&self, project: &str) -> Result<Vec<(String, String)>> {
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             "SELECT t.base,t.result FROM events e
              JOIN tasks t ON t.id=json_extract(e.payload,'$.task')
              JOIN conversations c ON c.id=t.conversation_id
@@ -26,7 +25,7 @@ impl Store {
                AND t.status='approved' AND t.base IS NOT NULL AND t.result IS NOT NULL
              GROUP BY t.id ORDER BY max(e.seq) DESC",
             [project],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
     }
 
@@ -111,12 +110,8 @@ impl Store {
         )?;
         let _content_write = self.lock_content();
         self.transaction(|tx| {
-        let existing: Option<i64> = tx
-            .query_row(
-                "SELECT comment_id FROM comment_operations WHERE conversation_id=?1 AND operation_id=?2",
-                params![conversation, operation_id],
-                |row| row.get(0),
-            )
+        let existing: Option<i64> = tx.query_value("SELECT comment_id FROM comment_operations WHERE conversation_id=?1 AND operation_id=?2",
+                params![conversation, operation_id])
             .optional()?;
         if let Some(id) = existing {
             return load_comment(self,tx,id as u64);

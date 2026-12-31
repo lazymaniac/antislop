@@ -267,6 +267,7 @@ fn dispatch_event(app: &mut App, event: Event) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::tui::tests::key_press;
     use crate::lean::tui::tests::terminal_text;
     use crate::lean::tui::{Update, update_channel};
     use std::sync::mpsc;
@@ -362,21 +363,21 @@ mod tests {
 
     #[test]
     fn modal_input_dispatch_keeps_release_repeat_and_non_input_event_policy() {
-        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use crossterm::event::KeyCode;
         let mut app = App::test_app();
         app.open_details("worker:t1".into());
-        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Tab));
         let received = app.bind_native_input_for_test();
-        app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char('t')));
         assert!(app.native_focused());
-        let mut release = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        let mut release = key_press(KeyCode::Char('x'));
         release.kind = KeyEventKind::Release;
         assert!(dispatch_event(&mut app, Event::Key(release)));
         assert!(
             matches!(received.try_recv(), Ok(crate::lean::tui::native_view::Command::Input(crate::lean::terminal::Input::Key { event })) if event == release)
         );
         app.show_help(crate::lean::tui::palette::Help::Details);
-        let mut down = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+        let mut down = key_press(KeyCode::Down);
         down.kind = KeyEventKind::Release;
         dispatch_event(&mut app, Event::Key(down));
         assert_eq!(app.help_scroll, 0);

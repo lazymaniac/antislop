@@ -7,7 +7,8 @@ use antislop::lean::daemon::{Client, Request};
 use antislop::lean::tui::palette::Action;
 use antislop::lean::tui::workspace::ProjectConn;
 use antislop::lean::tui::{App, UpdateReceiver, update_channel};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use common::tui::key_press;
+use crossterm::event::KeyCode;
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -46,7 +47,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{}}}}))
 }
 
 struct Daemon {
-    child: common::ChildGuard,
+    _daemon: common::Daemon,
     conn: ProjectConn,
 }
 
@@ -56,49 +57,21 @@ impl Daemon {
         let state = antislop::lean::paths::open_project_state(project)
             .unwrap()
             .path;
-        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
-            .current_dir(project)
-            .arg("__core")
-            .arg(project)
-            .arg(project.join("antislop.toml"))
-            .arg(&state)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .map(common::ChildGuard::new)
-            .unwrap();
-        let client = Client::at(&state);
-        let deadline = Instant::now() + Duration::from_secs(120);
-        while client
-            .call(&Request::Control(
-                antislop::lean::daemon::ControlRequest::Identity,
-            ))
-            .is_err()
-        {
-            if let Some(status) = child.try_wait().unwrap() {
-                panic!("fixture daemon exited during startup: {status}");
-            }
-            assert!(Instant::now() < deadline, "daemon did not start");
-            std::thread::sleep(Duration::from_millis(25));
-        }
+        let config = project.join("antislop.toml");
+        let mut command = common::daemon_command(project, &config, &state, None);
+        command.current_dir(project);
+        let daemon = common::Daemon::launch(command, &state, None);
         let client = Client::connect(
             project,
-            &project.join("antislop.toml"),
+            &config,
             &state,
             Path::new(env!("CARGO_BIN_EXE_antislop")),
         )
         .unwrap();
         Self {
-            child,
+            _daemon: daemon,
             conn: ProjectConn::new(project.to_path_buf(), client),
         }
-    }
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        common::stop_daemon(&self.conn.client);
-        self.child.stop();
     }
 }
 
@@ -156,9 +129,9 @@ fn switching_projects_keeps_each_ones_conversation_draft_and_daemon() {
     assert!(identity.contains("> antislop  beta  main"), "{identity:?}");
 
     // Messages go to the daemon of the project on screen.
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     app.input = antislop::lean::tui::InputBuffer::with_text("hello beta");
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     pump(&mut app, &rx, |app| {
         app.view
             .transcript
@@ -198,8 +171,8 @@ fn switching_projects_keeps_each_ones_conversation_draft_and_daemon() {
             .iter()
             .any(|c| c["id"] == beta_id && c["status"] == "idle")
     });
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
+    app.key(key_press(KeyCode::Char('o')));
     pump(&mut app, &rx, |app| {
         app.picker
             .as_ref()
@@ -219,11 +192,11 @@ fn switching_projects_keeps_each_ones_conversation_draft_and_daemon() {
         .expect("the picker lists beta's session");
 
     // Choosing beta's conversation there switches the project too.
-    app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Home));
     for _ in 0..beta_entry {
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Down));
     }
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     assert_eq!(
         (app.project.as_str(), app.conversation.as_str()),
         ("beta", beta_id)

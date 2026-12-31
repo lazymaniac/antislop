@@ -166,10 +166,7 @@ mod mail_tests {
                     .contains("no recorded user message source")
             );
         }
-        let schema: u32 = store
-            .db()
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .unwrap();
+        let schema: u32 = store.db().query_value("PRAGMA user_version", []).unwrap();
         assert_eq!(schema, crate::lean::store::SCHEMA);
     }
 
@@ -345,11 +342,7 @@ mod round_tests {
         let mail_id = receipt["mail"].as_u64().unwrap();
         let stored: String = store
             .db()
-            .query_row(
-                "SELECT text FROM mail WHERE id=?1",
-                params![mail_id as i64],
-                |row| row.get(0),
-            )
+            .query_value("SELECT text FROM mail WHERE id=?1", params![mail_id as i64])
             .unwrap();
         store
             .db()
@@ -738,7 +731,7 @@ mod recovery_tests {
         );
         let count: i64 = store
             .db()
-            .query_row("SELECT count(*) FROM turns", [], |r| r.get(0))
+            .query_value("SELECT count(*) FROM turns", [])
             .unwrap();
         assert_eq!(count, 0);
     }
@@ -813,10 +806,9 @@ mod recovery_tests {
         assert!(store.task_round(&task.id, 7).is_err());
         let assigned: bool = store
             .db()
-            .query_row(
+            .query_value(
                 "SELECT EXISTS(SELECT 1 FROM turn_scopes WHERE turn_id=?1)",
                 [unknown.id],
-                |r| r.get(0),
             )
             .unwrap();
         assert!(!assigned);

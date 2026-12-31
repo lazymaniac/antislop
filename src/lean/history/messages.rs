@@ -38,19 +38,17 @@ impl Store {
         let db = self.db();
         match scope {
             HistoryScope::Round { task, round } => {
-                let owns: bool = db.query_row(
+                let owns: bool = db.query_value(
                     "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND conversation_id=?2)",
                     params![task, conversation],
-                    |r| r.get(0),
                 )?;
                 crate::require(owns, "task is outside this conversation")?;
                 Ok((Some(task.clone()), Some(*round), None))
             }
             HistoryScope::Session { turn } => {
-                let owns: bool = db.query_row(
+                let owns: bool = db.query_value(
                     "SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1 AND conversation_id=?2)",
                     params![turn, conversation],
-                    |r| r.get(0),
                 )?;
                 crate::require(owns, "session is outside this conversation")?;
                 Ok((None, None, Some(turn.clone())))
@@ -67,8 +65,7 @@ impl Store {
         after: u64,
         limit: usize,
     ) -> Result<Vec<MessageRow>> {
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             HISTORY_MESSAGES_SQL,
             params![
                 conversation,
@@ -138,10 +135,9 @@ impl Store {
     }
 
     fn require_session(&self, conversation: &str, turn: &str) -> Result<()> {
-        let owns: bool = self.db().query_row(
+        let owns: bool = self.db().query_value(
             "SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1 AND conversation_id=?2)",
             params![turn, conversation],
-            |row| row.get(0),
         )?;
         crate::require(owns, "session is outside this conversation")?;
         Ok(())
@@ -158,7 +154,7 @@ impl Store {
             return Ok(Vec::new());
         }
         let db = self.db();
-        query_rows(&db, "SELECT m.id,m.sender,m.recipient,m.text,m.delivered_turn FROM mail m WHERE m.conversation_id=?1
+        db.query_rows("SELECT m.id,m.sender,m.recipient,m.text,m.delivered_turn FROM mail m WHERE m.conversation_id=?1
                 AND (m.delivered_turn=?2 OR m.id IN (SELECT mail_id FROM mail_sources WHERE turn_id=?2)) ORDER BY m.id", params![conversation,turn], |row|Ok(serde_json::json!({"id":row.get::<_,i64>(0)?,"sender":row.get::<_,String>(1)?,"recipient":row.get::<_,String>(2)?,"text":self.content.sql_text(row,3)?,"delivered_turn":row.get::<_,Option<String>>(4)?})))
     }
 }
@@ -180,11 +176,9 @@ fn load_session_event_rows(
     after: u64,
     limit: usize,
 ) -> Result<Vec<EventRow>> {
-    query_rows(
-        db,
-        "SELECT seq,kind,payload,created_ms FROM events WHERE conversation_id=?1 AND turn_id=?2 AND seq>?3 ORDER BY seq LIMIT ?4",
+    db.query_rows("SELECT seq,kind,payload,created_ms FROM events WHERE conversation_id=?1 AND turn_id=?2 AND seq>?3 ORDER BY seq LIMIT ?4",
         params![conversation, turn, after as i64, limit as i64 + 1],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        |row| row.try_into(),
     )
 }
 

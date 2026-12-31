@@ -48,12 +48,11 @@ impl Store {
     ) -> Result<Option<Vec<Task>>> {
         let plan_id: Option<String> = self
             .db()
-            .query_row(
+            .query_value(
                 "SELECT plan_id FROM tasks WHERE conversation_id=?1 AND plan_id<>?2
                    AND status NOT IN ('proposed','revised')
                  ORDER BY created_ms DESC, rowid DESC LIMIT 1",
                 params![conversation, except],
-                |row| row.get(0),
             )
             .optional()?;
         plan_id.map(|plan_id| self.plan(&plan_id)).transpose()
@@ -68,11 +67,10 @@ impl Store {
     ) -> Result<Vec<Task>> {
         let plan_id: Option<String> = self
             .db()
-            .query_row(
+            .query_value(
                 "SELECT plan_id FROM tasks WHERE conversation_id=?1 AND plan_id<>?2
                    AND status='approved' ORDER BY created_ms DESC, rowid DESC LIMIT 1",
                 params![conversation, except.unwrap_or_default()],
-                |row| row.get(0),
             )
             .optional()?;
         plan_id.map_or_else(|| Ok(Vec::new()), |plan_id| self.plan(&plan_id))
@@ -84,10 +82,7 @@ impl Store {
         let ids = {
             let db = self.db();
             let since = fix_started_ms(&db, conversation)?;
-            let mut query = db.prepare("SELECT id FROM (SELECT id,created_ms,position,row_number() OVER(PARTITION BY json_extract(spec,'$.id') ORDER BY created_ms DESC,rowid DESC) AS rank FROM tasks WHERE conversation_id=?1 AND created_ms>=?2 AND (status='approved' OR (status='stale' AND report IS NOT NULL))) WHERE rank=1 ORDER BY created_ms DESC,position")?;
-            query
-                .query_map(params![conversation, since], |r| r.get::<_, String>(0))?
-                .collect::<std::result::Result<Vec<_>, _>>()?
+            db.query_column::<String>("SELECT id FROM (SELECT id,created_ms,position,row_number() OVER(PARTITION BY json_extract(spec,'$.id') ORDER BY created_ms DESC,rowid DESC) AS rank FROM tasks WHERE conversation_id=?1 AND created_ms>=?2 AND (status='approved' OR (status='stale' AND report IS NOT NULL))) WHERE rank=1 ORDER BY created_ms DESC,position", params![conversation, since])?
         };
         ids.iter()
             .map(|id| {
@@ -100,8 +95,7 @@ impl Store {
     /// Compact task instructions, without opening report or verdict contents.
     pub(in crate::lean) fn plan_specs(&self, plan: &str) -> Result<Vec<Value>> {
         let db = self.db();
-        let records = query_column::<String>(
-            &db,
+        let records = db.query_column::<String>(
             "SELECT spec FROM tasks WHERE plan_id=?1 AND status<>'superseded' ORDER BY position",
             [plan],
         )?;
@@ -133,18 +127,18 @@ impl Store {
                 visited.insert(current.id.clone()),
                 "carried result contains a cycle",
             )?;
-            let text: Option<String> = self.db().query_row("SELECT r.result FROM agent_results r JOIN turns t ON t.id=r.turn_id JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id WHERE s.task_id=?1 AND s.round<=?2 AND x.generation=?3 AND json_extract(r.result,'$.type')='completed' AND t.role='worker:'||?1 ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",params![current.id,current.round,current.input_generation], |r|r.get(0)).optional()?;
+            let text: Option<String> = self.db().query_value("SELECT r.result FROM agent_results r JOIN turns t ON t.id=r.turn_id JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id WHERE s.task_id=?1 AND s.round<=?2 AND x.generation=?3 AND json_extract(r.result,'$.type')='completed' AND t.role='worker:'||?1 ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",params![current.id,current.round,current.input_generation]).optional()?;
             if let Some(text) = text {
                 return Ok((current.id, serde_json::from_str(&text)?));
             }
             if let Some(reference) = self.retained_result_ref(&current)? {
                 let (text,producer):(String,String) = self.db().query_row(
                     "SELECT r.result,s.task_id FROM agent_results r JOIN turn_scopes s ON s.turn_id=r.turn_id WHERE r.turn_id=?1",
-                    [reference],|r|Ok((r.get(0)?,r.get(1)?)),
+                    [reference],|r| r.try_into(),
                 )?;
                 return Ok((producer, serde_json::from_str(&text)?));
             }
-            let recorded: Option<String> = self.db().query_row("SELECT producer_task_id FROM task_result_sources WHERE task_id=?1 AND generation=?2",params![current.id,current.input_generation],|r|r.get(0)).optional()?;
+            let recorded: Option<String> = self.db().query_value("SELECT producer_task_id FROM task_result_sources WHERE task_id=?1 AND generation=?2",params![current.id,current.input_generation]).optional()?;
             if let Some(source) = recorded.as_deref() {
                 let source = self.task_by_id(source)?.ok_or_else(|| {
                     Error::Invalid("carried result producer no longer exists".into())
@@ -184,8 +178,7 @@ impl Store {
 
     /// The writers of the newest plan that have started.
     pub(in crate::lean) fn change_bases(&self, conversation: &str) -> Result<Vec<ChangeBasis>> {
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             "SELECT id,status,base,result FROM tasks
              WHERE conversation_id=?1 AND base IS NOT NULL AND plan_id=(
                  SELECT plan_id FROM tasks WHERE conversation_id=?1
@@ -208,10 +201,9 @@ impl Store {
         plan_id: &str,
     ) -> Result<Vec<Task>> {
         let db = self.db();
-        let activated: bool = db.query_row(
+        let activated: bool = db.query_value(
             "SELECT EXISTS(SELECT 1 FROM plan_activations WHERE plan_id=?1 AND conversation_id=?2)",
             params![plan_id, conversation],
-            |row| row.get(0),
         )?;
         crate::require(activated, "plan is not active")?;
         self.plan_on_connection(&db, plan_id)
@@ -277,8 +269,7 @@ impl Store {
 
     /// The checks of one round of a task, as JSON entries.
     pub fn checks(&self, task: &str, round: u32) -> Result<Vec<Value>> {
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             "SELECT check_id,state,status,note FROM checks
              WHERE task_id=?1 AND round=?2 ORDER BY updated_ms, check_id",
             params![task, round],

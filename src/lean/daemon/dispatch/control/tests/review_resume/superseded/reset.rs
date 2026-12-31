@@ -135,10 +135,9 @@ fn successors_of(fixture: &Fixture, origin: &str) -> i64 {
         .core
         .store
         .db()
-        .query_row(
+        .query_value(
             "SELECT COUNT(*) FROM turns WHERE recovery_origin=?1",
             [origin],
-            |row| row.get(0),
         )
         .unwrap()
 }

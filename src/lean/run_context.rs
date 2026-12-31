@@ -40,12 +40,10 @@ impl Store {
     /// harmless; changing a running turn's scope is rejected.
     pub fn record_run_context(&self, context: &RunContext) -> Result<()> {
         let encoded = encode_context(context)?;
-        let mut db = self.db();
-        let transaction = db.transaction()?;
-        require_running_turn(&transaction, context)?;
-        insert_context(&transaction, context, &encoded)?;
-        transaction.commit()?;
-        Ok(())
+        self.transaction(|tx| {
+            require_running_turn(tx, context)?;
+            insert_context(tx, context, &encoded)
+        })
     }
 
     /// A turn that failed before launch has no recorded execution context.
@@ -59,15 +57,13 @@ impl Store {
         conversation: &str,
         turn: &str,
     ) -> Result<Option<RunContext>> {
-        let raw = db.query_row(
-            "SELECT json_object('turn_id',t.id,'conversation',t.conversation_id,
+        let raw = db.query_value::<String>("SELECT json_object('turn_id',t.id,'conversation',t.conversation_id,
                 'role',t.role,'provider',t.provider,'profile',r.profile,'cwd',r.cwd,
                 'add_dirs',json(r.add_dirs),
                 'provider_thread_id',r.provider_thread_id,'provider_session_id',r.provider_session_id)
              FROM run_contexts r JOIN turns t ON t.id=r.turn_id
              WHERE t.conversation_id=?1 AND t.id=?2",
-            params![conversation, turn], |row| row.get::<_, String>(0),
-        ).optional()?;
+            params![conversation, turn]).optional()?;
         raw.map(|raw| serde_json::from_str(&raw).map_err(Into::into))
             .transpose()
     }
@@ -101,7 +97,7 @@ fn require_running_turn(
     transaction: &rusqlite::Transaction<'_>,
     context: &RunContext,
 ) -> Result<()> {
-    let matches: bool = transaction.query_row(
+    let matches: bool = transaction.query_value(
         "SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1 AND conversation_id=?2
                 AND role=?3 AND provider=?4 AND status='running')",
         params![
@@ -110,7 +106,6 @@ fn require_running_turn(
             context.role,
             context.provider
         ],
-        |row| row.get(0),
     )?;
     crate::require(matches, "run context does not match a running turn")
 }

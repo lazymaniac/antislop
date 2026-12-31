@@ -452,14 +452,12 @@ impl App {
             self.workbench_dragging = false;
             return false;
         }
+        let position = (mouse.column, mouse.row).into();
         if matches!(
             mouse.kind,
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
         ) && self.workbench_areas.list_visible
-            && self
-                .workbench_areas
-                .list
-                .contains((mouse.column, mouse.row).into())
+            && self.workbench_areas.list.contains(position)
         {
             self.workbench_step_agent(mouse.kind == MouseEventKind::ScrollDown);
             return true;
@@ -486,53 +484,32 @@ impl App {
                 _ => return true,
             }
         }
-        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && let Some((_, tab)) = self
-                .workbench_tabs
-                .iter()
-                .find(|(area, _)| area.contains((mouse.column, mouse.row).into()))
-                .copied()
+        if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
+            return false;
+        }
+        if let Some((_, tab)) = self
+            .workbench_tabs
+            .iter()
+            .find(|(area, _)| area.contains(position))
+            .copied()
         {
             self.focus_workbench_content();
             self.workbench_select_tab(tab);
             return true;
         }
-        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && self
-                .workbench_areas
-                .separator
-                .contains((mouse.column, mouse.row).into())
-        {
+        if self.workbench_areas.separator.contains(position) {
             self.workbench_dragging = true;
             return true;
         }
-        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && self
-                .workbench_areas
-                .terminal
-                .contains((mouse.column, mouse.row).into())
-        {
-            self.navigation.focus = NavigationFocus::WorkbenchTerminal;
-            self.navigation.update_presentation(|presentation| {
-                presentation.focus = NavigationFocus::WorkbenchTerminal;
-                presentation.native_input = true;
-            });
-            self.fetch_workbench_sessions();
-            if let Some(details) = &mut self.details {
-                details.native_focus = true;
-            }
+        if self.workbench_areas.terminal.contains(position) {
+            self.focus_native_terminal();
             return false;
         }
-        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && self
-                .workbench_areas
-                .content
-                .contains((mouse.column, mouse.row).into())
-        {
+        if self.workbench_areas.content.contains(position) {
             self.focus_workbench_content();
             if let Some(details) = &mut self.details
                 && details.on_tab(WorkbenchTab::Conversation)
-                && details.text_area.contains((mouse.column, mouse.row).into())
+                && details.text_area.contains(position)
             {
                 let offset = usize::from(mouse.row - details.text_area.y);
                 details.selected_conversation_comment = details
@@ -543,13 +520,7 @@ impl App {
             }
             return false;
         }
-        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && self.workbench_areas.list_visible
-            && self
-                .workbench_areas
-                .list
-                .contains((mouse.column, mouse.row).into())
-        {
+        if self.workbench_areas.list_visible && self.workbench_areas.list.contains(position) {
             let rows = super::super::workbench::sidebar(&self.view);
             let row = mouse.row.saturating_sub(self.workbench_areas.list.y) as usize
                 + super::super::workbench::visible_start(

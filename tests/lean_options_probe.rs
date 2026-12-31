@@ -21,20 +21,13 @@ fn git(root: &Path, args: &[&str]) -> String {
 }
 
 fn git_bytes(root: &Path, args: &[&str]) -> Vec<u8> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args([
-            "-c",
-            "user.name=probe",
-            "-c",
-            "user.email=probe@example.invalid",
-        ])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "git {args:?}: {output:?}");
-    output.stdout
+    let identity = [
+        "-c",
+        "user.name=probe",
+        "-c",
+        "user.email=probe@example.invalid",
+    ];
+    common::git_output(root, &[&identity[..], args].concat())
 }
 
 fn idle(core: &Core, conversation: &str) {

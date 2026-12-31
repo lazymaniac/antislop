@@ -79,19 +79,13 @@ impl Migration<'_> {
     }
 
     fn started_later_elsewhere(&self, conversation: &str, branch: &str) -> Result<bool> {
-        Ok(self.store.db().query_row(
-            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id<>?1 AND kind='session_started' AND json_extract(payload,'$.branch')=?2 AND seq>(SELECT coalesce(max(seq),0) FROM events WHERE conversation_id=?1 AND kind='session_started' AND json_extract(payload,'$.branch')=?2))",
-            [conversation, branch],
-            |row| row.get(0),
-        )?)
+        Ok(self.store.db().query_value("SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id<>?1 AND kind='session_started' AND json_extract(payload,'$.branch')=?2 AND seq>(SELECT coalesce(max(seq),0) FROM events WHERE conversation_id=?1 AND kind='session_started' AND json_extract(payload,'$.branch')=?2))",
+            [conversation, branch])?)
     }
 
     pub(super) fn completed(&self, conversation: &str, branch: &str) -> Result<bool> {
-        Ok(self.store.db().query_row(
-            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed' AND json_extract(payload,'$.branch')=?2 AND json_extract(payload,'$.cleanup_complete')=1)",
-            [conversation, branch],
-            |row| row.get(0),
-        )?)
+        Ok(self.store.db().query_value("SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed' AND json_extract(payload,'$.branch')=?2 AND json_extract(payload,'$.cleanup_complete')=1)",
+            [conversation, branch])?)
     }
 
     pub(super) fn branch_target(

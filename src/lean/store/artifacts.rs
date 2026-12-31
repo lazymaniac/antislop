@@ -41,10 +41,9 @@ impl Store {
         receipt: &ArtifactReceipt,
     ) -> Result<()> {
         crate::require(
-            self.db().query_row(
+            self.db().query_value::<bool>(
                 "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND conversation_id=?2)",
                 params![receipt.task, conversation],
-                |r| r.get::<_, bool>(0),
             )?,
             "artifact producer belongs to another conversation",
         )?;

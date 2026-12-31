@@ -71,8 +71,7 @@ impl Store {
         let Some(fix) = current_fix(&db, conversation)? else {
             return Ok(Vec::new());
         };
-        query_column(
-            &db,
+        db.query_column(
             "SELECT f.number FROM code_review_fixes x
              JOIN code_review_findings f ON f.id=x.finding
              WHERE x.conversation_id=?1 AND x.started=?2 ORDER BY f.number",
@@ -89,7 +88,7 @@ impl Store {
              WHERE x.conversation_id=?1 AND {NEWEST} AND f.outcome IN (?2,?3,?4))"
         );
         let open = params![conversation, word(Waiting)?, word(Fixing)?, word(Checking)?];
-        Ok(self.db().query_row(&sql, open, |row| row.get(0))?)
+        Ok(self.db().query_value(&sql, open)?)
     }
 
     /// Whether a fix is what the session works on, or worked on last.
@@ -105,7 +104,7 @@ impl Store {
         }
         let made = params![plan, fix_started_ms(&db, conversation)?];
         let sql = "SELECT EXISTS(SELECT 1 FROM plans WHERE id=?1 AND created_ms>=?2)";
-        Ok(db.query_row(sql, made, |row| row.get(0))?)
+        Ok(db.query_value(sql, made)?)
     }
 
     /// Whether the session works on a fix that has no plan yet.
@@ -117,15 +116,14 @@ impl Store {
         let made = params![conversation, fix_started_ms(&db, conversation)?];
         let sql = "SELECT NOT EXISTS(SELECT 1 FROM plans
              WHERE conversation_id=?1 AND created_ms>=?2)";
-        Ok(db.query_row(sql, made, |row| row.get(0))?)
+        Ok(db.query_value(sql, made)?)
     }
 
     /// The commit a fix started from.
     pub(in crate::lean) fn fix_base(&self, fix: &FixId) -> Result<String> {
-        let base = self.db().query_row(
+        let base = self.db().query_value(
             "SELECT json_extract(payload,'$.base') FROM events WHERE seq=?1",
             [fix.started],
-            |row| row.get(0),
         );
         let missing = || Error::Invalid("the fix records no commit it started from".into());
         base.optional()?.ok_or_else(missing)
@@ -135,10 +133,9 @@ impl Store {
 /// The newest fix of a session, while the session has not turned to something
 /// else since.
 pub(super) fn current_fix(db: &Connection, session: &str) -> Result<Option<FixId>> {
-    let started: Option<i64> = db.query_row(
+    let started: Option<i64> = db.query_value(
         "SELECT MAX(started) FROM code_review_fixes WHERE conversation_id=?1",
         [session],
-        |row| row.get(0),
     )?;
     let fix = started.map(|started| FixId {
         session: session.to_owned(),
@@ -158,17 +155,13 @@ pub(in crate::lean) fn fix_started_ms(db: &Connection, session: &str) -> Result<
 }
 
 pub(super) fn span(db: &Connection, fix: &FixId) -> Result<Span> {
-    let from_ms = db.query_row(
-        "SELECT created_ms FROM events WHERE seq=?1",
-        [fix.started],
-        |row| row.get(0),
-    )?;
+    let from_ms = db.query_value("SELECT created_ms FROM events WHERE seq=?1", [fix.started])?;
     let sql = format!(
         "SELECT created_ms FROM events
          WHERE conversation_id=?1 AND seq>?2 AND {NEXT_GOAL} ORDER BY seq LIMIT 1"
     );
     let next: Option<i64> = db
-        .query_row(&sql, params![fix.session, fix.started], |row| row.get(0))
+        .query_value(&sql, params![fix.session, fix.started])
         .optional()?;
     Ok(Span {
         from_ms,

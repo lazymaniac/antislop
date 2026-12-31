@@ -92,8 +92,7 @@ fn applies_receipt(role: &str) -> bool {
 }
 
 pub(super) fn running_orchestrators(tx: &Transaction<'_>) -> Result<Vec<String>> {
-    query_column(
-        tx,
+    tx.query_column(
         "SELECT DISTINCT conversation_id FROM turns
          WHERE status='running' AND (role IN ('orchestrator','comment-orchestrator')
              OR role='planner' AND EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id))
@@ -191,15 +190,13 @@ fn decode_assignment(row: &Row<'_>) -> rusqlite::Result<WorkflowAssignment> {
 }
 
 fn reconcile_receipts(tx: &Transaction<'_>) -> Result<()> {
-    let receipted: Vec<String> = tx
-        .prepare(
-            "SELECT id FROM turns t WHERE status='running'
+    let receipted: Vec<String> = tx.query_column(
+        "SELECT id FROM turns t WHERE status='running'
              AND EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=t.id)
              AND NOT EXISTS(SELECT 1 FROM parked_turns p
                             WHERE p.turn_id=t.id AND p.stage<>'settled')",
-        )?
-        .query_map([], |row| row.get(0))?
-        .collect::<std::result::Result<_, _>>()?;
+        [],
+    )?;
     for turn in receipted {
         let details = turn_details(tx, &turn)?;
         let pending =
@@ -226,10 +223,11 @@ fn reconcile_receipts(tx: &Transaction<'_>) -> Result<()> {
 }
 
 fn deliver_taken_mail(tx: &Transaction<'_>, conversation: &str, turn: &str) -> Result<()> {
-    let ids: Vec<u64> = tx
-        .prepare("SELECT id FROM mail WHERE delivered_turn=?1 AND delivered_ms IS NULL")?
-        .query_map([turn], |row| Ok(row.get::<_, i64>(0)? as u64))?
-        .collect::<std::result::Result<_, _>>()?;
+    let ids: Vec<u64> = tx.query_rows(
+        "SELECT id FROM mail WHERE delivered_turn=?1 AND delivered_ms IS NULL",
+        [turn],
+        |row| Ok(row.get::<_, i64>(0)? as u64),
+    )?;
     if !ids.is_empty() {
         deliver_mail_tx(tx, conversation, &ids, turn)?;
     }
@@ -279,7 +277,7 @@ fn infer_workflow_assignment(
                  WHERE conversation_id=?1 AND plan_id=?2 AND status='reviewing'
                  ORDER BY rowid DESC LIMIT 1",
                 params![details.conversation, plan],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| row.try_into(),
             )
             .optional()?;
         return Ok(Some(match revision {
@@ -301,19 +299,16 @@ fn infer_workflow_assignment(
 }
 
 fn deliver_assignment_requests(tx: &Transaction<'_>, turn: &str) -> Result<()> {
-    let requested: Vec<(String, u64)> = tx
-        .prepare(
-            "SELECT m.conversation_id,m.id
+    let requested: Vec<(String, u64)> = tx.query_rows(
+        "SELECT m.conversation_id,m.id
              FROM turn_assignments a JOIN turns t ON t.id=a.turn_id,
                   json_each(a.payload,'$.requests') r
              JOIN mail m ON m.id=json_extract(r.value,'$.id')
                  AND m.conversation_id=t.conversation_id
              WHERE a.turn_id=?1 AND m.delivered_turn IS NULL",
-        )?
-        .query_map([turn], |row| {
-            Ok((row.get(0)?, row.get::<_, i64>(1)? as u64))
-        })?
-        .collect::<std::result::Result<_, _>>()?;
+        [turn],
+        |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)),
+    )?;
     if let Some((conversation, _)) = requested.first() {
         let ids: Vec<u64> = requested.iter().map(|(_, id)| *id).collect();
         deliver_mail_tx(tx, conversation, &ids, turn)?;
@@ -327,32 +322,29 @@ fn manual_review_unapplied(
     turn: &str,
     floor: i64,
 ) -> Result<bool> {
-    Ok(tx.query_row(
+    Ok(tx.query_value(
         "SELECT EXISTS(SELECT 1 FROM tasks k JOIN turn_scopes s ON s.turn_id=?2 AND s.task_id=k.id
              WHERE k.id=?1 AND k.round=s.round AND k.status IN ('reviewing','needs_user')
                AND json_extract(k.feedback,'$.manual_review.round')=k.round)
            AND NOT EXISTS(SELECT 1 FROM events WHERE kind='task_recovery' AND seq>?3
                AND json_extract(payload,'$.task')=?1)",
         params![task, turn, floor],
-        |row| row.get(0),
     )?)
 }
 
 fn repair_persisted(tx: &Transaction<'_>, task: &str, turn: &str) -> Result<bool> {
-    let unapplied: bool = tx.query_row(
+    let unapplied: bool = tx.query_value(
         "SELECT EXISTS(SELECT 1 FROM tasks k JOIN turns t ON t.id=?2
          JOIN turn_scopes s ON s.turn_id=t.id
          WHERE k.id=?1 AND k.round=s.round
            AND t.rowid>json_extract(k.feedback,'$.repair.after'))",
         params![task, turn],
-        |row| row.get(0),
     )?;
     Ok(!unapplied)
 }
 
 fn running_turn_rows(tx: &Transaction<'_>) -> Result<Vec<String>> {
-    query_column(
-        tx,
+    tx.query_column(
         "SELECT id FROM turns WHERE status='running'
            AND NOT EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id)
            AND NOT EXISTS(SELECT 1 FROM parked_turns p
@@ -374,10 +366,10 @@ fn record_turn_interruption(tx: &Transaction<'_>, turn: &str, details: &TurnDeta
 }
 
 pub(super) fn unfinished_plans(tx: &Transaction<'_>) -> Result<Vec<(String, String)>> {
-    query_rows(tx, "SELECT DISTINCT conversation_id, plan_id FROM tasks
+    tx.query_rows("SELECT DISTINCT conversation_id, plan_id FROM tasks
          WHERE status IN ('queued','working','reviewing')
            AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.task_id=tasks.id AND p.stage<>'settled'
-             AND p.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=tasks.id),0))", [], |row| Ok((row.get(0)?, row.get(1)?)))
+             AND p.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=tasks.id),0))", [], |row| row.try_into())
 }
 
 impl Store {
@@ -387,10 +379,9 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         let report: Option<Option<String>> = tx
-            .query_row(
+            .query_value(
                 "SELECT report FROM tasks WHERE id=?1 AND status IN ('working','reviewing')",
                 [task],
-                |row| row.get(0),
             )
             .optional()?;
         if let Some(report) = report {
@@ -417,7 +408,7 @@ impl Store {
         if return_manual_review(tx, id)? {
             return Ok(());
         }
-        let durable: Option<(String, Option<String>)> = tx.query_row("SELECT t.id,r.result FROM turns t JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id LEFT JOIN agent_results r ON r.turn_id=t.id WHERE s.task_id=?1 AND t.role='worker:'||?1 AND s.round=(SELECT round FROM tasks WHERE id=?1) AND x.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0) AND NOT EXISTS(SELECT 1 FROM turn_assignments a WHERE a.turn_id=t.id AND a.owner_kind='repair') ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        let durable: Option<(String, Option<String>)> = tx.query_row("SELECT t.id,r.result FROM turns t JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id LEFT JOIN agent_results r ON r.turn_id=t.id WHERE s.task_id=?1 AND t.role='worker:'||?1 AND s.round=(SELECT round FROM tasks WHERE id=?1) AND x.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0) AND NOT EXISTS(SELECT 1 FROM turn_assignments a WHERE a.turn_id=t.id AND a.owner_kind='repair') ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",[id],|r| r.try_into()).optional()?;
         let (durable_turn, durable) = durable.unzip();
         let durable = durable.flatten();
         let durable_type = durable
@@ -425,7 +416,7 @@ impl Store {
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
             .and_then(|r| r["type"].as_str().map(str::to_owned));
         let completed = durable_type.as_deref() == Some("completed");
-        let correction: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM mail WHERE conversation_id=(SELECT conversation_id FROM tasks WHERE id=?1) AND recipient='worker:'||?1 AND delivered_turn IS NULL)",[id],|r|r.get(0))?;
+        let correction: bool = tx.query_value("SELECT EXISTS(SELECT 1 FROM mail WHERE conversation_id=(SELECT conversation_id FROM tasks WHERE id=?1) AND recipient='worker:'||?1 AND delivered_turn IS NULL)",[id])?;
         let blocked = matches!(durable_type.as_deref(), Some("blocked" | "needs_input"));
         if was_running && completed && !correction {
             tx.execute("UPDATE tasks SET feedback=json_set(coalesce(feedback,'{}'),'$.resume_role','reviewer') WHERE id=?1",[id])?;
@@ -504,9 +495,9 @@ fn unsettled_review(db: &Connection, task: &str) -> Result<Option<TaskTurnResult
 }
 
 fn unfinished_task_rows(tx: &Transaction<'_>) -> Result<Vec<(String, Option<String>, String)>> {
-    query_rows(tx, "SELECT id,report,status FROM tasks WHERE status IN ('queued','working','reviewing')
+    tx.query_rows("SELECT id,report,status FROM tasks WHERE status IN ('queued','working','reviewing')
            AND NOT EXISTS(SELECT 1 FROM parked_turns p WHERE p.task_id=tasks.id AND p.stage<>'settled'
-             AND p.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=tasks.id),0))", [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+             AND p.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=tasks.id),0))", [], |row| row.try_into())
 }
 
 fn interrupted_report(
@@ -602,16 +593,7 @@ pub(in crate::lean::store) fn close_open_approvals(
     turn: Option<&str>,
     reason: &str,
 ) -> Result<()> {
-    let open = {
-        let mut query = tx.prepare(
-            "SELECT id,conversation_id FROM approvals WHERE state='open' AND (?1 IS NULL OR turn_id=?1)",
-        )?;
-        query
-            .query_map([turn], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?
-    };
+    let open = tx.query_rows("SELECT id,conversation_id FROM approvals WHERE state='open' AND (?1 IS NULL OR turn_id=?1)", [turn], |row| <(String, String)>::try_from(row))?;
     for (id, conversation) in open {
         tx.execute("UPDATE approvals SET state='closed' WHERE id=?1", [&id])?;
         tx.execute(
@@ -627,10 +609,9 @@ pub(in crate::lean::store) fn close_open_approvals(
 }
 
 pub(in crate::lean::store) fn turn_interrupted(db: &Connection, turn: &str) -> Result<bool> {
-    Ok(db.query_row(
+    Ok(db.query_value(
         "SELECT EXISTS(SELECT 1 FROM interruption_claims WHERE origin_turn_id=?1)",
         [turn],
-        |row| row.get(0),
     )?)
 }
 
@@ -787,8 +768,7 @@ fn query_claims(
     condition: &str,
     values: &[&dyn ToSql],
 ) -> Result<Vec<InterruptionClaim>> {
-    query_rows(
-        db,
+    db.query_rows(
         &format!("SELECT {CLAIM_COLS} FROM interruption_claims WHERE {condition}"),
         values,
         decode_claim,
@@ -875,11 +855,8 @@ impl Store {
         owner_kind: &str,
         owner_id: &str,
     ) -> Result<bool> {
-        Ok(db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM workflow_cancellations WHERE owner_kind=?1 AND owner_id=?2)",
-            params![owner_kind, owner_id],
-            |row| row.get(0),
-        )?)
+        Ok(db.query_value("SELECT EXISTS(SELECT 1 FROM workflow_cancellations WHERE owner_kind=?1 AND owner_id=?2)",
+            params![owner_kind, owner_id])?)
     }
 
     pub(in crate::lean::store) fn clear_workflow_cancellation_tx(
@@ -936,8 +913,7 @@ impl Store {
         let round = i64::from(task.round);
         let generation = task.input_generation;
         let pending_origin = |role: &str| {
-            db.query_row(
-                "SELECT c.origin_turn_id FROM interruption_claims c
+            db.query_value("SELECT c.origin_turn_id FROM interruption_claims c
                  WHERE c.owner_kind='turn' AND c.task_id=?1 AND c.role=?2
                    AND c.disposition='pending' AND c.origin_turn_id IS NOT NULL
                    AND coalesce(c.round,?3)=?3 AND coalesce(c.generation,?4)=?4
@@ -945,9 +921,7 @@ impl Store {
                    AND NOT EXISTS(SELECT 1 FROM interruption_claims rc
                                   WHERE rc.origin_turn_id=c.origin_turn_id AND rc.owner_kind='repair')
                  ORDER BY c.created_ms DESC LIMIT 1",
-                params![task.id, role, round, generation],
-                |row| row.get(0),
-            )
+                params![task.id, role, round, generation])
             .optional()
         };
         let worker_origin = pending_origin(&worker_role)?;
@@ -987,13 +961,12 @@ impl Store {
     }
 
     pub(in crate::lean) fn round_started_ms(&self, task: &Task) -> Result<Option<i64>> {
-        Ok(self.db().query_row(
+        Ok(self.db().query_value(
             "SELECT min(t.started_ms) FROM turns t
              JOIN turn_scopes s ON s.turn_id=t.id
              JOIN turn_inputs i ON i.turn_id=t.id
              WHERE s.task_id=?1 AND s.round=?2 AND i.generation=?3",
             params![task.id, i64::from(task.round), task.input_generation],
-            |row| row.get(0),
         )?)
     }
 
@@ -1028,24 +1001,21 @@ impl Store {
     }
 
     pub fn reconcile_interruption_claim(&self, origin: &str) -> Result<Option<InterruptionClaim>> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let status: Option<String> = tx
-            .query_row("SELECT status FROM turns WHERE id=?1", [origin], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        if matches!(status.as_deref(), Some("done" | "cancelled"))
-            || Self::cancellation_exists_tx(&tx, "turn", origin)?
-        {
-            settle_claims(
-                &tx,
-                "origin_turn_id=?2 AND disposition<>'settled'",
-                &[&origin],
-            )?;
-        }
-        tx.commit()?;
-        drop(db);
+        self.transaction(|tx| {
+            let status: Option<String> = tx
+                .query_value("SELECT status FROM turns WHERE id=?1", [origin])
+                .optional()?;
+            if matches!(status.as_deref(), Some("done" | "cancelled"))
+                || Self::cancellation_exists_tx(tx, "turn", origin)?
+            {
+                settle_claims(
+                    tx,
+                    "origin_turn_id=?2 AND disposition<>'settled'",
+                    &[&origin],
+                )?;
+            }
+            Ok(())
+        })?;
         self.interruption_claim_for_turn(origin)
     }
 

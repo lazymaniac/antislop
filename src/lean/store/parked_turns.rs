@@ -238,10 +238,8 @@ pub(super) fn settled_or_unowned(tx: &Transaction<'_>, turn: &str) -> Result<boo
 
 /// After a restart no claimant is alive: each claimed park waits again.
 pub(super) fn release_claims(tx: &Transaction<'_>) -> Result<()> {
-    let turns = tx
-        .prepare("SELECT turn_id FROM parked_turns WHERE stage='claimed'")?
-        .query_map([], |row| row.get::<_, String>(0))?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let turns =
+        tx.query_column::<String>("SELECT turn_id FROM parked_turns WHERE stage='claimed'", [])?;
     for turn in turns {
         tx.execute(
             "UPDATE parked_turns SET stage='parked',claim=NULL,updated_ms=?2 WHERE turn_id=?1",
@@ -278,10 +276,9 @@ fn park_event(
 }
 
 fn require_running(tx: &Transaction<'_>, turn: &str, message: &str) -> Result<()> {
-    let running: bool = tx.query_row(
+    let running: bool = tx.query_value(
         "SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1 AND status='running')",
         [turn],
-        |row| row.get(0),
     )?;
     require(running, message)
 }
@@ -334,7 +331,7 @@ impl Store {
                 (SELECT phase FROM turn_submissions WHERE turn_id=?1 ORDER BY attempt DESC LIMIT 1)
              FROM turn_submissions WHERE turn_id=?1",
             [turn],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )?;
         require(latest.is_some(), "turn has no original submission")?;
         let attempt = if attempt > 0 && latest == Some(0) {
@@ -380,10 +377,9 @@ impl Store {
             "a submission record must name its prompt's attempt",
         )?;
         let current: u8 = tx
-            .query_row(
+            .query_value(
                 "SELECT phase FROM turn_submissions WHERE turn_id=?1 AND attempt=?2",
                 params![record.turn, record.attempt],
-                |row| row.get(0),
             )
             .optional()?
             .ok_or_else(|| Error::Invalid("persist the prompt before writing it".into()))?;
@@ -437,9 +433,7 @@ impl Store {
         // Serialize the check and the immutable binding across connections.
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let bound: Option<String> =
-            tx.query_row("SELECT session_id FROM turns WHERE id=?1", [turn], |row| {
-                row.get(0)
-            })?;
+            tx.query_value("SELECT session_id FROM turns WHERE id=?1", [turn])?;
         require(
             bound.as_deref().is_none_or(|bound| bound == identity),
             "run is already bound to another provider session",
@@ -579,7 +573,7 @@ impl Store {
                  JOIN turn_submissions s ON s.turn_id=t.id AND s.attempt=0
                  WHERE t.id=?1 AND t.status='running'",
                 [turn],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| row.try_into(),
             )
             .optional()?
             .ok_or_else(|| {
@@ -656,7 +650,7 @@ impl Store {
         let (reset_at_ms, raw): (Option<i64>, String) = tx.query_row(
             "SELECT reset_at_ms,raw_line FROM parked_turns WHERE turn_id=?1",
             [turn],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )?;
         park_event(
             &tx,
@@ -775,17 +769,13 @@ impl Store {
         conversation: Option<&str>,
         opened_ms: i64,
     ) -> Result<Vec<String>> {
-        let db = self.db();
-        let mut statement = db.prepare(
+        self.db().query_column(
             "SELECT c.turn_id FROM parked_continuations c
              JOIN parked_turns p ON p.turn_id=c.turn_id
              WHERE (?1 IS NULL OR p.conversation_id=?1) AND c.touched_ms<=?2
              ORDER BY c.touched_ms,c.rowid",
-        )?;
-        let turns = statement
-            .query_map(params![conversation, opened_ms], |row| row.get(0))?
-            .collect::<std::result::Result<_, _>>()?;
-        Ok(turns)
+            params![conversation, opened_ms],
+        )
     }
 
     /// Takes over a continuation an earlier daemon left. False when there is
@@ -885,23 +875,21 @@ impl Store {
             None => vec![role],
         })?;
         let db = self.db();
-        let replaced: bool = db.query_row(
+        let replaced: bool = db.query_value(
             "SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1
                AND role IN (SELECT value FROM json_each(?2))
                AND rowid>(SELECT rowid FROM turns WHERE id=?3))",
             params![conversation, roles, turn],
-            |row| row.get(0),
         )?;
         if replaced {
             return Ok(true);
         }
         if let Some(task) = &parked.task {
-            let open: bool = db.query_row(
+            let open: bool = db.query_value(
                 "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND round=?2
                    AND status IN ('waiting','queued','working','reviewing','interrupted')
                    AND coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0)=?3)",
                 params![task.id, task.round, task.generation],
-                |row| row.get(0),
             )?;
             return Ok(!open);
         }
@@ -934,13 +922,12 @@ impl Store {
     /// Whether a draft first proposed after planner `turn` finished parked in
     /// its independent review: that review's park carries the plan on.
     fn plan_review_parked(&self, turn: &str) -> Result<bool> {
-        Ok(self.db().query_row(
+        Ok(self.db().query_value(
             "SELECT EXISTS(SELECT 1 FROM parked_turns p JOIN turns t ON t.id=?1
                WHERE p.conversation_id=t.conversation_id AND p.role=?2
                  AND json_array_length(p.context,'$.attribution.inbox')=0
                  AND (SELECT min(created_ms) FROM tasks WHERE plan_id=p.plan_id)>=t.finished_ms)",
             params![turn, PLAN_REVIEWER],
-            |row| row.get(0),
         )?)
     }
 
@@ -955,13 +942,10 @@ impl Store {
         let Some(receipt) = self.park_receipt(turn)? else {
             return Ok(false);
         };
-        Ok(self.db().query_row(
-            "SELECT EXISTS(SELECT 1 FROM events e JOIN turns t ON t.conversation_id=e.conversation_id
+        Ok(self.db().query_value("SELECT EXISTS(SELECT 1 FROM events e JOIN turns t ON t.conversation_id=e.conversation_id
                WHERE t.id=?1 AND e.seq>?2 AND e.kind=?3
                  AND (?4 IS NULL OR json_extract(e.payload,'$.author')=?4))",
-            params![turn, receipt.event as i64, kind, author],
-            |row| row.get(0),
-        )?)
+            params![turn, receipt.event as i64, kind, author])?)
     }
 
     /// Whether the code review `turn` settled with already recorded its
@@ -977,17 +961,13 @@ impl Store {
         };
         let since = receipt.event as i64;
         let db = self.db();
-        let recorded = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM events e JOIN turns t ON t.conversation_id=e.conversation_id
+        let recorded = db.query_value("SELECT EXISTS(SELECT 1 FROM events e JOIN turns t ON t.conversation_id=e.conversation_id
                WHERE t.id=?1 AND e.seq>?2 AND e.kind='code_review'
                  AND json_extract(e.payload,'$.status')='done'
                  AND json_extract(e.payload,'$.id')=?3)",
-            params![turn, since, task],
-            |row| row.get(0),
-        )?;
+            params![turn, since, task])?;
         // The event holds a reference to the text, so the message is read.
-        let messages = query_rows(
-            &db,
+        let messages = db.query_rows(
             "SELECT m.text FROM events e JOIN turns t ON t.conversation_id=e.conversation_id
                JOIN messages m ON m.seq=json_extract(e.payload,'$.seq')
                WHERE t.id=?1 AND e.seq>?2 AND e.kind='message' AND m.author=?3",
@@ -1012,7 +992,7 @@ impl Store {
         }
         let reference: Option<Option<String>> = self
             .db()
-            .query_row(
+            .query_value(
                 "SELECT json_extract(e.payload,'$.selected_risks.session_content')
                  FROM events e JOIN turns t ON t.conversation_id=e.conversation_id
                  WHERE t.id=?1 AND e.kind='code_review'
@@ -1021,7 +1001,6 @@ impl Store {
                    AND e.seq<(SELECT min(seq) FROM events WHERE turn_id=?1)
                  ORDER BY e.seq DESC LIMIT 1",
                 params![turn, task, name],
-                |row| row.get(0),
             )
             .optional()?;
         let Some(reference) = reference.flatten() else {
@@ -1042,7 +1021,7 @@ impl Store {
         turn: &str,
     ) -> Result<u64> {
         let roles = serde_json::to_string(&ORCHESTRATION_ROLES)?;
-        Ok(self.db().query_row(
+        Ok(self.db().query_value::<i64>(
             "WITH earlier AS (SELECT rowid AS position,* FROM turns WHERE conversation_id=?1
                AND role IN (SELECT value FROM json_each(?3))
                AND rowid<(SELECT rowid FROM turns WHERE id=?2))
@@ -1050,7 +1029,6 @@ impl Store {
                OR session_id=(SELECT s.session_id FROM earlier s WHERE s.role=e.role
                  AND s.session_id IS NOT NULL ORDER BY s.position DESC LIMIT 1)",
             params![conversation, turn, roles],
-            |row| row.get::<_, i64>(0),
         )? as u64)
     }
 
@@ -1074,11 +1052,7 @@ impl Store {
     pub(in crate::lean) fn submitted_result(&self, turn: &str) -> Result<Option<String>> {
         let saved: Option<String> = self
             .db()
-            .query_row(
-                "SELECT result FROM agent_results WHERE turn_id=?1",
-                [turn],
-                |row| row.get(0),
-            )
+            .query_value("SELECT result FROM agent_results WHERE turn_id=?1", [turn])
             .optional()?;
         saved
             .map(|saved| match serde_json::from_str::<TurnResult>(&saved) {
@@ -1091,20 +1065,15 @@ impl Store {
     /// Mail a settled, successful park never marked delivered because the
     /// daemon stopped between its receipt and that cleanup.
     pub(in crate::lean) fn undelivered_parked_mail(&self) -> Result<Vec<(String, String, u64)>> {
-        let db = self.db();
-        let mut statement = db.prepare(
+        self.db().query_rows(
             "SELECT p.conversation_id,p.turn_id,m.id FROM parked_turns p
              JOIN turns t ON t.id=p.turn_id AND t.status='done'
              JOIN json_each(p.context,'$.attribution.inbox') j
              JOIN mail m ON m.id=j.value AND m.conversation_id=p.conversation_id
              WHERE p.stage='settled' AND m.delivered_turn IS NULL",
-        )?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as u64))
-            })?
-            .collect::<std::result::Result<_, _>>()?;
-        Ok(rows)
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as u64)),
+        )
     }
 
     pub(in crate::lean) fn park_receipt(&self, turn: &str) -> Result<Option<ParkReceipt>> {
@@ -1131,11 +1100,10 @@ impl Store {
     ) -> Result<Option<String>> {
         Ok(self
             .db()
-            .query_row(
+            .query_value(
                 "SELECT turn_id FROM parked_turns
                  WHERE conversation_id=?1 AND role=?2 AND stage<>'settled'",
                 params![conversation, role],
-                |row| row.get(0),
             )
             .optional()?)
     }
@@ -1147,16 +1115,12 @@ impl Store {
         plan: Option<&str>,
         task: Option<&str>,
     ) -> Result<Vec<String>> {
-        let db = self.db();
-        let mut statement = db.prepare(
+        self.db().query_column(
             "SELECT turn_id FROM parked_turns WHERE stage<>'settled'
                AND (?1 IS NULL OR conversation_id=?1) AND (?2 IS NULL OR plan_id=?2)
                AND (?3 IS NULL OR task_id=?3) ORDER BY reset_at_ms,rowid",
-        )?;
-        let turns = statement
-            .query_map(params![conversation, plan, task], |row| row.get(0))?
-            .collect::<std::result::Result<_, _>>()?;
-        Ok(turns)
+            params![conversation, plan, task],
+        )
     }
 
     fn load_parked(&self, db: &Connection, turn: &str) -> Result<ParkedTurn> {
@@ -1173,16 +1137,7 @@ impl Store {
             "SELECT p.context,p.reset_at_ms,p.raw_line,p.raw_screen,p.round,t.session_id
              FROM parked_turns p JOIN turns t ON t.id=p.turn_id WHERE p.turn_id=?1",
             [turn],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                ))
-            },
+            |row| row.try_into(),
         )?;
         let saved: Saved<Reference> = serde_json::from_str(&saved)?;
         let context = Self::read_run_context(db, &owner.conversation, turn)?
@@ -1284,7 +1239,7 @@ fn launch_authority(db: &Connection, turn: &str) -> Result<LaunchAuthority> {
             EXISTS(SELECT 1 FROM parked_turns WHERE turn_id=t.id AND stage='settled')
          FROM turns t WHERE t.id=?1",
         [turn],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| row.try_into(),
     )?;
     Ok(match (state_of(phase), identity) {
         _ if settled => LaunchAuthority::Settled,
@@ -1303,15 +1258,7 @@ fn read_submission(db: &Connection, turn: &str, original: bool) -> Result<Option
             "SELECT attempt,phase,prompt,evidence,receipt FROM turn_submissions
              WHERE turn_id=?1 AND (attempt=0)=?2 ORDER BY attempt DESC LIMIT 1",
             params![turn, original],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
+            |row| row.try_into(),
         )
         .optional()?;
     row.map(|(attempt, phase, prompt, evidence, receipt)| {

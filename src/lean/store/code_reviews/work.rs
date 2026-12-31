@@ -39,8 +39,7 @@ impl Store {
     ) -> Result<Vec<ReviewFinding>> {
         let db = self.db();
         let kind = role.split_inclusive(':').next().unwrap_or(role);
-        query_rows(
-            &db,
+        db.query_rows(
             &format!(
                 "SELECT {} FROM code_review_findings
              WHERE review=?1 AND state NOT IN ('candidate','rejected','repeated')

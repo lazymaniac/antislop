@@ -26,7 +26,7 @@ fn rows(store: &Store) -> (i64, i64) {
         .query_row(
             "SELECT (SELECT COUNT(*) FROM pauses),(SELECT COUNT(*) FROM restart_holds)",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .unwrap()
 }

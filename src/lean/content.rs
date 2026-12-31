@@ -1,5 +1,6 @@
 //! Immutable session text outside SQLite. References are opaque UUIDs; callers
 //! authorize access through the event that owns the reference.
+use crate::lean::store::QueryExt;
 use crate::{Result, invalid, require};
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
@@ -336,24 +337,16 @@ impl Content {
         // by another Store after the publisher released its per-file lease.
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut referenced = std::collections::HashSet::new();
-        let tables = {
-            let mut statement = tx.prepare(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-            )?;
-            statement
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<std::result::Result<Vec<_>, _>>()?
-        };
+        let tables = tx.query_column::<String>(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+            [],
+        )?;
         for table in tables {
-            let columns = {
-                let mut statement = tx.prepare(&format!(
-                    "PRAGMA table_info(\"{}\")",
-                    table.replace('"', "\"\"")
-                ))?;
-                statement
-                    .query_map([], |row| row.get::<_, String>(1))?
-                    .collect::<std::result::Result<Vec<_>, _>>()?
-            };
+            let columns = tx.query_rows(
+                &format!("PRAGMA table_info(\"{}\")", table.replace('"', "\"\"")),
+                [],
+                |row| row.get::<_, String>(1),
+            )?;
             for column in columns {
                 let sql = format!(
                     "SELECT CAST(\"{}\" AS TEXT) FROM \"{}\" WHERE \"{}\" IS NOT NULL",

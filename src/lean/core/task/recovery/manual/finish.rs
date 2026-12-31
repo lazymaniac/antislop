@@ -31,7 +31,7 @@ pub(super) fn reject(
         fixed,
     );
     persist_manual(core, work, &notice, &review.snapshot, Some(&findings))?;
-    work.notice = Some(notice);
+    work.notice = notice;
     Ok(())
 }
 

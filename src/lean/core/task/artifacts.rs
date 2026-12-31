@@ -137,7 +137,7 @@ impl Core {
             !cancel.load(Ordering::SeqCst),
             "artifact delivery cancelled",
         )?;
-        let current:bool=self.store.db().query_row("SELECT EXISTS(SELECT 1 FROM tasks t LEFT JOIN task_inputs i ON i.task_id=t.id WHERE t.id=?1 AND coalesce(i.generation,0)=?2 AND t.status NOT IN ('cancelled','stale','superseded'))",rusqlite::params![task.id,task.input_generation],|r|r.get(0))?;
+        let current:bool=self.store.db().query_value("SELECT EXISTS(SELECT 1 FROM tasks t LEFT JOIN task_inputs i ON i.task_id=t.id WHERE t.id=?1 AND coalesce(i.generation,0)=?2 AND t.status NOT IN ('cancelled','stale','superseded'))",rusqlite::params![task.id,task.input_generation])?;
         require(
             current,
             "artifact task inputs changed or task was cancelled during preparation",

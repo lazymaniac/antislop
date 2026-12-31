@@ -103,11 +103,7 @@ pub(in crate::lean) fn adopt_checkouts(store: &Store, candidates: BTreeSet<Strin
 
 fn adopt(tx: &Transaction<'_>, name: &str, checkout: &LegacyCheckout<'_>) -> Result<()> {
     let spec: Option<String> = tx
-        .query_row(
-            "SELECT spec FROM tasks WHERE id=?1",
-            [checkout.task],
-            |row| row.get(0),
-        )
+        .query_value("SELECT spec FROM tasks WHERE id=?1", [checkout.task])
         .optional()?;
     let Some(spec) = spec else {
         return Ok(());

@@ -214,11 +214,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let config = Config::example();
         let core = Core::open(&dir.path().join("state"), config.clone()).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(dir.path()).id;
         core.store
             .db()
             .execute(
@@ -383,11 +379,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let config = Config::example();
         let core = Core::open(&dir.path().join("state"), config.clone()).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(dir.path()).id;
         let writer: TaskContract = serde_json::from_value(json!({
             "id":"writer", "title":"Contained fix", "goal":"Fix the contained behavior", "kind":"implementation", "change_kind":"code",
             "acceptance_criteria":[{"id":"C1","text":"The requested behavior works"}]
@@ -482,11 +474,7 @@ mod retention_tests {
             .unwrap();
         let revision = crate::lean::git::head(&project).unwrap();
         let core = Core::open(&dir.path().join("state"), config.clone()).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(&project).id;
         let planned: Vec<PlannedTask> = serde_json::from_value(json!([
             {"id":"map","title":"Map","goal":"Inspect inputs","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Inputs documented"}]},
             {"id":"build","title":"Build","goal":"Implement behavior","kind":"implementation","change_kind":"code","depends_on":["map"],"acceptance_criteria":[{"id":"C1","text":"Behavior verified"}]}

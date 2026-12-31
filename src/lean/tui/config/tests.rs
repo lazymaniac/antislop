@@ -1,5 +1,5 @@
 use super::model::kind_names;
-use crate::lean::tui::tests::terminal_text;
+use crate::lean::tui::tests::{key_ctrl, key_press, terminal_text};
 
 use super::*;
 use crate::config::{EVERY_ROUTE_TOML, ListingSource};
@@ -299,7 +299,7 @@ fn malformed_args_and_command_state_the_expected_json_array() {
             text.contains(" ERROR: JSON array"),
             "{leaf} inline error: {text}"
         );
-        editor.key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::F(2)));
         let (terminal, _) = render_config(&editor, 80, 24);
         let shown = screen_rows(&terminal, 80).join("\n");
         let squashed = |text: &str| text.split_whitespace().collect::<String>();
@@ -368,7 +368,7 @@ fn conflict_guidance_is_restored_after_an_edit() {
     assert!(editor.conflict);
 
     editor.selected = index;
-    editor.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Char('x')));
     assert_eq!(editor.status, "Unsaved changes");
     let before = editor.inputs();
     let base = editor.base_source.clone();
@@ -421,7 +421,7 @@ fn deleting_an_entry_keeps_focus_in_its_structural_card() {
         .rposition(|field| field.path.first().map(String::as_str) == Some("providers"))
         .unwrap();
     editor.selected = selected;
-    editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    editor.key(key_ctrl('d'));
     assert!(
         editor
             .fields
@@ -435,7 +435,7 @@ fn deleting_an_entry_keeps_focus_in_its_structural_card() {
         Some("providers"),
         "deletion must not move focus into a later card: {selected_path:?}"
     );
-    editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+    editor.key(key_ctrl('n'));
     assert!(
         editor.status.starts_with("Add providers:")
             || editor.status == "Cannot add to providers: all kinds are configured.",
@@ -768,10 +768,10 @@ fn pi_selection_and_wrapper_command_survive_editor_save_and_reload() {
         .iter()
         .position(|field| field.path[0] == "providers")
         .unwrap();
-    editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+    editor.key(key_ctrl('n'));
     let (_, choices, index) = editor.adding.as_mut().unwrap();
     *index = choices.iter().position(|choice| choice == "pi").unwrap();
-    editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Enter));
     for field in &mut editor.fields {
         if field.path == ["profiles", "agent", "provider"] {
             assert!(field.choices.contains(&"pi".into()));
@@ -830,7 +830,7 @@ fn picker_source(directory: &std::path::Path) -> (String, std::path::PathBuf, st
 }
 
 fn ctrl_o() -> KeyEvent {
-    KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL)
+    key_ctrl('o')
 }
 
 fn field_index(editor: &ConfigEditor, path: [&str; 3]) -> usize {
@@ -934,16 +934,16 @@ fn stacked_add_and_model_picker_escape_preserves_the_draft() {
     editor.pending = true;
     let before = editor.inputs();
 
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     assert!(editor.adding.is_none());
     assert!(editor.model_picker.is_some());
     assert!(editor.preserve_on_reply);
     assert_eq!(editor.inputs(), before);
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     assert!(editor.model_picker.is_none());
     assert!(editor.visible);
     assert_eq!(editor.inputs(), before);
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     assert!(!editor.visible);
     assert_eq!(editor.inputs(), before);
 }
@@ -993,10 +993,10 @@ fn provider_change_replaces_model_candidates() {
         editor.discovery.as_ref().unwrap().candidates,
         ["alpha-model", "beta-model"]
     );
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     editor.selected = provider;
     for expected in ["codex", "claude", "gemini", "opencode"] {
-        editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Enter));
         assert_eq!(editor.fields[provider].input.text, expected);
         assert!(editor.take_discovery_fetch().is_none());
         let _retirement = editor.take_discovery_retirement();
@@ -1010,7 +1010,7 @@ fn provider_change_replaces_model_candidates() {
         "the switched provider replaced the candidates"
     );
     // Reopening serves the new provider's cached listing.
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     editor.selected = model;
     editor.key(ctrl_o());
     assert!(editor.model_picker.is_some());
@@ -1032,8 +1032,8 @@ fn picker_confirm_writes_candidate_into_model_input() {
     editor.key(ctrl_o());
     let (updates, receiver) = update_channel(4);
     run_discovery(&mut editor, &updates, &receiver);
-    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Down));
+    editor.key(key_press(KeyCode::Enter));
     assert!(editor.model_picker.is_none());
     assert_eq!(editor.fields[model].input.text, "beta-model");
     let saved = editor.source().unwrap();
@@ -1055,7 +1055,7 @@ fn picker_dismiss_leaves_typed_model_untouched() {
     editor.key(ctrl_o());
     let (updates, receiver) = update_channel(4);
     run_discovery(&mut editor, &updates, &receiver);
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     assert!(editor.model_picker.is_none());
     assert_eq!(editor.fields[model].input.text, "typed-model");
     let saved = editor.source().unwrap();
@@ -1158,9 +1158,9 @@ fn model_editing_is_unblocked_while_discovery_inflight() {
     assert!(editor.discovery.as_ref().unwrap().inflight);
     // The inflight fetch is not the `pending` latch: keys keep editing.
     assert!(!editor.pending);
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     for ch in "still typing".chars() {
-        editor.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Char(ch)));
     }
     assert_eq!(editor.fields[model].input.text, "still typing");
     assert!(!editor.pending);
@@ -1179,14 +1179,14 @@ fn provider_cycle_away_and_back_with_failed_fetch_preserves_model_text() {
     editor.key(ctrl_o());
     let (updates, receiver) = update_channel(8);
     run_discovery(&mut editor, &updates, &receiver);
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     editor.selected = provider;
-    editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Enter));
     assert_eq!(editor.fields[provider].input.text, "codex");
     assert!(editor.take_discovery_fetch().is_none());
     let _retirement = editor.take_discovery_retirement();
     for expected in ["claude", "gemini", "opencode", "pi", "agy"] {
-        editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Enter));
         assert_eq!(editor.fields[provider].input.text, expected);
         assert!(editor.take_discovery_fetch().is_none());
         let _retirement = editor.take_discovery_retirement();
@@ -1307,11 +1307,11 @@ fn effort_field_cycles_all_four_levels_in_order() {
     editor.selected = effort;
     let mut seen = vec!["low".to_owned()];
     for _ in 0..3 {
-        editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Enter));
         seen.push(editor.fields[effort].input.text.clone());
     }
     assert_eq!(seen, ["low", "medium", "high", "xhigh"]);
-    editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Enter));
     assert_eq!(editor.fields[effort].input.text, "low");
 }
 
@@ -1351,7 +1351,7 @@ fn picker_confirm_does_not_refresh_base_source() {
     editor.key(ctrl_o());
     let (updates, receiver) = update_channel(4);
     run_discovery(&mut editor, &updates, &receiver);
-    editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Enter));
     assert_eq!(editor.fields[model].input.text, "alpha-model");
     assert_eq!(editor.base_source, base, "confirm keeps the save guard");
     assert!(editor.is_dirty());
@@ -1390,9 +1390,9 @@ fn assert_stale_reply_then_refetch(
 ) -> ConfigEditor {
     let (profile_path, target, editor_path, generation, result) =
         inflight_reply(&mut editor, updates, receiver);
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     mutate(&mut editor, list_b);
-    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Down));
     assert!(
         editor.take_discovery_fetch().is_none(),
         "navigation must not queue a replacement"
@@ -1461,7 +1461,7 @@ fn reply_rejected_for_a_reverted_edit_does_not_block_the_next_ctrl_o() {
     let (mut editor, updates, receiver, _, _) = open_inflight_picker(&dir);
     let (profile_path, target, editor_path, generation, result) =
         inflight_reply(&mut editor, &updates, &receiver);
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     let args = field_index(&editor, ["profiles", "agent", "args"]);
     let original = editor.fields[args].input.text.clone();
     set_field(&mut editor, ["profiles", "agent", "args"], "[\"--moved\"]");
@@ -1473,7 +1473,7 @@ fn reply_rejected_for_a_reverted_edit_does_not_block_the_next_ctrl_o() {
         result
     ));
     set_field(&mut editor, ["profiles", "agent", "args"], &original);
-    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Down));
     editor.selected = model_index(&editor);
     editor.key(ctrl_o());
     run_discovery(&mut editor, &updates, &receiver);
@@ -1544,7 +1544,7 @@ fn long_candidate_list_scrolls_keeping_selection_visible() {
         None,
     );
     for _ in 0..15 {
-        editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Down));
     }
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 12)).unwrap();
     terminal
@@ -1775,7 +1775,7 @@ fn compact_model_picker_is_a_bounded_full_area_viewport() {
         None,
     );
     for _ in 0..15 {
-        editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Down));
     }
     for (width, height) in [(39, 12), (12, 5)] {
         let (_, text) = render_config(&editor, width, height);
@@ -1869,7 +1869,7 @@ fn compact_model_text_and_cursor_remain_usable_at_12x5() {
         );
     }
     // Editing the value still works after rendering.
-    editor.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Char('x')));
     assert!(editor.fields[index].input.text.contains('x'));
 }
 
@@ -1883,8 +1883,8 @@ fn compact_add_choices_are_distinct_and_selection_moves() {
         .iter()
         .rposition(|f| f.path.first().map(String::as_str) == Some("providers"))
         .unwrap();
-    editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
-    editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+    editor.key(key_ctrl('d'));
+    editor.key(key_ctrl('n'));
     assert!(
         editor.adding.is_some(),
         "Ctrl+N opens the Add overlay: {}",
@@ -1902,7 +1902,7 @@ fn compact_add_choices_are_distinct_and_selection_moves() {
             "first choice not visible at {width}x{height}: {text}"
         );
     }
-    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Down));
     let (_, text) = render_config(&editor, 39, 12);
     let (_, choices, selected) = editor.adding.as_ref().unwrap();
     assert!(*selected < choices.len());
@@ -1914,7 +1914,7 @@ fn compact_add_choices_are_distinct_and_selection_moves() {
         text.contains(&format!("> {}", choices[*selected])),
         "selection marker missing: {text}"
     );
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     assert!(editor.adding.is_none());
 }
 
@@ -1933,7 +1933,7 @@ fn compact_detail_pages_reach_error_tail_and_source_and_keep_draft() {
         "invalid boolean value for local_commits: expected true or false, got a very long diagnostic that must wrap across several lines and end with ZZZTAIL".into(),
     );
     let before = editor.inputs();
-    editor.key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::F(2)));
     assert!(editor.pager_detail.is_some());
     let mut reached = false;
     for _ in 0..12 {
@@ -1942,13 +1942,13 @@ fn compact_detail_pages_reach_error_tail_and_source_and_keep_draft() {
             reached = true;
             break;
         }
-        editor.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::PageDown));
     }
     assert!(reached, "diagnostics tail unreachable at 12x5");
     assert_eq!(editor.selected, index);
     assert_eq!(editor.inputs(), before);
     // Cycle to Source: origin and full path are paged, not truncated away.
-    editor.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Tab));
     let mut saw_path = false;
     for _ in 0..12 {
         let (_, text) = render_config(&editor, 39, 12);
@@ -1956,16 +1956,16 @@ fn compact_detail_pages_reach_error_tail_and_source_and_keep_draft() {
             saw_path = true;
             break;
         }
-        editor.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::PageDown));
     }
     assert!(saw_path, "full source path unreachable via detail pages");
-    editor.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Tab));
     let (_, text) = render_config(&editor, 39, 12);
     assert!(
         text.contains("Ctrl+R"),
         "actions page missing reload: {text}"
     );
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     assert!(editor.pager_detail.is_none());
     assert_eq!(editor.inputs(), before);
     assert_eq!(editor.selected, index);
@@ -2039,10 +2039,10 @@ fn presentation_order_scales_linearly_and_stays_correct_after_edits() {
         .iter()
         .position(|f| f.path.first().map(String::as_str) == Some("profiles"))
         .unwrap();
-    editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+    editor.key(key_ctrl('n'));
     let added = editor.fields.len();
     assert!(added > 3 * 6, "profile add did not append fields");
-    editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    editor.key(key_ctrl('d'));
     assert_eq!(
         editor.fields[editor.selected]
             .path
@@ -2108,7 +2108,7 @@ fn discovery_uses_owner_directory_for_relative_binary_and_cache_is_owner_scoped(
     assert_eq!(editor.fields[model].input.text, "typed-model");
     // Switching owner re-fetches instead of serving A's cached listing.
     editor.set_owner_directory(b.path());
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     editor.key(ctrl_o());
     assert!(
         editor.discovery.as_ref().unwrap().inflight,
@@ -2120,7 +2120,7 @@ fn discovery_uses_owner_directory_for_relative_binary_and_cache_is_owner_scoped(
         editor.fields[model].input.text, "typed-model",
         "typed model stays until Enter"
     );
-    editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Enter));
     assert_eq!(editor.fields[model].input.text, "b-model");
 }
 
@@ -2215,7 +2215,7 @@ fn invalid_target_after_valid_change_queues_nothing_on_navigation_or_dismissal()
     let (updates, receiver) = update_channel(8);
     run_discovery(&mut editor, &updates, &receiver);
     assert_eq!(log_count(&log_a), 1);
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     assert!(
         editor.take_discovery_fetch().is_none(),
         "closing the picker queues nothing"
@@ -2225,7 +2225,7 @@ fn invalid_target_after_valid_change_queues_nothing_on_navigation_or_dismissal()
         ["profiles", "agent", "binary"],
         &wrapper_b.display().to_string(),
     );
-    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Down));
     assert!(editor.take_discovery_fetch().is_none());
     let _retirement = editor.take_discovery_retirement();
     assert_eq!(log_count(&log_b), 0);
@@ -2234,12 +2234,12 @@ fn invalid_target_after_valid_change_queues_nothing_on_navigation_or_dismissal()
     run_discovery(&mut editor, &updates, &receiver);
     assert_eq!(log_count(&log_b), 1);
     assert_eq!(editor.discovery.as_ref().unwrap().candidates, ["b-model"]);
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     assert!(editor.take_discovery_fetch().is_none());
     // Now make the target invalid: navigation and Ctrl+O queue nothing,
     // and neither wrapper runs again.
     set_field(&mut editor, ["profiles", "agent", "binary"], "bad\u{1}");
-    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Down));
     assert!(
         editor.take_discovery_fetch().is_none(),
         "navigation with an invalid target must queue nothing"
@@ -2249,7 +2249,7 @@ fn invalid_target_after_valid_change_queues_nothing_on_navigation_or_dismissal()
     editor.key(ctrl_o());
     assert!(editor.take_discovery_fetch().is_none());
     let _retirement = editor.take_discovery_retirement();
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     assert!(editor.take_discovery_fetch().is_none());
     let _retirement = editor.take_discovery_retirement();
     assert_eq!(log_count(&log_a), 1);
@@ -2289,7 +2289,7 @@ fn navigation_does_not_launch_an_unsaved_discovery_target() {
             let (updates, receiver) = update_channel(8);
             run_discovery(&mut editor, &updates, &receiver);
             assert_eq!(log_count(&log_a), 1);
-            editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            editor.key(key_press(KeyCode::Esc));
 
             set_field(&mut editor, ["profiles", "agent", field], text);
             editor.key(KeyEvent::new(key, KeyModifiers::NONE));
@@ -2324,15 +2324,15 @@ fn repeated_open_coalesces_identical_inflight_and_queued_targets() {
     // The frontend takes the queued fetch (simulating a spawned run);
     // reopening while it is in flight must not queue a second one.
     assert!(editor.take_discovery_fetch().is_some());
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     editor.key(ctrl_o());
     assert!(editor.model_picker.is_some());
     assert!(editor.discovery.as_ref().unwrap().inflight);
     assert_eq!(editor.discovery.as_ref().unwrap().generation, generation);
     assert!(editor.take_discovery_fetch().is_none());
     // Navigation with an unchanged target queues nothing either.
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
+    editor.key(key_press(KeyCode::Down));
     assert!(editor.take_discovery_fetch().is_none());
     assert!(!editor.take_discovery_retirement());
 
@@ -2341,7 +2341,7 @@ fn repeated_open_coalesces_identical_inflight_and_queued_targets() {
     editor.selected = model_index(&editor);
     editor.key(ctrl_o());
     let generation = editor.discovery.as_ref().unwrap().generation;
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     editor.key(ctrl_o());
     assert_eq!(editor.discovery.as_ref().unwrap().generation, generation);
     assert!(editor.take_discovery_fetch().is_some());
@@ -2357,11 +2357,11 @@ fn invalid_navigation_requests_retirement_and_returning_refetches_same_target() 
     editor.key(ctrl_o());
     let generation = editor.discovery.as_ref().unwrap().generation;
     assert!(editor.take_discovery_fetch().is_some());
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     // An invalid binary queues nothing and asks the frontend to retire
     // the in-flight run instead of leaving it to deliver stale.
     set_field(&mut editor, ["profiles", "agent", "binary"], "bad\u{1}");
-    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Down));
     assert!(editor.take_discovery_fetch().is_none());
     assert!(editor.take_discovery_retirement());
     assert!(!editor.take_discovery_retirement());
@@ -2371,7 +2371,7 @@ fn invalid_navigation_requests_retirement_and_returning_refetches_same_target() 
         ["profiles", "agent", "binary"],
         &list_a.display().to_string(),
     );
-    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Down));
     assert!(editor.take_discovery_fetch().is_none());
     editor.selected = model_index(&editor);
     editor.key(ctrl_o());
@@ -2392,22 +2392,22 @@ fn alternating_valid_args_retire_queued_work_until_explicit_ctrl_o() {
     editor.key(ctrl_o());
     let original_generation = editor.discovery.as_ref().unwrap().generation;
     assert!(editor.take_discovery_fetch().is_some());
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     set_field(
         &mut editor,
         ["profiles", "agent", "args"],
         r#"["--changed"]"#,
     );
-    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Down));
     assert!(editor.take_discovery_fetch().is_none());
     assert!(editor.take_discovery_retirement());
 
     editor.selected = model_index(&editor);
     editor.key(ctrl_o());
     assert!(editor.discovery.as_ref().unwrap().inflight);
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     set_field(&mut editor, ["profiles", "agent", "args"], "[]");
-    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Down));
     assert!(editor.take_discovery_fetch().is_none());
     assert!(editor.take_discovery_retirement());
 
@@ -2437,13 +2437,13 @@ fn cache_pruning_bounds_growth_across_distinct_args_and_hits_only_current_target
     run_discovery(&mut editor, &updates, &receiver);
     assert_eq!(editor.discovery_cache_len(), 1);
     for variant in 1..12 {
-        editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Esc));
         set_field(
             &mut editor,
             ["profiles", "agent", "args"],
             &format!(r#"["--v{variant}"]"#),
         );
-        editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Down));
         assert!(
             editor.take_discovery_fetch().is_none(),
             "navigation must not launch variant {variant}"
@@ -2460,7 +2460,7 @@ fn cache_pruning_bounds_growth_across_distinct_args_and_hits_only_current_target
     }
     assert_eq!(log_count(&log), 12);
     // Same current target: a cache hit, no launch.
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     editor.selected = model_index(&editor);
     editor.key(ctrl_o());
     assert!(!editor.discovery.as_ref().unwrap().inflight);
@@ -2471,7 +2471,7 @@ fn cache_pruning_bounds_growth_across_distinct_args_and_hits_only_current_target
         ["variant-model"]
     );
     // Changed args: a miss queues a fresh fetch.
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     set_field(&mut editor, ["profiles", "agent", "args"], r#"["--new"]"#);
     editor.selected = model_index(&editor);
     editor.key(ctrl_o());
@@ -2494,9 +2494,9 @@ fn structural_removal_prunes_cache_and_requests_retirement() {
     editor.key(ctrl_o());
     run_discovery(&mut editor, &updates, &receiver);
     assert_eq!(editor.discovery_cache_len(), 1);
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     editor.selected = field_index(&editor, ["profiles", "agent", "provider"]);
-    editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    editor.key(key_ctrl('d'));
     assert_eq!(editor.discovery_cache_len(), 0);
     assert!(editor.take_discovery_retirement());
 }
@@ -2525,9 +2525,9 @@ fn cache_pruning_preserves_catalog_fallback_and_raw_failure() {
             .unwrap_or_default()
             .contains("listing exploded")
     );
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     set_field(&mut editor, ["profiles", "agent", "args"], r#"["--v1"]"#);
-    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Down));
     assert!(editor.take_discovery_fetch().is_none());
     let _retirement = editor.take_discovery_retirement();
     editor.selected = model_index(&editor);
@@ -2539,7 +2539,7 @@ fn cache_pruning_preserves_catalog_fallback_and_raw_failure() {
         crate::config::ListingSource::Catalog
     );
     // The cached failure survives a hit for the same target.
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     editor.selected = model_index(&editor);
     editor.key(ctrl_o());
     assert!(!editor.discovery.as_ref().unwrap().inflight);
@@ -2569,7 +2569,7 @@ fn detail_pager_stays_on_the_last_line_so_up_moves_immediately() {
     let rows: String = (0..40).map(|row| format!("\nrow-{row:02}")).collect();
     editor.fields[index].error = Some(format!("{}{rows}", "x".repeat(100)));
     let before = editor.inputs();
-    editor.key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::F(2)));
     editor.status.clear();
 
     let press = |editor: &mut ConfigEditor, code: KeyCode, (width, height): (u16, u16)| {
@@ -2600,7 +2600,7 @@ fn detail_pager_stays_on_the_last_line_so_up_moves_immediately() {
     assert_eq!(up.first(), Some(&38), "Up after widening");
     press(&mut editor, KeyCode::End, (80, 24));
     let (_, resized) = render_config(&editor, 12, 5);
-    editor.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Up));
     assert_ne!(
         render_config(&editor, 12, 5).1,
         resized,
@@ -2736,7 +2736,7 @@ fn narrow_profile_arguments_show_value_and_typed_text_at_the_cursor() {
         "{rows:#?}"
     );
     for character in "zq7".chars() {
-        editor.key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Char(character)));
     }
     let input = &editor.fields[index].input;
     let typed = input.text[..input.cursor].to_owned();
@@ -2957,7 +2957,7 @@ fn small_views_keep_value_typed_text_and_error_with_the_hints() {
             let (mut editor, index) = example_editor(path);
             for length in 1..90 {
                 editor.fields[index].input = InputBuffer::with_text("x".repeat(length));
-                editor.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+                editor.key(key_press(KeyCode::Char('q')));
                 for error in [None, Some("invalid value")] {
                     editor.fields[index].error = error.map(Into::into);
                     let (before, _, rows) = cursor_row(&editor, width, height);
@@ -2975,7 +2975,7 @@ fn small_views_keep_value_typed_text_and_error_with_the_hints() {
         let (mut editor, index) = example_editor(&["profiles", "agent", "args"]);
         editor.fields[index].input = InputBuffer::with_text("[]");
         for character in "zq".chars() {
-            editor.key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE));
+            editor.key(key_press(KeyCode::Char(character)));
         }
         assert!(editor.source().is_none());
         let (before, _, rows) = cursor_row(&editor, size.0, size.1);
@@ -2983,16 +2983,16 @@ fn small_views_keep_value_typed_text_and_error_with_the_hints() {
         assert!(has(&rows, "JSON array"), "{size:?}: {rows:#?}");
         let error = editor.fields[index].error.clone().unwrap();
         let tail = error.rsplit(' ').next().unwrap();
-        editor.key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::F(2)));
         assert!(
             (0..40).any(|_| {
                 let found = has(&shown_rows(&editor, size, "error page"), tail);
-                editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+                editor.key(key_press(KeyCode::Down));
                 found
             }),
             "{size:?}"
         );
-        editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Esc));
         assert_eq!(editor.fields[index].input.text, "[]zq");
     }
 }
@@ -3049,7 +3049,7 @@ fn overlays_and_detail_pages_show_whole_hints_at_every_boundary_size() {
 
     let (mut editor, _) = example_editor(&["policy", "local_commits"]);
     for page in ["Diagnostics", "Source", "Actions"] {
-        editor.key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::F(2)));
         for size in SWEEP {
             let rows = shown_rows(&editor, size, page);
             let hints = rows
@@ -3083,11 +3083,11 @@ fn full_action_lists_are_reachable_at_every_boundary_size() {
         });
         let (mut editor, _) = example_editor(&["policy", "local_commits"]);
         for _ in 0..3 {
-            editor.key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+            editor.key(key_press(KeyCode::F(2)));
         }
         let page = scrolled(|_| {
             let rows = screen_rows(&render_config(&editor, width, height).0, width);
-            editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+            editor.key(key_press(KeyCode::Down));
             rows
         });
         for (name, rows) in [("help", &help), ("F2 Actions", &page)] {
@@ -3156,10 +3156,10 @@ fn conflict_guidance_keeps_its_key_whole_and_is_readable_on_the_detail_page() {
     for size in SWEEP {
         assert_whole_hints(&shown_rows(&editor, size, "conflict"), "conflict");
     }
-    editor.key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::F(2)));
     let page = scrolled(|_| {
         let rows = screen_rows(&render_config(&editor, 12, 5).0, 12);
-        editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Down));
         rows
     });
     for word in ["externally.", "Ctrl+R:", "discard"] {
@@ -3441,7 +3441,7 @@ fn fallback_cycles_and_deleted_profiles_are_repaired_in_the_list() {
     assert!(editor.source().is_some());
 
     editor.selected = field_index(&editor, ["profiles", "last", "effort"]);
-    editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    editor.key(key_ctrl('d'));
     assert!(editor.source().is_none());
     let unknown = editor.fields[editor.selected].error.clone().unwrap();
     assert!(unknown.contains("\"last\" is not a profile"), "{unknown}");
@@ -3515,12 +3515,12 @@ fn fallback_overlay_keeps_the_application_shortcuts_out() {
     press_keys(&mut editor, &[KeyCode::Enter]);
     app.config_editor = Some(editor);
     for code in ['p', 'r', 's', 'd'] {
-        app.key(KeyEvent::new(KeyCode::Char(code), KeyModifiers::CONTROL));
+        app.key(key_ctrl(code));
     }
     let editor = app.config_editor.as_ref().unwrap();
     assert!(!editor.pending && app.picker.is_none());
     assert_eq!(listed(editor), ["last"]);
-    app.key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('?')));
     assert!(app.help.is_some());
 }
 

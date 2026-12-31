@@ -435,7 +435,7 @@ mod tests {
 
     #[test]
     fn candidate_and_baseline_pages_are_the_review_snapshot() {
-        let (_dir, core, conversation) = crate::lean::agent_tools::tests::core();
+        let (_dir, core, conversation) = crate::lean::Core::example_session();
         let spec = |goal: String| {
             json!({
                 "id":"owner", "title":"Owner", "kind":"implementation", "goal":goal,

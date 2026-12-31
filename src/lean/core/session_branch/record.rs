@@ -62,12 +62,8 @@ pub(in crate::lean::core) fn latest_session_started(
     conversation: &str,
 ) -> Result<Option<String>> {
     Ok(store
-        .db()
-        .query_row(
-            "SELECT json_extract(payload,'$.branch') FROM events WHERE conversation_id=?1 AND kind='session_started' ORDER BY seq DESC LIMIT 1",
-            [conversation],
-            |row| row.get(0),
-        )
+        .db().query_value("SELECT json_extract(payload,'$.branch') FROM events WHERE conversation_id=?1 AND kind='session_started' ORDER BY seq DESC LIMIT 1",
+            [conversation])
         .optional()?
         .flatten())
 }

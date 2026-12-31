@@ -150,7 +150,7 @@ fn carry_revalidates_concurrent_inputs_without_holding_store() {
                     "dependency" => { db.execute("UPDATE tasks SET feedback=json_object('carried_from',?2) WHERE id=?1", params![source_id,target_id]).unwrap(); }
                     "result" => { db.execute("UPDATE agent_results SET result=json_set(result,'$.report','changed result') WHERE turn_id=(SELECT turn_id FROM turn_scopes WHERE task_id=?1 LIMIT 1)", [&source_id]).unwrap(); }
                     "evidence" => {
-                        let turn: String = db.query_row("SELECT turn_id FROM turn_scopes WHERE task_id=?1 LIMIT 1", [&source_id], |r| r.get(0)).unwrap();
+                        let turn: String = db.query_value("SELECT turn_id FROM turn_scopes WHERE task_id=?1 LIMIT 1", [&source_id]).unwrap();
                         db.execute("INSERT INTO agent_evidence VALUES('concurrent-evidence',?1,'new',1,'sha')", [&turn]).unwrap();
                         db.execute("INSERT INTO result_evidence VALUES(?1,'concurrent-evidence')", [&turn]).unwrap();
                     }
@@ -161,7 +161,7 @@ fn carry_revalidates_concurrent_inputs_without_holding_store() {
                     _ => unreachable!(),
                 }
                 // Exercise a successful SQLite read while the carry is paused.
-                let _: String = db.query_row("SELECT spec FROM tasks WHERE id=?1", [&target_id], |r| r.get(0)).unwrap();
+                let _: String = db.query_value("SELECT spec FROM tasks WHERE id=?1", [&target_id]).unwrap();
                 drop(db);
                 assert_eq!(worker_store.plan(&worker_plan).unwrap().len(), 2);
                 assert!(spec.is_object());
@@ -274,10 +274,9 @@ fn carry_rolls_back_raw_git_and_sqlite_failures() {
         } else if failure == "git_diff" {
             let revision: String = store
                 .db()
-                .query_row(
+                .query_value(
                     "SELECT revision FROM task_source_revisions WHERE task_id=?1",
                     [&sources[0].id],
-                    |r| r.get(0),
                 )
                 .unwrap();
             let object = dir
@@ -317,7 +316,7 @@ fn carry_indexes_are_installed_on_reopen_without_rewriting_history() {
     let before: Vec<Task> = store.plan(&targets[0].plan_id).unwrap();
     drop(store);
     let store = Store::open(&dir.path().join("core.db")).unwrap();
-    let indexes: i64 = store.db().query_row("SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('tasks_carry_by_identity','tasks_carry_latest','tasks_plan_identity')", [], |r| r.get(0)).unwrap();
+    let indexes: i64 = store.db().query_value("SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('tasks_carry_by_identity','tasks_carry_latest','tasks_plan_identity')", []).unwrap();
     assert_eq!(indexes, 3);
     assert_eq!(
         store
@@ -738,10 +737,9 @@ fn carry_pins_the_compared_commit_and_rejects_a_moving_git_reference() {
         let project = dir.path().join("project");
         let revision: String = store
             .db()
-            .query_row(
+            .query_value(
                 "SELECT revision FROM task_source_revisions WHERE task_id=?1",
                 [&sources[0].id],
-                |r| r.get(0),
             )
             .unwrap();
         let reference = "refs/heads/carry-input";
@@ -774,10 +772,9 @@ fn carry_pins_the_compared_commit_and_rejects_a_moving_git_reference() {
             for target in &targets {
                 let pinned: String = store
                     .db()
-                    .query_row(
+                    .query_value(
                         "SELECT revision FROM task_source_revisions WHERE task_id=?1",
                         [&target.id],
-                        |r| r.get(0),
                     )
                     .unwrap();
                 assert_eq!(pinned, revision);
@@ -828,12 +825,8 @@ fn carried_review_preserves_origin_catalog() {
                 "destination must carry the originating selection verbatim"
             );
             let marker: String = store
-                .db()
-                .query_row(
-                    "SELECT format FROM task_review_risk_bindings WHERE task_id=?1 AND generation=0",
-                    [&target.id],
-                    |row| row.get(0),
-                )
+                .db().query_value("SELECT format FROM task_review_risk_bindings WHERE task_id=?1 AND generation=0",
+                    [&target.id])
                 .unwrap();
             assert_eq!(marker, "v1");
             let carried = store.task_by_id(&target.id).unwrap().unwrap();

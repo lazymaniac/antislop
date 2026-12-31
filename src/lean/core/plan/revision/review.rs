@@ -690,10 +690,7 @@ mod tests {
         let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
         let index = std::fs::read(project.join(".git/index")).unwrap();
         let core = Core::open_example(&directory.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap();
+        let conversation = core.store.test_conversation(&project);
         let task=core.store.add_plan(&conversation.id,&[json!({"id":"work","title":"Work","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Change source","change_kind": "code", "kind":"implementation"})]).unwrap().remove(0);
         let path = crate::lean::core::worktree::paths::worktree_path(&core.state, &task).unwrap();
         let branch =

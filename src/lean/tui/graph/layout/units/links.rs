@@ -1,76 +1,53 @@
 use super::*;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
-/// The dependencies between visible units, without those another path
-/// already implies.
-pub(super) fn links(units: &[Unit], placed: &[Placed]) -> Vec<Link> {
-    let spot = spots(placed);
-    let mut links: Vec<Link> = Vec::new();
-    for (child, unit) in units.iter().enumerate() {
-        if !spot.contains_key(&child) {
-            continue;
-        }
-        for &parent in unit
+/// One bus per visible unit with dependencies. Only keep links another
+/// visible path doesn't already imply. Rewrapping never changes the endpoints.
+pub(super) fn buses(units: &[Unit]) -> Vec<Bus> {
+    let mut buses = Vec::new();
+    for (to, unit) in units.iter().enumerate().filter(|(_, unit)| unit.visible) {
+        let from: Vec<_> = unit
             .parents
             .iter()
-            .filter(|parent| spot.contains_key(parent))
-        {
-            if !implied(units, &spot, parent, child) {
-                links.push(Link {
-                    from: parent,
-                    to: child,
-                });
-            }
+            .copied()
+            .filter(|&parent| units[parent].visible && !implied(units, parent, to))
+            .collect();
+        if !from.is_empty() {
+            buses.push(Bus {
+                from,
+                to,
+                lane: None,
+            });
         }
     }
-    links
+    buses
 }
 
 pub(super) fn spots(placed: &[Placed]) -> HashMap<usize, &Placed> {
     placed.iter().map(|spot| (spot.unit, spot)).collect()
 }
 
-/// Whether a link runs from the row right above its child, straight through
-/// the gap between them; any other link takes its bus's lane.
-pub(super) fn is_short(link: &Link, spot: &HashMap<usize, &Placed>) -> bool {
-    spot[&link.from].row + 1 == spot[&link.to].row
-}
-
-/// One bus per unit with dependencies. A bus fed from rows other than the
-/// one right above gets a lane on the side its ends lean to; lanes whose
-/// gaps do not overlap share a column, the longest outermost.
-pub(super) fn buses(links: &[Link], placed: &[Placed]) -> Vec<Bus> {
+/// A bus fed from rows other than the one right above gets a lane on
+/// the side its ends lean to. Recompute these spans when the rows wrap.
+pub(super) fn assign_lanes(buses: &mut [Bus], placed: &[Placed]) {
     let spot = spots(placed);
-    let mut buses: Vec<Bus> = Vec::new();
-    for link in links {
-        if !buses.iter().any(|bus| bus.to == link.to) {
-            buses.push(Bus {
-                to: link.to,
-                lane: None,
-            });
-        }
-    }
-    let lean = Lean::new(placed);
-    let mut sides = BTreeMap::<usize, (Side, (usize, usize))>::new();
     let mut counts = (0usize, 0usize);
-    for (number, bus) in buses.iter().enumerate() {
-        let long: Vec<&Link> = links
-            .iter()
-            .filter(|link| link.to == bus.to && !is_short(link, &spot))
-            .collect();
-        if long.is_empty() {
+    for bus in buses.iter_mut() {
+        let child = spot[&bus.to];
+        let mut span = (child.row, child.row);
+        let mut offset = 0;
+        for parent in bus.from.iter().map(|from| spot[from]) {
+            let gap = parent.row + 1;
+            if gap != child.row {
+                span = (span.0.min(gap), span.1.max(gap));
+                offset += parent.offset();
+            }
+        }
+        if span.0 == span.1 {
+            bus.lane = None;
             continue;
         }
-        let child = spot[&bus.to].row;
-        let exits = long.iter().map(|link| spot[&link.from].row + 1);
-        let span = exits
-            .chain([child])
-            .fold((usize::MAX, 0), |(low, high), gap| {
-                (low.min(gap), high.max(gap))
-            });
-        let offset: i32 =
-            long.iter().map(|link| lean.offset(link.from)).sum::<i32>() + lean.offset(bus.to);
-        let side = match offset.cmp(&0) {
+        let side = match (offset + child.offset()).cmp(&0) {
             std::cmp::Ordering::Less => Side::Left,
             std::cmp::Ordering::Greater => Side::Right,
             std::cmp::Ordering::Equal if counts.0 <= counts.1 => Side::Left,
@@ -80,64 +57,48 @@ pub(super) fn buses(links: &[Link], placed: &[Placed]) -> Vec<Bus> {
             Side::Left => counts.0 += 1,
             Side::Right => counts.1 += 1,
         }
-        sides.insert(number, (side, span));
+        bus.lane = Some(Lane {
+            side,
+            index: 0,
+            span,
+            x: 0,
+        });
     }
-    for side in [Side::Left, Side::Right] {
-        for (number, index) in pack(&sides, side) {
-            let (_, span) = sides[&number];
-            buses[number].lane = Some(Lane {
-                side,
-                index,
-                span,
-                x: 0,
-            });
-        }
-    }
-    buses
+    pack(buses, Side::Left);
+    pack(buses, Side::Right);
 }
 
-/// Each unit's offset from the middle of its row, doubled to stay whole.
-struct Lean<'a> {
-    spot: HashMap<usize, &'a Placed>,
-}
-
-impl<'a> Lean<'a> {
-    fn new(placed: &'a [Placed]) -> Self {
-        Self {
-            spot: spots(placed),
-        }
-    }
-
-    fn offset(&self, unit: usize) -> i32 {
-        let spot = self.spot[&unit];
-        2 * i32::from(spot.x) + i32::from(spot.width) - i32::from(spot.band.1)
+impl Placed {
+    /// Offset from the middle of the row, doubled to stay whole.
+    fn offset(&self) -> i32 {
+        2 * i32::from(self.x) + i32::from(self.width) - i32::from(self.band.1)
     }
 }
 
 /// First-fit columns for one side's lanes, the longest first among those
 /// starting together, so nested lanes do not cross.
-fn pack(sides: &BTreeMap<usize, (Side, (usize, usize))>, side: Side) -> Vec<(usize, u16)> {
-    let mut lanes: Vec<(usize, (usize, usize))> = sides
-        .iter()
-        .filter(|(_, (own, _))| *own == side)
-        .map(|(number, (_, span))| (*number, *span))
+fn pack(buses: &mut [Bus], side: Side) {
+    let mut lanes: Vec<_> = buses
+        .iter_mut()
+        .filter_map(|bus| bus.lane.as_mut())
+        .filter(|lane| lane.side == side)
         .collect();
-    lanes.sort_by_key(|(_, (start, end))| (*start, std::cmp::Reverse(*end)));
-    let mut ends: Vec<usize> = Vec::new();
-    lanes
-        .into_iter()
-        .map(|(number, (start, end))| {
-            let column = match ends.iter().position(|&last| last < start) {
-                Some(free) => free,
-                None => {
-                    ends.push(0);
-                    ends.len() - 1
-                }
-            };
-            ends[column] = end;
-            (number, column as u16)
-        })
-        .collect()
+    lanes.sort_by_key(|lane| (lane.span.0, std::cmp::Reverse(lane.span.1)));
+    let mut ends = Vec::new();
+    for lane in lanes {
+        let (start, end) = lane.span;
+        let column = match ends.iter().position(|&last| last < start) {
+            Some(free) => {
+                ends[free] = end;
+                free
+            }
+            None => {
+                ends.push(end);
+                ends.len() - 1
+            }
+        };
+        lane.index = column as u16;
+    }
 }
 
 /// The columns of lanes on each side.
@@ -197,12 +158,12 @@ pub(super) fn place_lanes(buses: &mut [Bus], placed: &[Placed], office: bool) {
 }
 
 /// Whether `child` reaches `parent` through another visible parent.
-fn implied(units: &[Unit], spot: &HashMap<usize, &Placed>, parent: usize, child: usize) -> bool {
+fn implied(units: &[Unit], parent: usize, child: usize) -> bool {
     let mut stack: Vec<usize> = units[child]
         .parents
         .iter()
         .copied()
-        .filter(|other| *other != parent && spot.contains_key(other))
+        .filter(|other| *other != parent && units[*other].visible)
         .collect();
     let mut seen = HashSet::new();
     while let Some(unit) = stack.pop() {
@@ -215,7 +176,7 @@ fn implied(units: &[Unit], spot: &HashMap<usize, &Placed>, parent: usize, child:
                     .parents
                     .iter()
                     .copied()
-                    .filter(|other| spot.contains_key(other)),
+                    .filter(|other| units[*other].visible),
             );
         }
     }
@@ -229,24 +190,23 @@ fn implied(units: &[Unit], spot: &HashMap<usize, &Placed>, parent: usize, child:
 /// lanes first, so the lines to the units below meet none of them on the
 /// way down.
 pub(super) fn gap_lines(
-    links: &[Link],
     buses: &[Bus],
-    placed: &[Placed],
+    spot: &HashMap<usize, &Placed>,
     rows: usize,
     entries: &HashMap<usize, u16>,
 ) -> Vec<Vec<usize>> {
-    let spot = spots(placed);
     let mut gaps = vec![Vec::<((u8, u16), usize)>::new(); rows + 1];
     for bus in buses {
         gaps[spot[&bus.to].row].push(((1, entries[&bus.to]), bus.to));
         let Some(lane) = &bus.lane else {
             continue;
         };
-        for link in links
-            .iter()
-            .filter(|link| link.to == bus.to && !is_short(link, &spot))
-        {
-            let gap = &mut gaps[spot[&link.from].row + 1];
+        for from in &bus.from {
+            let exit = spot[from].row + 1;
+            if exit == spot[&bus.to].row {
+                continue;
+            }
+            let gap = &mut gaps[exit];
             if !gap.iter().any(|(_, owner)| *owner == bus.to) {
                 gap.push(((0, lane.index), bus.to));
             }

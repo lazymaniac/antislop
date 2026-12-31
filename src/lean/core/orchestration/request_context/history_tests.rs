@@ -1,5 +1,4 @@
 use super::super::prompt_helpers::format_retained_history;
-use crate::lean::agent_tools::tests::core as test_core;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::content::Content;
 use crate::lean::store::{RETAINED_HISTORY_BYTES, RetainedHistory};
@@ -7,7 +6,7 @@ use crate::lean::*;
 use tempfile::TempDir;
 
 fn conversation_over_the_limit() -> (TempDir, Arc<Core>, String, Vec<u64>) {
-    let (directory, core, conversation) = test_core();
+    let (directory, core, conversation) = Core::example_session();
     let seqs = (0..80)
         .map(|number| {
             let repeats = if number % 2 == 0 { 400 } else { 120 };
@@ -72,7 +71,7 @@ fn a_long_history_keeps_the_newest_messages_and_counts_the_rest() {
 }
 
 fn history_that_renders_to(bytes: usize) -> RetainedHistory {
-    let (_directory, core, conversation) = test_core();
+    let (_directory, core, conversation) = Core::example_session();
     let add = |length: usize| {
         let text = "x".repeat(length);
         let message = core.store.add_message(&conversation, "user", &text);
@@ -114,7 +113,7 @@ fn a_short_history_leaves_nothing_out() {
 
 #[test]
 fn the_history_holds_the_answer_to_its_last_message_and_nothing_unanswered() {
-    let (_directory, core, conversation) = test_core();
+    let (_directory, core, conversation) = Core::example_session();
     let add = |author: &str, text: &str| {
         let message = core.store.add_message(&conversation, author, text);
         message.unwrap().seq

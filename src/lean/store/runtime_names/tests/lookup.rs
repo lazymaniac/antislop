@@ -103,11 +103,10 @@ fn opening_a_database_without_the_legacy_index_adds_it_and_keeps_the_rows() {
     let reopened = Store::open(&dir.path().join("core.db")).unwrap();
     let indexed: bool = reopened
         .db()
-        .query_row(
+        .query_value(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema \
              WHERE type='index' AND name='runtime_names_legacy')",
             [],
-            |row| row.get(0),
         )
         .unwrap();
     assert!(indexed);

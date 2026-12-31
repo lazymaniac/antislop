@@ -15,7 +15,7 @@ fn finished_worker() -> (Harness, PathBuf, store::Task, String) {
     fs::write(project.join("a.txt"), "base\n").unwrap();
     git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
     let project = project.canonicalize().unwrap();
-    harness.conversation = new_conversation(&harness.core, &project);
+    harness.conversation = harness.core.store.test_conversation(&project).id;
     let spec = json!({"id":"write","title":"Write","goal":"Create hello.txt",
         "kind":"implementation","change_kind":"code",
         "acceptance_criteria":[{"id":"C1","text":"The file exists"}]});

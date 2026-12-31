@@ -59,11 +59,7 @@ echo '{{"type":"turn.completed"}}'
     let project = root.join("project");
     std::fs::create_dir(&project).unwrap();
     let core = Core::open(&root.join("state"), config(&root)).unwrap();
-    let conversation = core
-        .store
-        .create_conversation(project.to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = core.store.test_conversation(&project).id;
     core.store.choose_agents(&conversation, agents).unwrap();
     Fixture {
         directory,

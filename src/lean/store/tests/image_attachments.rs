@@ -30,10 +30,9 @@ fn image_bytes_and_message_link_survive_store_reopen_and_source_removal() {
     assert_eq!(reopened.read_image(&reference).unwrap(), png);
     let db = reopened.db();
     let text: String = db
-        .query_row(
+        .query_value(
             "SELECT text FROM messages WHERE seq=?1",
             [message.seq as i64],
-            |row| row.get(0),
         )
         .unwrap();
     assert!(!text.contains("iVBOR"));
@@ -66,10 +65,9 @@ fn invalid_and_unreadable_attachments_fail_without_storing_a_message() {
     );
     let count: i64 = store
         .db()
-        .query_row(
+        .query_value(
             "SELECT count(*) FROM messages WHERE conversation_id=?1",
             [&conversation.id],
-            |row| row.get(0),
         )
         .unwrap();
     assert_eq!(count, 0);

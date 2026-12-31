@@ -96,9 +96,8 @@ impl Store {
     ) -> Result<Option<u64>> {
         let mail = i64::try_from(mail)
             .map_err(|_| Error::Invalid("mail identifier exceeds SQLite range".into()))?;
-        let message:Option<Option<i64>>=self.db().query_row(
-            "SELECT json_extract(e.payload,'$.user_message') FROM events e WHERE e.conversation_id=?1 AND e.turn_id IS NULL AND e.kind='mail' AND json_extract(e.payload,'$.sender')='user' AND json_extract(e.payload,'$.recipient')='orchestrator' AND json_extract(e.payload,'$.id')=?2 ORDER BY e.seq DESC LIMIT 1",
-            params![conversation,mail],|row|row.get(0)).optional()?;
+        let message:Option<Option<i64>>=self.db().query_value("SELECT json_extract(e.payload,'$.user_message') FROM events e WHERE e.conversation_id=?1 AND e.turn_id IS NULL AND e.kind='mail' AND json_extract(e.payload,'$.sender')='user' AND json_extract(e.payload,'$.recipient')='orchestrator' AND json_extract(e.payload,'$.id')=?2 ORDER BY e.seq DESC LIMIT 1",
+            params![conversation,mail]).optional()?;
         message
             .map(|source| {
                 let source = source.ok_or_else(|| {

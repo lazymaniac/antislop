@@ -23,7 +23,7 @@ pub(super) fn existing_agent_message(
     let existing: Option<(String, i64)> = tx.query_row(
         "SELECT signature,mail_id FROM agent_operations WHERE conversation_id=?1 AND operation_id=?2",
         params![request.conversation, request.operation_id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| row.try_into(),
     ).optional()?;
     existing
         .map(|(old, mail)| existing_agent_result(tx, signature, &old, mail))
@@ -40,11 +40,8 @@ fn existing_agent_result(
         old == signature,
         "operation_id was already used for a different message",
     )?;
-    let delivered: Option<String> = tx.query_row(
-        "SELECT delivered_turn FROM mail WHERE id=?1",
-        [mail],
-        |row| row.get(0),
-    )?;
+    let delivered: Option<String> =
+        tx.query_value("SELECT delivered_turn FROM mail WHERE id=?1", [mail])?;
     Ok(
         serde_json::json!({"mail":mail,"state":if delivered.is_some(){"delivered"}else{"queued"},"delivered_turn":delivered}),
     )
@@ -73,7 +70,7 @@ fn validate_task_recipient(
     let (conversation, plan, round, status): (String, String, u32, String) = tx.query_row(
         "SELECT conversation_id,plan_id,round,status FROM tasks WHERE id=?1",
         [id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        |row| row.try_into(),
     )?;
     validate_task_scope(request, &conversation, &plan, round, &status)?;
     if request.expected_run.is_some() {
@@ -119,10 +116,8 @@ fn validate_role_recipient(tx: &rusqlite::Transaction<'_>, request: &AgentMessag
 }
 
 fn validate_current_run(tx: &rusqlite::Transaction<'_>, request: &AgentMessage) -> Result<()> {
-    let current: Option<String> = tx.query_row(
-        "SELECT id FROM turns WHERE conversation_id=?1 AND role=?2 ORDER BY started_ms DESC,rowid DESC LIMIT 1",
-        params![request.conversation, request.recipient], |row| row.get(0),
-    ).optional()?;
+    let current: Option<String> = tx.query_value("SELECT id FROM turns WHERE conversation_id=?1 AND role=?2 ORDER BY started_ms DESC,rowid DESC LIMIT 1",
+        params![request.conversation, request.recipient]).optional()?;
     crate::require(
         current == request.expected_run,
         "stale run; select the current run before sending",
@@ -254,14 +249,11 @@ pub(super) fn held_task_mail(
     conversation: &str,
     task: &str,
 ) -> Result<Option<bool>> {
-    Ok(tx.query_row(
-        "SELECT max(recipient='worker:'||?1) FROM mail WHERE delivered_turn IS NULL AND kind='agent_work'
+    Ok(tx.query_value("SELECT max(recipient='worker:'||?1) FROM mail WHERE delivered_turn IS NULL AND kind='agent_work'
          AND recipient IN ('worker:'||?1,'reviewer:'||?1)
          AND id>(SELECT json_extract(payload,'$.after') FROM events WHERE conversation_id=?2
          AND kind='manual_review_mail' AND json_extract(payload,'$.task')=?1 ORDER BY seq DESC LIMIT 1)",
-        [task, conversation],
-        |row| row.get(0),
-    )?)
+        [task, conversation])?)
 }
 
 pub(super) fn queue_agent_task(tx: &Transaction<'_>, task: &str, worker: bool) -> Result<()> {

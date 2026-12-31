@@ -2,10 +2,7 @@ use super::*;
 use std::os::unix::fs::PermissionsExt;
 
 fn legacy_session(core: &Core, project: &Path, branch: &str) -> (Conversation, PathBuf) {
-    let conversation = core
-        .store
-        .create_conversation(project.to_str().unwrap())
-        .unwrap();
+    let conversation = core.store.test_conversation(project);
     let branch = branch.replace("{id}", &conversation.id);
     let tree = core
         .state

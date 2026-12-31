@@ -8,24 +8,11 @@ pub(super) fn agy(command: &mut CommandBuilder, spec: &Spec, gateway: &Gateway) 
     command.env("ANTISLOP_MCP_URL", gateway.url());
     command.env("ANTISLOP_MCP_TOKEN", gateway.token());
     command.arg("--disable-slash-commands");
-    agy_overrides(command, spec);
-    Ok(())
-}
-
-fn agy_overrides(command: &mut CommandBuilder, spec: &Spec) {
-    for dir in &spec.add_dirs {
-        command.arg("--add-dir");
-        command.arg(dir);
-    }
-    if let Some(model) = &spec.model {
-        command.args(["--model", model]);
-    }
-    if let Some(effort) = &spec.effort {
-        command.args(["--effort", effort]);
-    }
+    append_provider_options(command, spec);
     if let Some(id) = &spec.resume {
         command.args(["--conversation", id]);
     }
+    Ok(())
 }
 
 /// Whether Agy can reach antislop's MCP bridge; the reason when it cannot.

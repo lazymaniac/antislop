@@ -510,7 +510,7 @@ mod tests {
 
     #[test]
     fn resumed_sessions_do_not_get_their_delivered_messages_pasted_again() {
-        let (_directory, core, conversation) = crate::lean::agent_tools::tests::core();
+        let (_directory, core, conversation) = Core::example_session();
         // Without any CLI session a fresh turn pastes the full history.
         core.store
             .add_message(&conversation, "user", "first request")

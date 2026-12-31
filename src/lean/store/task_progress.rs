@@ -12,11 +12,10 @@ impl Store {
     ) -> Result<Option<Value>> {
         let payload: Option<String> = self
             .db()
-            .query_row(
+            .query_value(
                 "SELECT payload FROM events WHERE conversation_id=?1 AND kind='task_progress'
                  AND json_extract(payload,'$.task')=?2 ORDER BY seq DESC LIMIT 1",
                 params![conversation, task],
-                |row| row.get(0),
             )
             .optional()?;
         let record: Option<Value> = payload

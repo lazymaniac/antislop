@@ -157,18 +157,16 @@ fn add_missing_column(
 }
 
 fn has_column(connection: &Connection, table: &str, column: &str) -> Result<bool> {
-    Ok(connection.query_row(
+    Ok(connection.query_value(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
         [table, column],
-        |row| row.get(0),
     )?)
 }
 
 pub(super) fn widen_approval_modes(migration: &rusqlite::Transaction<'_>) -> Result<()> {
-    let schema: String = migration.query_row(
+    let schema: String = migration.query_value(
         "SELECT sql FROM sqlite_schema WHERE name='approval_modes' AND type='table'",
         [],
-        |row| row.get(0),
     )?;
     if !schema.contains("'automatic'") {
         // SQLite cannot widen an existing CHECK constraint in place.

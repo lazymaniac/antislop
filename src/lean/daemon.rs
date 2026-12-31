@@ -3,8 +3,8 @@
 //! The shared transport sends small JSON messages as lines and chunks large
 //! messages into ordered frames. `events` long-polls for newly recorded events.
 
-use super::Core;
 use super::paths::moved;
+use super::{Core, QueryExt};
 use crate::{Error, Result, config::Config, require};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

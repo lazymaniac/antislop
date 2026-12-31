@@ -74,20 +74,18 @@ impl Store {
 
 fn offer_state(db: &Connection, conversation: &str) -> Result<String> {
     let found = db
-        .query_row(
+        .query_value(
             "SELECT state FROM review_offers WHERE conversation_id=?1",
             [conversation],
-            |row| row.get(0),
         )
         .optional()?;
     found.ok_or_else(|| Error::Invalid("this session holds no review offer".into()))
 }
 
 fn decided(db: &Connection, identity: &str) -> Result<bool> {
-    Ok(db.query_row(
+    Ok(db.query_value(
         "SELECT EXISTS(SELECT 1 FROM review_offers WHERE identity=?1)",
         [identity],
-        |row| row.get(0),
     )?)
 }
 

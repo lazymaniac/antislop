@@ -60,7 +60,7 @@ impl Store {
         let [a, b, c, d] = ANSWER_AUTHORS;
         let bounds = params![conversation, upto as i64, a, b, c, d];
         let count = format!("SELECT COUNT(*) {EARLIER}");
-        let total: i64 = db.query_row(&count, bounds, |row| row.get(0))?;
+        let total: i64 = db.query_value(&count, bounds)?;
         let newest = format!("SELECT seq,author,text {EARLIER} ORDER BY seq DESC");
         let mut statement = db.prepare(&newest)?;
         let mut rows = statement.query(bounds)?;

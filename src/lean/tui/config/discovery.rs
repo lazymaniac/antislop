@@ -3,7 +3,8 @@
 
 use super::model::{DiscoveryFetch, DiscoveryState, DiscoveryTarget, ModelPicker};
 use super::*;
-use crate::config::{Profile, ProviderConfig};
+use crate::config::{CommandLine, Profile, ProviderConfig};
+use crate::lean::agent;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 impl ConfigEditor {
@@ -19,12 +20,8 @@ impl ConfigEditor {
     /// queued; free text and saving keep working. The canonical owning
     /// project directory is carried in the target.
     pub(in crate::lean::tui) fn profile_target(&self, name: &str) -> Option<DiscoveryTarget> {
-        let provider = provider_from_text(self.field_text(&["profiles", name, "provider"])?)?;
-        let kind = serde_json::to_value(provider)
-            .ok()?
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
+        let provider = agent::provider(self.field_text(&["profiles", name, "provider"])?).ok()?;
+        let kind = agent::name(provider);
         // The provider must be configured, even when a profile override
         // supplies the launch command: runtime resolution looks it up
         // first and validation rejects unconfigured providers.
@@ -33,91 +30,35 @@ impl ConfigEditor {
         }) {
             return None;
         }
-        let profile_args = valid_args(self.field_text(&["profiles", name, "args"])?)?;
-        let profile_command = self.field_text(&["profiles", name, "command"])?;
-        let profile_binary = self.field_text(&["profiles", name, "binary"])?;
-        let (provider_config, profile) = if !profile_command.is_empty() {
-            let command = valid_command(profile_command)?;
-            (
-                ProviderConfig {
-                    binary: PathBuf::new(),
-                    args: vec![],
-                    command: None,
-                },
-                Profile {
-                    provider,
-                    binary: None,
-                    args: profile_args,
-                    command: Some(crate::config::CommandLine(command)),
-                    model: None,
-                    effort: crate::config::Effort::High,
-                    fallback: vec![],
-                },
-            )
-        } else if !profile_binary.is_empty() {
-            if !crate::config::validation::path_valid(std::path::Path::new(profile_binary)) {
-                return None;
-            }
-            (
-                ProviderConfig {
-                    binary: PathBuf::new(),
-                    args: vec![],
-                    command: None,
-                },
-                Profile {
-                    provider,
-                    binary: Some(PathBuf::from(profile_binary)),
-                    args: profile_args,
-                    command: None,
-                    model: None,
-                    effort: crate::config::Effort::High,
-                    fallback: vec![],
-                },
-            )
-        } else {
-            let provider_command = self.field_text(&["providers", &kind, "command"])?;
-            let provider_args = valid_args(self.field_text(&["providers", &kind, "args"])?)?;
-            if !provider_command.is_empty() {
-                let command = valid_command(provider_command)?;
-                (
-                    ProviderConfig {
-                        binary: PathBuf::new(),
-                        args: provider_args,
-                        command: Some(crate::config::CommandLine(command)),
-                    },
-                    Profile {
-                        provider,
-                        binary: None,
-                        args: profile_args,
-                        command: None,
-                        model: None,
-                        effort: crate::config::Effort::High,
-                        fallback: vec![],
-                    },
-                )
-            } else {
-                let provider_binary = self.field_text(&["providers", &kind, "binary"])?;
-                if !crate::config::validation::path_valid(std::path::Path::new(provider_binary)) {
-                    return None;
-                }
-                (
-                    ProviderConfig {
-                        binary: PathBuf::from(provider_binary),
-                        args: provider_args,
-                        command: None,
-                    },
-                    Profile {
-                        provider,
-                        binary: None,
-                        args: profile_args,
-                        command: None,
-                        model: None,
-                        effort: crate::config::Effort::High,
-                        fallback: vec![],
-                    },
-                )
-            }
+        let mut profile = Profile {
+            provider,
+            binary: None,
+            args: valid_args(self.field_text(&["profiles", name, "args"])?)?,
+            command: None,
+            model: None,
+            effort: crate::config::Effort::High,
+            fallback: vec![],
         };
+        let mut provider_config = ProviderConfig {
+            binary: PathBuf::new(),
+            args: vec![],
+            command: None,
+        };
+        let command = self.field_text(&["profiles", name, "command"])?;
+        let binary = self.field_text(&["profiles", name, "binary"])?;
+        if !command.is_empty() {
+            profile.command = Some(valid_command(command)?);
+        } else if !binary.is_empty() {
+            profile.binary = Some(binary.into());
+        } else {
+            let command = self.field_text(&["providers", kind, "command"])?;
+            provider_config.args = valid_args(self.field_text(&["providers", kind, "args"])?)?;
+            if command.is_empty() {
+                provider_config.binary = self.field_text(&["providers", kind, "binary"])?.into();
+            } else {
+                provider_config.command = Some(valid_command(command)?);
+            }
+        }
         let (binary, args) = crate::config::resolve_command(&provider_config, &profile).ok()?;
         if !crate::config::validation::path_valid(&binary)
             || !crate::config::validation::string_list_valid(&args)
@@ -135,14 +76,7 @@ impl ConfigEditor {
     fn field_text(&self, path: &[&str]) -> Option<&str> {
         self.fields
             .iter()
-            .find(|field| {
-                field.path.len() == path.len()
-                    && field
-                        .path
-                        .iter()
-                        .zip(path)
-                        .all(|(component, expected)| component == expected)
-            })
+            .find(|field| field.path == path)
             .map(|field| field.input.text.as_str())
     }
 
@@ -461,11 +395,6 @@ fn next_discovery_generation() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// A draft provider name, which the field holds unquoted.
-fn provider_from_text(text: &str) -> Option<ProviderKind> {
-    serde_json::from_value(Value::String(text.to_owned())).ok()
-}
-
 /// Parse a draft `args` field with the authoritative grammar and
 /// semantic rules: a JSON string array whose tokens are all nonempty
 /// without control characters. Empty text means no arguments.
@@ -476,7 +405,7 @@ fn valid_args(text: &str) -> Option<Vec<String>> {
 
 /// Parse a draft `command` field: a nonempty JSON string array whose
 /// tokens are all nonempty without control characters.
-fn valid_command(text: &str) -> Option<Vec<String>> {
+fn valid_command(text: &str) -> Option<CommandLine> {
     let tokens = crate::config::validation::string_array_from_text(text)?;
-    crate::config::validation::command_tokens_valid(&tokens).then_some(tokens)
+    crate::config::validation::command_tokens_valid(&tokens).then_some(CommandLine(tokens))
 }

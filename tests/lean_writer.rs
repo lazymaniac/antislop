@@ -5,7 +5,6 @@ use antislop::{
     lean::{Core, tasks::AgentSet},
 };
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
 use std::process::Command;
@@ -15,84 +14,11 @@ use std::time::{Duration, Instant};
 /// Orchestrator proposes one writing task; the worker writes hello.txt in its
 /// cwd; the reviewer approves. Every call logs its cwd and arguments.
 fn fake_clis(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
-    let log = dir.join("calls.jsonl");
-    let common = format!(
-        r#"#!/usr/bin/env python3
-import json, os, sys
-prompt = sys.argv[-1]
-with open({log:?}, "a") as f:
-    f.write(json.dumps({{"bin": sys.argv[0].rsplit("/", 1)[-1], "cwd": os.getcwd(), "args": sys.argv[1:]}}) + "\n")
-"#,
-        log = log.to_string_lossy()
-    );
-    let codex = dir.join("codex");
-    std::fs::write(
-        &codex,
-        common.clone()
-            + r#"
-plan = {"tasks": [{"id": "t1", "title": "Add greeting", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Create hello.txt",
-    "change_kind": "code", "kind": "implementation", "open_decisions": ["Choose greeting format"], "reviewer": {"summary": "file content"}}]}
-answer = "Plan.\n```plan\n" + json.dumps(plan) + "\n```" if "You are the planner" in prompt else "done"
-print(json.dumps({"type": "thread.started", "thread_id": "orch"}))
-print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": answer}}))
-print(json.dumps({"type": "turn.completed", "usage": {}}))
-"#,
-    )
-    .unwrap();
-    let agy = dir.join("agy");
-    std::fs::write(
-        &agy,
-        common
-            + r#"
-def cover(answer):
-    import re
-    ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
-    if "Provide `status`" not in prompt or not ids or "```verdict" not in answer:
-        return answer
-    head, body = answer.rsplit("```verdict", 1)
-    data = json.loads(body.split("```")[0])
-    data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}
-    return head + "```verdict\n" + json.dumps(data) + "\n```"
-REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "independent delivery auditor", "next plan:")
-if any(marker in prompt for marker in REVIEW):
-    session = "reviewer"
-    answer = "```verdict\n{\"approved\": true, \"findings\": []}\n```"
-elif "independent Code Reviewer" in prompt:
-    session = "code-review"
-    answer = "```verdict\n" + json.dumps({"approved": False, "findings": [
-        {"severity": "medium", "issue": "greeting lacks a name", "where": "hello.txt:1"}]}) + "\n```"
-elif "independent Task Reviewer" in prompt:
-    session = "reviewer"
-    answer = "```verdict\n" + json.dumps({"approved": "git diff" in prompt, "findings": []}) + "\n```"
-elif any("Task id: " + g in prompt for g in ("code-quality", "review-testing", "security-performance-audit", "delivery")):
-    session = "gate-worker"
-    answer = "checks passed"
-else:
-    session = "worker"
-    with open("hello.txt", "w") as f:
-        f.write("from worker\n")
-    answer = "wrote hello.txt"
-answer = cover(answer)
-print(json.dumps({"event": "init", "conversation_id": session}))
-print(json.dumps({"event": "result", "result": {"conversation_id": session, "status": "SUCCESS", "response": answer, "usage": {}}}))
-"#,
-    )
-    .unwrap();
-    for script in [&codex, &agy] {
-        support::install_task_protocol(script);
-        support::install_task_options_protocol(script);
-        std::fs::set_permissions(script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
-        common::interactive(script);
-    }
-    (codex, agy)
+    fake_clis_answered(dir, r#""wrote hello.txt""#)
 }
 
 /// Simulate a concurrent edit in the session integration worktree.
-fn fake_clis_with_concurrent_edit(
-    dir: &Path,
-    _project: &Path,
-) -> (std::path::PathBuf, std::path::PathBuf) {
+fn fake_clis_with_concurrent_edit(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let (codex, agy) = fake_clis(dir);
     let script = std::fs::read_to_string(&agy).unwrap();
     let session_worktree = "session_worktree = next((os.linesep.join(block.splitlines()) for block in subprocess.check_output(['git', 'worktree', 'list', '--porcelain'], text=True).split(os.linesep * 2) if any(line.startswith('worktree ') and 'session-worktrees' in line for line in block.splitlines())), None)\nsession_dir = next((line.removeprefix('worktree ') for line in session_worktree.splitlines() if line.startswith('worktree ')), None) if session_worktree else None\n";
@@ -204,15 +130,11 @@ fn config_with(codex: &Path, agy: &Path, change: impl Fn(String) -> String) -> C
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "git {args:?}: {output:?}");
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    String::from_utf8(common::git_output(dir, &[&identity[..], args].concat()))
+        .unwrap()
+        .trim()
+        .to_owned()
 }
 
 fn project(dir: &Path) -> std::path::PathBuf {
@@ -347,13 +269,6 @@ fn wait_idle(core: &Core, conversation: &str) {
 
 static FAILURE_DIAGNOSTIC_ID: AtomicU64 = AtomicU64::new(0);
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
 // The harness sets ANTISLOP_TEST_RUNTIME_DIR to retain snapshots outside the
 // checkout and ANTISLOP_TEST_COMMAND to record the exact invocation. Without
 // the runtime variable, failed assertions still resume normally but are not persisted.
@@ -477,7 +392,7 @@ fn write_failure_diagnostics(
         .unwrap_or("non-string panic payload");
     let source_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lean_writer.rs");
     let (source_file_sha256, source_file_read_error) = match std::fs::read(&source_path) {
-        Ok(source) => (Some(sha256_hex(&source)), None),
+        Ok(source) => (Some(antislop::hash(&source)), None),
         Err(error) => (None, Some(error.to_string())),
     };
     let source_diff = Command::new("git")
@@ -486,7 +401,7 @@ fn write_failure_diagnostics(
         .args(["diff", "--binary", "HEAD", "--", "tests/lean_writer.rs"])
         .output();
     let (source_diff_sha256, source_diff_error) = match source_diff {
-        Ok(output) if output.status.success() => (Some(sha256_hex(&output.stdout)), None),
+        Ok(output) if output.status.success() => (Some(antislop::hash(&output.stdout)), None),
         Ok(output) => (
             None,
             Some(format!("git diff exited with {}", output.status)),
@@ -553,7 +468,7 @@ fn required_gates_join_plans_that_write() {
     let dir = tempfile::tempdir().unwrap();
     let project = project(dir.path());
     let (codex, agy) = fake_clis(dir.path());
-    let config = config_with(&codex, &agy, |text| text);
+    let config = config(&codex, &agy);
     let core = Core::open(&project.join(".antislop"), config).unwrap();
     let conversation = support::fixture_conversation(&core, &project).unwrap();
     core.send(&conversation.id, "add a greeting").unwrap();
@@ -637,7 +552,7 @@ fn the_default_pipeline_finishes_every_task_of_a_session() {
     // Read-only audits have no diff to inspect; this reviewer simply approves.
     let script = std::fs::read_to_string(&agy).unwrap();
     std::fs::write(&agy, script.replace("\"git diff\" in prompt", "True")).unwrap();
-    let config = config_with(&codex, &agy, |text| text);
+    let config = config(&codex, &agy);
     let core = Core::open(&project.join(".antislop"), config).unwrap();
     let conversation = run_plan_with_agents(&core, &project, AgentSet::default());
 
@@ -868,7 +783,7 @@ fn writer_failure_diagnostics_survive_fixture_cleanup_and_preserve_panics() {
         })
         .collect();
     let source_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lean_writer.rs");
-    let expected_source_hash = sha256_hex(&std::fs::read(&source_path).unwrap());
+    let expected_source_hash = antislop::hash(std::fs::read(&source_path).unwrap());
     let expected_source_diff = Command::new("git")
         .args(["-C"])
         .arg(env!("CARGO_MANIFEST_DIR"))
@@ -876,7 +791,7 @@ fn writer_failure_diagnostics_survive_fixture_cleanup_and_preserve_panics() {
         .output()
         .unwrap();
     assert!(expected_source_diff.status.success());
-    let expected_diff_hash = sha256_hex(&expected_source_diff.stdout);
+    let expected_diff_hash = antislop::hash(&expected_source_diff.stdout);
     for snapshot in &snapshots {
         assert_eq!(snapshot["source_file_sha256"], expected_source_hash);
         assert_eq!(snapshot["source_diff_sha256"], expected_diff_hash);
@@ -1188,7 +1103,7 @@ fn an_approved_writer_lands_in_the_project_without_a_commit() {
 fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() {
     let dir = tempfile::tempdir().unwrap();
     let project = project(dir.path());
-    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
+    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path());
     let script = std::fs::read_to_string(&agy).unwrap().replace(
         "answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"",
         "with open(\"hello.txt\", \"w\") as repaired:\n        repaired.write(\"user draft\\nfrom worker\\n\")\n    answer = \"Preserved the user draft and added the worker greeting.\"",
@@ -1265,7 +1180,7 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
 fn a_rejected_conflict_repair_stays_off_the_session_branch_until_reworked_and_approved() {
     let dir = tempfile::tempdir().unwrap();
     let project = project(dir.path());
-    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
+    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path());
     let planner = std::fs::read_to_string(&codex).unwrap().replace(
         r#"plan = {"tasks": [{"id": "t1", "title": "Add greeting", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Create hello.txt",
     "change_kind": "code", "kind": "implementation", "open_decisions": ["Choose greeting format"], "reviewer": {"summary": "file content"}}]}"#,
@@ -1378,7 +1293,7 @@ fn a_writer_integrates_over_the_local_changes_it_started_with() {
 fn resuming_preserves_an_unanswered_choice_after_conflicting_edits_are_removed() {
     let dir = tempfile::tempdir().unwrap();
     let project = project(dir.path());
-    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
+    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path());
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
     let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
@@ -1849,7 +1764,7 @@ fn a_writer_that_changes_nothing_reports_no_changes() {
 fn protected_user_edits_leave_their_file_and_the_reason_on_the_card() {
     let dir = tempfile::tempdir().unwrap();
     let project = project(dir.path());
-    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
+    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path());
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
     let (conversation, session) = run_plan_keeping_checkout(&core, &project);
 
@@ -2090,7 +2005,7 @@ fn separate_writer_tasks_keep_separate_branches_and_checkouts() {
 fn resuming_preserves_an_unanswered_choice_after_the_user_commits() {
     let dir = tempfile::tempdir().unwrap();
     let project = project(dir.path());
-    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
+    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path());
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
     let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
@@ -2176,7 +2091,7 @@ fn a_read_only_card_says_not_applicable_and_counts_only_real_obligations() {
 fn a_retry_invalidates_the_earlier_rounds_card_result() {
     let dir = tempfile::tempdir().unwrap();
     let project = project(dir.path());
-    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
+    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path());
     // A new round starts a fresh reviewer session. Coverage follow-ups within
     // that round also need reviewer answers from the stub.
     let script = std::fs::read_to_string(&agy).unwrap().replace(
@@ -2262,7 +2177,7 @@ fn a_retry_invalidates_the_earlier_rounds_card_result() {
 fn keeping_the_branch_by_recovery_reports_the_branch_on_the_card() {
     let dir = tempfile::tempdir().unwrap();
     let project = project(dir.path());
-    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
+    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path());
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
     let (conversation, session) = run_plan_keeping_checkout(&core, &project);
     let task = original_tasks(&core, &conversation)[0].clone();
@@ -2300,7 +2215,7 @@ fn keeping_the_branch_by_recovery_reports_the_branch_on_the_card() {
 fn cancelling_a_dependency_cannot_discard_the_dependent_task() {
     let dir = tempfile::tempdir().unwrap();
     let project = project(dir.path());
-    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
+    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path());
     // The plan now has a second task waiting on the first.
     let script = std::fs::read_to_string(&codex).unwrap().replace(
         r#""reviewer": {"summary": "file content"}}]}"#,
@@ -2409,7 +2324,7 @@ fn an_honest_ellipsis_is_not_reported_as_a_cut() {
 fn integration_repair_delivers_options_and_refuses_a_silent_variant_switch() {
     let dir = tempfile::tempdir().unwrap();
     let project = project(dir.path());
-    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
+    let (codex, agy) = fake_clis_with_concurrent_edit(dir.path());
     // Without the binding and dependency data the simulated repair silently
     // chooses an unrelated alternative. With them it reports the conflict as
     // an explicit question instead of silently changing the selected variant.

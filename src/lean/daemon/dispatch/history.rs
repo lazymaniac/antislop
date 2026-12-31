@@ -188,11 +188,8 @@ fn session_action(
 ) -> Result<Value> {
     let core = context.core;
     context.check_conversation(conversation)?;
-    let completed: bool = core.store.db().query_row(
-                "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed' AND json_extract(payload,'$.cleanup_complete')=1)",
-                [conversation],
-                |row| row.get(0),
-            )?;
+    let completed: bool = core.store.db().query_value("SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed' AND json_extract(payload,'$.cleanup_complete')=1)",
+                [conversation])?;
     require(completed, "session actions require a completed session")?;
     let message = core
         .store

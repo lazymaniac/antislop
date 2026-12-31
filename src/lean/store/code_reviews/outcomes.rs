@@ -100,8 +100,7 @@ impl Store {
             word(Left)?,
             prompts::FIX_CANCELLED
         ];
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             &format!(
                 "SELECT DISTINCT x.conversation_id,x.started FROM code_review_fixes x
                  JOIN code_review_findings f ON f.id=x.finding
@@ -157,13 +156,12 @@ impl Store {
     /// Whether the last report of a plan says it reached its goal: it takes
     /// no final audit, or the audit approved it.
     pub(in crate::lean) fn plan_reached_goal(&self, plan: &str) -> Result<bool> {
-        let passed = self.db().query_row(
+        let passed = self.db().query_value(
             "SELECT json_extract(r.payload,'$.audit') IS NULL
                OR IFNULL(json_extract(a.payload,'$.approved'),0)
              FROM events r LEFT JOIN events a ON a.seq=json_extract(r.payload,'$.audit')
              WHERE r.plan_id=?1 AND r.kind='plan_report_published' ORDER BY r.seq DESC LIMIT 1",
             [plan],
-            |row| row.get(0),
         );
         Ok(passed.optional()?.unwrap_or(false))
     }
@@ -179,10 +177,9 @@ pub(in crate::lean::store) fn release_deleted_fixes(
     let Some(review) = released else {
         return Ok(None);
     };
-    let stays: bool = tx.query_row(
+    let stays: bool = tx.query_value(
         "SELECT conversation_id<>?2 FROM code_reviews WHERE id=?1",
         [&review, session],
-        |row| row.get(0),
     )?;
     Ok(stays.then_some(review))
 }
@@ -192,10 +189,9 @@ type Own<'a> = (&'a str, Option<i64>);
 
 fn advance(tx: &Transaction<'_>, own: Own<'_>, step: FixStep) -> Result<Option<String>> {
     let fixed: Option<String> = tx
-        .query_row(
+        .query_value(
             "SELECT review FROM code_review_fixes WHERE conversation_id=?1 LIMIT 1",
             [own.0],
-            |row| row.get(0),
         )
         .optional()?;
     let Some(review) = fixed else {

@@ -100,7 +100,7 @@ impl Core {
                 )
             })
             .collect::<Vec<_>>();
-        let detail:Option<(String,String,i64,String)>=self.store.db().query_row("SELECT t.conversation_id,s.task_id,x.generation,t.status FROM turns t JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id WHERE t.id=?1",[requested],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().ok().flatten();
+        let detail:Option<(String,String,i64,String)>=self.store.db().query_row("SELECT t.conversation_id,s.task_id,x.generation,t.status FROM turns t JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id WHERE t.id=?1",[requested],|r| r.try_into()).optional().ok().flatten();
         let reason = match detail {
             Some((owner, task, _, _))
                 if owner == conversation
@@ -137,16 +137,12 @@ impl Core {
         let available = db
             .prepare("SELECT e.id,e.label FROM agent_evidence e JOIN turns t ON t.id=e.turn_id WHERE t.conversation_id=?1 ORDER BY t.started_ms DESC,e.rowid DESC")
             .and_then(|mut q| {
-                q.query_map([conversation], |r| Ok((r.get(0)?, r.get(1)?)))?
+                q.query_map([conversation], |r| r.try_into())?
                     .collect::<std::result::Result<Vec<_>, _>>()
             })
             .unwrap_or_default();
-        let report_reference = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM agent_results r JOIN turns t ON t.id=r.turn_id WHERE r.turn_id=?1 AND t.conversation_id=?2)",
-                rusqlite::params![requested, conversation],
-                |r| r.get::<_, bool>(0),
-            )
+        let report_reference = db.query_value::<bool>("SELECT EXISTS(SELECT 1 FROM agent_results r JOIN turns t ON t.id=r.turn_id WHERE r.turn_id=?1 AND t.conversation_id=?2)",
+                rusqlite::params![requested, conversation])
             .unwrap_or(false);
         reference_error(
             "evidence",

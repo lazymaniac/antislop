@@ -4,7 +4,9 @@
 //! hears the answer back through one channel only: the result tools of the
 //! session's MCP gateway (`mcp.rs`).
 use super::terminal::{self, State};
-use super::{COMMENT_ORCHESTRATOR, Core, ORCHESTRATOR, PLANNER, agent, launch, mcp, store};
+use super::{
+    COMMENT_ORCHESTRATOR, Core, ORCHESTRATOR, PLANNER, QueryExt, agent, launch, mcp, store,
+};
 use crate::lean::prompts;
 use crate::{Error, Result, invalid, require};
 use rusqlite::OptionalExtension;
@@ -271,12 +273,7 @@ fn turn_scope(core: &Core, turn: &str) -> Result<Option<(String, u32)>> {
         .query_row(
             "SELECT task_id,round FROM turn_scopes WHERE turn_id=?1",
             [turn],
-            |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, Option<u32>>(1)?,
-                ))
-            },
+            |row| <(Option<String>, Option<u32>)>::try_from(row),
         )
         .optional()?;
     Ok(row.and_then(|(task, round)| task.zip(round)))
@@ -288,19 +285,11 @@ pub(crate) fn recover(store: &store::Store, state: &Path) -> Result<()> {
         "CREATE TABLE IF NOT EXISTS native_processes(
         pid INTEGER PRIMARY KEY,started_ms INTEGER NOT NULL,provider TEXT NOT NULL)",
     )?;
-    let rows = {
-        let db = store.db();
-        let mut query = db.prepare("SELECT pid,started_ms,provider FROM native_processes")?;
-        query
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, u32>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?
-    };
+    let rows = store.db().query_rows(
+        "SELECT pid,started_ms,provider FROM native_processes",
+        [],
+        |row| <(u32, i64, String)>::try_from(row),
+    )?;
     for (pid, started, provider) in rows {
         // Pi may be a fork/wait or exec wrapper. Its runtime ownership marker
         // below is authoritative; a command substring such as "pi" is not.

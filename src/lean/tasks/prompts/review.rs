@@ -374,7 +374,7 @@ mod tests {
 
     #[test]
     fn reviewer_uses_retained_evidence_only_when_the_report_matches_the_reference() {
-        let (_dir, core, conversation) = crate::lean::agent_tools::tests::core();
+        let (_dir, core, conversation) = crate::lean::Core::example_session();
         let task = core.store.add_plan(&conversation, &[json!({
             "id":"writer", "title":"Writer", "goal":"Preserve drafts", "kind":"implementation",
             "change_kind":"code", "acceptance_criteria":[{"id":"C1","text":"Drafts survive switching"}],

@@ -17,7 +17,7 @@ pub use workflow::{InterviewReframingRecord, Workflow};
 pub(in crate::lean) use workflow::{Requirements, confirms_scope};
 
 use crate::{Error, Result};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Params, params, types::FromSql};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
@@ -46,26 +46,40 @@ pub(in crate::lean) mod runtime_moves;
 pub(in crate::lean) mod runtime_names;
 mod task_progress;
 
-/// Collect a bounded or explicitly materialized query. Streaming readers keep
+/// Shared reads for both connections and transactions. Streaming readers keep
 /// their statement so they can stop at a byte budget.
-pub(in crate::lean) fn query_rows<T>(
-    db: &Connection,
-    sql: &str,
-    values: impl rusqlite::Params,
-    decode: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
-) -> Result<Vec<T>> {
-    Ok(db
-        .prepare(sql)?
-        .query_map(values, decode)?
-        .collect::<rusqlite::Result<_>>()?)
+pub(in crate::lean) trait QueryExt {
+    /// Read the first column with the same missing-row behavior as `query_row`.
+    fn query_value<T: FromSql>(&self, sql: &str, values: impl Params) -> rusqlite::Result<T>;
+
+    fn query_rows<T>(
+        &self,
+        sql: &str,
+        values: impl Params,
+        decode: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    ) -> Result<Vec<T>>;
+
+    fn query_column<T: FromSql>(&self, sql: &str, values: impl Params) -> Result<Vec<T>> {
+        self.query_rows(sql, values, |row| row.get(0))
+    }
 }
 
-pub(in crate::lean) fn query_column<T: rusqlite::types::FromSql>(
-    db: &Connection,
-    sql: &str,
-    values: impl rusqlite::Params,
-) -> Result<Vec<T>> {
-    query_rows(db, sql, values, |row| row.get(0))
+impl QueryExt for Connection {
+    fn query_value<T: FromSql>(&self, sql: &str, values: impl Params) -> rusqlite::Result<T> {
+        self.query_row(sql, values, |row| row.get(0))
+    }
+
+    fn query_rows<T>(
+        &self,
+        sql: &str,
+        values: impl Params,
+        decode: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    ) -> Result<Vec<T>> {
+        Ok(self
+            .prepare(sql)?
+            .query_map(values, decode)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
 }
 
 pub struct Store {

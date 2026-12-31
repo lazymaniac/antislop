@@ -235,18 +235,9 @@ impl CommitPurpose {
     }
 }
 
-/// Return the fixed English subject for an application-owned commit purpose.
-pub(super) fn commit_subject(purpose: CommitPurpose) -> &'static str {
-    purpose.subject()
-}
-
 /// Whether `subject` is one of the runtime's own fixed commit subjects.
 fn is_runtime_subject(subject: &str) -> bool {
     use CommitPurpose::*;
-    #[cfg(test)]
-    if subject == TestFixture.subject() {
-        return true;
-    }
     [
         TaskResult,
         Checkpoint,
@@ -261,6 +252,8 @@ fn is_runtime_subject(subject: &str) -> bool {
         SourceInputSnapshot,
         FinalAuditSnapshot,
         ReviewSnapshot,
+        #[cfg(test)]
+        TestFixture,
     ]
     .iter()
     .any(|purpose| purpose.subject() == subject)
@@ -378,7 +371,7 @@ mod tests {
             "chore: record task result"
         );
         assert_eq!(
-            commit_subject(CommitPurpose::TaskResult),
+            CommitPurpose::TaskResult.subject(),
             "chore: record task result"
         );
         let snapshot = snapshot(path, CommitPurpose::TestFixture).unwrap();

@@ -59,7 +59,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::thread;
 use store::{
-    Comment, Conversation, Mail, Message, PlanHistory, PlansPage, Store, Task, TurnStatus,
+    Comment, Conversation, Mail, Message, PlanHistory, PlansPage, QueryExt, Store, Task, TurnStatus,
 };
 use tasks::{Outcome, TaskContract, Verdict, status};
 

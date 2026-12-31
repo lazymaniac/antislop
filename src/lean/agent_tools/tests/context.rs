@@ -540,7 +540,7 @@ fn workers_receive_task_contracts_without_planning_report_references() {
 
 #[test]
 fn planning_input_preflight_rejects_an_unavailable_exact_reference() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let retained = super::super::planning::prepared(&core, &conversation);
     let mut contract: TaskContract = serde_json::from_value(json!({
         "id":"consumer","title":"Consumer","goal":"Use retained findings","kind":"analysis","change_kind":"none",
@@ -613,12 +613,8 @@ fn rejected_audit_reference_is_defaulted_for_finish_turn_and_request_replan() {
     .unwrap();
     let recorded: String = core
         .store
-        .db()
-        .query_row(
-            "SELECT json_extract(payload,'$.audit_ref') FROM events WHERE conversation_id=?1 AND kind='plan_remediation_requested' ORDER BY seq DESC LIMIT 1",
-            [&conversation],
-            |row| row.get(0),
-        )
+        .db().query_value("SELECT json_extract(payload,'$.audit_ref') FROM events WHERE conversation_id=?1 AND kind='plan_remediation_requested' ORDER BY seq DESC LIMIT 1",
+            [&conversation])
         .unwrap();
     assert_eq!(recorded, format!("audit:{audit}"));
 

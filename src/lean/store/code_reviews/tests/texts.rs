@@ -293,10 +293,6 @@ fn a_review_stored_with_a_file_per_text_reads_as_before() {
     let summary = fixture.store.content.read_plain(&text).unwrap();
     assert_eq!(summary, format!("summary {AWKWARD}"));
     let version = "PRAGMA user_version";
-    let version: u32 = fixture
-        .store
-        .db()
-        .query_row(version, [], |row| row.get(0))
-        .unwrap();
+    let version: u32 = fixture.store.db().query_value(version, []).unwrap();
     assert_eq!(version, 17);
 }

@@ -70,21 +70,19 @@ impl SessionInfo {
 impl Store {
     /// Plans with durable task mail that still needs a successful recipient turn.
     pub fn pending_mail_plans(&self) -> Result<Vec<(String, String)>> {
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             "SELECT DISTINCT t.conversation_id,t.plan_id FROM tasks t JOIN mail m
              ON m.conversation_id=t.conversation_id
              AND m.recipient IN ('worker:' || t.id, 'reviewer:' || t.id, 'code-review:' || t.id)
              WHERE m.delivered_turn IS NULL",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
     }
 
     /// All mail in the conversation with queue and delivery states, oldest first.
     pub fn mail(&self, conversation: &str) -> Result<Vec<Mail>> {
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             "SELECT id,sender,recipient,kind,text,created_ms,delivered_turn,delivered_ms FROM mail
              WHERE conversation_id=?1 ORDER BY id",
             [conversation],
@@ -111,8 +109,7 @@ impl Store {
     pub fn sessions(&self, conversation: &str) -> Result<Vec<SessionInfo>> {
         self.conversation(conversation)?;
         let db = self.db();
-        let mut sessions = query_rows(
-            &db,
+        let mut sessions = db.query_rows(
             &format!(
                 "{} WHERE conversation_id=?1 ORDER BY started_ms ASC, sort_rowid ASC",
                 SessionInfo::SELECT
@@ -126,12 +123,8 @@ impl Store {
 
     pub fn latest_event_seq(&self, conversation: &str) -> Result<u64> {
         let db = self.db();
-        let seq: Option<i64> = db
-            .query_row(
-                "SELECT seq FROM events WHERE (conversation_id=?1 OR conversation_id IS NULL) ORDER BY seq DESC LIMIT 1",
-                [conversation],
-                |row| row.get(0),
-            )
+        let seq: Option<i64> = db.query_value("SELECT seq FROM events WHERE (conversation_id=?1 OR conversation_id IS NULL) ORDER BY seq DESC LIMIT 1",
+                [conversation])
             .optional()?;
         Ok(seq.unwrap_or(0) as u64)
     }
@@ -348,9 +341,7 @@ pub(in crate::lean::store) fn deliver_mail_tx(
         )?;
     }
     let recipient: Option<String> = tx
-        .query_row("SELECT role FROM turns WHERE id=?1", [turn], |row| {
-            row.get(0)
-        })
+        .query_value("SELECT role FROM turns WHERE id=?1", [turn])
         .optional()?;
     tx.execute(
         "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,(SELECT plan_id FROM turns WHERE id=?2),'mail_delivered',?3,CAST(unixepoch('subsec')*1000 AS INTEGER))",

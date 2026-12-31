@@ -28,34 +28,6 @@ struct RevisionRegistration<'a> {
     fresh: bool,
 }
 
-impl<'a> RevisionRegistration<'a> {
-    fn fresh(
-        graph_guard: std::sync::MutexGuard<'a, ()>,
-        lifecycle_guard: std::sync::MutexGuard<'a, ()>,
-        request: String,
-    ) -> Self {
-        Self {
-            _graph_guard: graph_guard,
-            _lifecycle_guard: lifecycle_guard,
-            request,
-            fresh: true,
-        }
-    }
-
-    fn existing(
-        graph_guard: std::sync::MutexGuard<'a, ()>,
-        lifecycle_guard: std::sync::MutexGuard<'a, ()>,
-        request: String,
-    ) -> Self {
-        Self {
-            _graph_guard: graph_guard,
-            _lifecycle_guard: lifecycle_guard,
-            request,
-            fresh: false,
-        }
-    }
-}
-
 impl Core {
     pub(in crate::lean) fn submit_revision(
         self: &Arc<Self>,
@@ -324,18 +296,12 @@ impl Core {
                     .resume_interrupted_revision_job(conversation, request_key, revision)?
             }
         };
-        if !fresh {
-            return Ok(RevisionRegistration::existing(
-                graph_guard,
-                lifecycle_guard,
-                request,
-            ));
-        }
-        Ok(RevisionRegistration::fresh(
-            graph_guard,
-            lifecycle_guard,
+        Ok(RevisionRegistration {
+            _graph_guard: graph_guard,
+            _lifecycle_guard: lifecycle_guard,
             request,
-        ))
+            fresh,
+        })
     }
 
     fn spawn_revision_worker(
@@ -654,10 +620,6 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    fn contract(writes: bool, _paths: &[&str]) -> TaskContract {
-        serde_json::from_value(json!({"id":"local","title":"Local","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Inspect local behavior","change_kind": if writes { "code" } else { "none" }, "kind":"implementation","reviewer":{"summary": "Check local behavior"}})).unwrap()
-    }
-
     #[test]
     fn delayed_revision_registration_cannot_start_after_deletion() {
         let directory = tempfile::tempdir().unwrap();
@@ -703,10 +665,9 @@ mod tests {
         let durable_jobs: i64 = core
             .store
             .db()
-            .query_row(
+            .query_value(
                 "SELECT count(*) FROM plan_revision_jobs WHERE conversation_id=?1",
                 [&session.id],
-                |row| row.get(0),
             )
             .unwrap();
         assert_eq!(durable_jobs, 0);
@@ -716,10 +677,7 @@ mod tests {
     fn rewording_an_approved_task_keeps_its_result_and_its_dependents() {
         let dir = tempfile::tempdir().unwrap();
         let store = crate::lean::store::Store::open(&dir.path().join("core.db")).unwrap();
-        let conversation = store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = store.test_conversation(dir.path()).id;
         let mut baseline = store
             .add_plan(
                 &conversation,
@@ -767,10 +725,7 @@ mod tests {
     fn changing_an_omitted_owner_contract_field_requires_a_fresh_options_selection() {
         let directory = tempfile::tempdir().unwrap();
         let store = crate::lean::store::Store::open(&directory.path().join("core.db")).unwrap();
-        let conversation = store
-            .create_conversation(directory.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = store.test_conversation(directory.path()).id;
         let owner: TaskContract = serde_json::from_value(json!({
             "id":"writer", "title":"Writer", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Implement selected behavior",
             "change_kind":"code", "kind":"implementation", "outputs":["old.txt"]
@@ -829,11 +784,7 @@ mod tests {
         let config = Config::example();
 
         let core = Core::open(&directory.path().join("state"), config).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(directory.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(directory.path()).id;
 
         let producer = |id: &str| -> TaskContract {
             serde_json::from_value(json!({
@@ -1203,10 +1154,7 @@ mod tests {
     fn plan_revision_merge_keeps_options_off_automatically_added_gates() {
         let directory = tempfile::tempdir().unwrap();
         let store = crate::lean::store::Store::open(&directory.path().join("core.db")).unwrap();
-        let conversation = store
-            .create_conversation(directory.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = store.test_conversation(directory.path()).id;
         let owner: TaskContract = serde_json::from_value(json!({
             "id":"writer", "title":"Writer", "goal":"Implement the requested behavior",
             "change_kind":"code", "kind":"implementation",
@@ -1262,11 +1210,7 @@ mod tests {
         let config = Config::example();
 
         let core = Core::open(&dir.path().join("state"), config.clone()).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(dir.path()).id;
 
         let code_task = |id: &str, depends_on: &[&str]| -> TaskContract {
             serde_json::from_value(json!({
@@ -1425,19 +1369,17 @@ mod tests {
 
     #[test]
     fn preparation_failure_releases_the_durable_revision_slot() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (_dir, core, conversation) = Core::example_session();
+        let contract: TaskContract = serde_json::from_value(json!({
+            "id": "local", "title": "Local", "goal": "Inspect local behavior",
+            "change_kind": "code", "kind": "implementation",
+            "acceptance_criteria": [{"id":"C1","text":"The task goal is verified"}],
+            "reviewer": {"summary": "Check local behavior"},
+        }))
+        .unwrap();
         let tasks = core
             .store
-            .add_plan(
-                &conversation,
-                &[serde_json::to_value(contract(true, &[])).unwrap()],
-            )
+            .add_plan(&conversation, &[serde_json::to_value(contract).unwrap()])
             .unwrap();
         let plan = &tasks[0].plan_id;
         core.store
@@ -1454,7 +1396,7 @@ mod tests {
                 .submit_revision(&conversation, key, revision.clone(), &[], false)
                 .unwrap_err();
             assert!(error.to_string().contains("plan has no scope"), "{error}");
-            let (state,reason):(String,String)=core.store.db().query_row("SELECT status,error FROM plan_revision_jobs WHERE conversation_id=?1 AND request_key=?2",rusqlite::params![conversation,key],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+            let (state,reason):(String,String)=core.store.db().query_row("SELECT status,error FROM plan_revision_jobs WHERE conversation_id=?1 AND request_key=?2",rusqlite::params![conversation,key],|r| r.try_into()).unwrap();
             assert_eq!(state, "rejected");
             assert!(reason.contains("plan has no scope"));
         }
@@ -1463,13 +1405,7 @@ mod tests {
 
     #[test]
     fn user_fast_path_revision_applies_immediately_and_warns_on_uncovered_criteria() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (_dir, core, conversation) = Core::example_session();
         let tasks = core
             .store
             .add_plan(
@@ -1517,11 +1453,7 @@ mod tests {
             profile.binary = Some("/bin/sh".into());
         }
         let core = Core::open(&dir.path().join("state"), config).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(dir.path()).id;
 
         let reply = core
             .submit_addressed(&conversation, "/direct Fix typo in README", None)
@@ -1549,13 +1481,7 @@ mod tests {
 
     #[test]
     fn user_can_remove_any_task_including_generated_gates_and_options_during_plan_review() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (_dir, core, conversation) = Core::example_session();
         let writer1: TaskContract = serde_json::from_value(json!({
             "id": "t1",
             "title": "Task 1",

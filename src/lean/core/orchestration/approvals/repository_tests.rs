@@ -14,7 +14,7 @@ const REPOSITORY_SUBFOLDER: &str = include_str!(
 /// Settles the dialog for an agent working in `opened`, which only the user
 /// can then answer.
 fn assert_user_decides(fixture: &str, opened: &str, mode: &str, single_agent: bool, role: &str) {
-    let (_directory, core, conversation) = setup();
+    let (_directory, core, conversation) = Core::example_session();
     let mut config = (*core.config_snapshot()).clone();
     config.policy.single_agent = single_agent;
     core.replace_config(config);
@@ -55,7 +55,7 @@ fn an_agent_in_the_opened_folder_leaves_repository_trust_to_the_user() {
 
 #[test]
 fn repository_trust_in_autonomous_mode_goes_to_the_orchestrator_like_other_folders() {
-    let (_directory, core, conversation) = setup();
+    let (_directory, core, conversation) = Core::example_session();
     assert!(core.activity.start_orchestrator(&conversation).is_some());
     core.set_approval_mode(&conversation, "autonomous").unwrap();
     let mut seat = seat(&core, &conversation, "worker:t1");
@@ -72,7 +72,7 @@ fn repository_trust_in_autonomous_mode_goes_to_the_orchestrator_like_other_folde
 
 #[test]
 fn repository_trust_compares_only_the_main_folder_with_the_agents_directories() {
-    let (_directory, core, conversation) = setup();
+    let (_directory, core, conversation) = Core::example_session();
     let mut seat = seat(&core, &conversation, "worker:t1");
     seat.directories = vec![PathBuf::from("/private/tmp/claude358/main")];
     for fixture in [REPOSITORY, REPOSITORY_SUBFOLDER] {

@@ -11,7 +11,7 @@ mod paging;
 #[path = "code_review/preview.rs"]
 mod preview;
 
-use super::{DaemonGuard, common, fake_agy, fake_codex, write_config};
+use super::{common, fake_agy, fake_codex, write_config};
 use crate::common::git_output as git;
 use serde_json::{Value, json};
 use std::fs;
@@ -22,7 +22,7 @@ const SPACED_LINES: usize = 600;
 
 /// A repository with many size findings and a daemon that serves it.
 struct Screen {
-    daemon: Option<DaemonGuard>,
+    daemon: Option<common::Daemon>,
     project: PathBuf,
     config: PathBuf,
     state: PathBuf,
@@ -58,7 +58,7 @@ impl Screen {
         fs::write(&config, format!("{text}\n{commands}\n")).unwrap();
         let state = root.join("state");
         Self {
-            daemon: Some(DaemonGuard::start(&project, &config, &state)),
+            daemon: Some(common::Daemon::start(&project, &config, &state, None)),
             project,
             config,
             state,
@@ -70,7 +70,7 @@ impl Screen {
     fn restart(&mut self) {
         drop(self.daemon.take());
         fs::remove_file(self.state.join("stopped")).unwrap();
-        let daemon = DaemonGuard::start(&self.project, &self.config, &self.state);
+        let daemon = common::Daemon::start(&self.project, &self.config, &self.state, None);
         self.daemon = Some(daemon);
     }
 

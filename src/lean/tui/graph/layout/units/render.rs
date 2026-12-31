@@ -1,11 +1,8 @@
-use super::build::shown_members;
 use super::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 mod link_render;
-pub(in crate::lean::tui::graph::layout::units) use link_render::{
-    Wiring, entry_columns, push_links,
-};
+pub(super) use link_render::{entry_columns, push_links};
 
 pub(super) fn push_admin(builder: &mut Builder<'_>, rows: &[Vec<&str>], tops: &[u16], width: u16) {
     let mut shown = HashMap::<&str, (u16, u16, u16)>::new();
@@ -44,8 +41,7 @@ pub(super) fn push_admin(builder: &mut Builder<'_>, rows: &[Vec<&str>], tops: &[
     }
 }
 
-/// The unit's frame and cards, and the arrows between the cards: from the
-/// options to the worker, from the worker to its reviewer.
+/// The frame and the card share the bounds measured for this task.
 pub(super) fn push_unit(builder: &mut Builder<'_>, unit: &Unit, spot: &Placed, top: u16) {
     let task = &builder.view.tasks[unit.task];
     let group = format!("task:{}", task.id);
@@ -58,89 +54,32 @@ pub(super) fn push_unit(builder: &mut Builder<'_>, unit: &Unit, spot: &Placed, t
         height: spot.height,
         visible: true,
     });
-    push_cards(builder, unit, spot, top, &group);
-}
-
-fn push_cards(builder: &mut Builder<'_>, unit: &Unit, spot: &Placed, top: u16, group: &str) {
-    let shown = shown_members(builder, unit);
-    let single_expanded = super::shares_expanded_frame(builder, unit);
-    let y = if single_expanded { top } else { top + FRAME_Y };
-    let mut previous: Option<(String, u16)> = None;
-    let mut offset = 0;
-    for (key, folded) in &shown {
-        let x = spot.x + if single_expanded { 0 } else { FRAME_X + offset };
-        let height = spot.height - if single_expanded { 0 } else { 2 * FRAME_Y };
-        let card = Rect::new(x, y, builder.size.width(key, false), height);
-        push_card(builder, key, *folded, card, group, &mut previous);
-        offset += builder.size.width(key, false) + CARD_GAP;
-    }
-}
-
-fn push_card(
-    builder: &mut Builder<'_>,
-    key: &str,
-    folded: bool,
-    card: Rect,
-    group: &str,
-    previous: &mut Option<(String, u16)>,
-) {
-    push_internal_edge(builder, key, card.x, card.y, previous);
     builder.graph.nodes.push(Node {
-        key: key.to_owned(),
-        x: card.x,
-        y: card.y,
-        width: card.width,
-        height: card.height,
+        key: unit.card.clone(),
+        x: spot.x,
+        y: top,
+        width: spot.width,
+        height: spot.height,
         visible: true,
-        group: Some(group.to_owned()),
-        collapsed: folded,
-    });
-    *previous = Some((key.to_owned(), card.right()));
-}
-
-fn push_internal_edge(
-    builder: &mut Builder<'_>,
-    key: &str,
-    x: u16,
-    y: u16,
-    previous: &mut Option<(String, u16)>,
-) {
-    let Some((from, right)) = previous.take() else {
-        return;
-    };
-    let kind = if key.starts_with("reviewer:") {
-        Kind::Reviews
-    } else {
-        Kind::Depends
-    };
-    builder.graph.edges.push(Edge {
-        from,
-        to: key.to_owned(),
-        kind,
-        label: None,
-        path: Some(vec![(right, y + 1), (x - 1, y + 1)]),
+        group: Some(group),
+        collapsed: unit.folded,
     });
 }
 
 /// Units the scope leaves out keep their cards, hidden, so a selection on
 /// them can be told apart from one that no longer exists.
-pub(super) fn push_hidden(builder: &mut Builder<'_>, units: &[Unit], placed: &[Placed]) {
-    let shown: HashSet<usize> = placed.iter().map(|spot| spot.unit).collect();
-    for (number, unit) in units.iter().enumerate() {
-        if shown.contains(&number) {
-            continue;
-        }
+pub(super) fn push_hidden(builder: &mut Builder<'_>, units: &[Unit]) {
+    for unit in units.iter().filter(|unit| !unit.visible) {
         let group = format!("task:{}", builder.view.tasks[unit.task].id);
-        let key = format!("worker:{}", builder.view.tasks[unit.task].id);
         builder.graph.nodes.push(Node {
-            key: key.clone(),
+            key: unit.card.clone(),
             x: 0,
             y: 0,
-            width: builder.size.width(&key, false),
+            width: builder.size.width(&unit.card, false),
             height: builder.size.h,
             visible: false,
             group: Some(group),
-            collapsed: unit.folded.first().copied().unwrap_or(false),
+            collapsed: unit.folded,
         });
     }
 }

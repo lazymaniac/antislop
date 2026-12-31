@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn first_plan_with_an_attachment_keeps_the_confirmed_scope() {
-        let (_dir, core, conversation) = crate::lean::agent_tools::tests::core();
+        let (_dir, core, conversation) = Core::example_session();
         let source = core
             .store
             .register_source(&conversation, "Attached source body")
@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn a_turn_bound_to_the_accepted_plan_gets_its_scope() {
-        let (_dir, core, conversation) = crate::lean::agent_tools::tests::core();
+        let (_dir, core, conversation) = Core::example_session();
         let spec = json!({"id":"inspect", "title":"Inspect", "goal":"Check", "kind":"analysis",
             "change_kind":"none", "acceptance_criteria":[{"id":"C1","text":"Check the behavior"}]});
         let add = |summary: &str| {

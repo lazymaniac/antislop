@@ -18,9 +18,9 @@ fn unit_skeleton(builder: &Builder<'_>) -> (Vec<Unit>, HashMap<usize, usize>) {
         else {
             continue;
         };
-        let members: Vec<_> = work.stages.iter().map(|stage| stage.id.0.clone()).collect();
+        let mut members = work.stages.iter().map(|stage| &stage.id.0);
         let mut tasks: Vec<_> = members
-            .iter()
+            .clone()
             .filter_map(|key| key.split_once(':'))
             .filter_map(|(_, id)| builder.index.get(id).copied())
             .collect();
@@ -32,10 +32,11 @@ fn unit_skeleton(builder: &Builder<'_>) -> (Vec<Unit>, HashMap<usize, usize>) {
         units.push(Unit {
             task,
             tasks,
-            members,
+            card: work.card.clone(),
             parents: Vec::new(),
-            visible: false,
-            folded: Vec::new(),
+            visible: members.clone().any(|key| builder.matches_query(key)),
+            expanded: members.any(|key| builder.size.expanded_key.as_ref() == Some(key)),
+            folded: folded(builder, task, &work.card),
         });
     }
     (units, unit_of)
@@ -54,26 +55,13 @@ fn populate_units(builder: &Builder<'_>, units: &mut [Unit], unit_of: &HashMap<u
         parents.sort_unstable();
         parents.dedup();
         unit.parents = parents;
-        unit.visible = member_keys(builder.view, unit)
-            .iter()
-            .any(|key| builder.matches_query(key));
-        unit.folded = unit
-            .members
-            .iter()
-            .map(|_| folded(builder, unit.task))
-            .collect();
     }
-}
-
-/// Exact runtime role addresses retained beneath this grouped card.
-pub(super) fn member_keys(_view: &View, unit: &Unit) -> Vec<String> {
-    unit.members.clone()
 }
 
 /// A finished task's cards are folded to their identity rows, and in the
 /// office the room of whoever rests is closed; toggling a card (`z`) flips
 /// that, unfolding a finished one or folding a running one.
-fn folded(builder: &Builder<'_>, index: usize) -> bool {
+fn folded(builder: &Builder<'_>, index: usize, card: &str) -> bool {
     let task = &builder.view.tasks[index];
     let toggled = builder.graph.collapsed.contains(&task.id)
         || builder
@@ -81,7 +69,7 @@ fn folded(builder: &Builder<'_>, index: usize) -> bool {
             .collapsed
             .contains(&format!("task:{}", task.id));
     if builder.graph.office {
-        return builder.is_closed(&format!("worker:{}", task.id), toggled);
+        return builder.is_closed(card, toggled);
     }
     let finished = matches!(
         task.status.as_str(),
@@ -90,13 +78,44 @@ fn folded(builder: &Builder<'_>, index: usize) -> bool {
     finished != toggled
 }
 
-/// Each unit's layer: one past its deepest parent, or the task's state
-/// when the graph groups by state. A cycle is cut where it closes.
-pub(super) fn layers(builder: &Builder<'_>, units: &[Unit]) -> Vec<u16> {
-    if builder.graph.grouping == GroupingMode::Status {
-        return status_layers(builder, units);
+/// Group visible units by state or dependency depth, then order each layer
+/// under its parents. Positions here are within a layer, before any wrapping,
+/// so a narrower layout can reuse the same order.
+pub(super) fn layers(builder: &Builder<'_>, units: &[Unit]) -> Vec<Vec<usize>> {
+    let depth = match builder.graph.grouping {
+        GroupingMode::Status => status_layers(builder, units),
+        GroupingMode::Dependency => dependency_layers(units),
+    };
+    let mut layers = BTreeMap::<u16, Vec<usize>>::new();
+    for (number, unit) in units.iter().enumerate() {
+        if unit.visible {
+            layers.entry(depth[number]).or_default().push(number);
+        }
     }
-    dependency_layers(units)
+    let mut positions = vec![None; units.len()];
+    let mut centers = vec![f64::MAX; units.len()];
+    for layer in layers.values_mut() {
+        for &number in layer.iter() {
+            if let Some(center) = parent_position(&units[number], &positions) {
+                centers[number] = center;
+            }
+        }
+        layer.sort_by(|&a, &b| centers[a].total_cmp(&centers[b]));
+        for (slot, &number) in layer.iter().enumerate() {
+            positions[number] = Some(slot);
+        }
+    }
+    layers.into_values().collect()
+}
+
+fn parent_position(unit: &Unit, positions: &[Option<usize>]) -> Option<f64> {
+    let mut total = 0.0;
+    let mut count = 0;
+    for slot in unit.parents.iter().filter_map(|&parent| positions[parent]) {
+        total += slot as f64;
+        count += 1;
+    }
+    (count > 0).then(|| total / f64::from(count))
 }
 
 fn status_layers(builder: &Builder<'_>, units: &[Unit]) -> Vec<u16> {
@@ -135,29 +154,43 @@ fn dependency_layers(units: &[Unit]) -> Vec<u16> {
     layer
 }
 
-/// The visible units row by row: layer after layer, each ordered under its
-/// parents, and wrapped where the viewport ends.
-pub(super) fn rows(builder: &Builder<'_>, units: &[Unit], layers: &[u16]) -> Vec<Vec<usize>> {
-    let mut by_layer = BTreeMap::<u16, Vec<usize>>::new();
-    for (number, _) in units.iter().enumerate().filter(|(_, unit)| unit.visible) {
-        by_layer.entry(layers[number]).or_default().push(number);
+/// Wrap each ordered layer within the space left by the lanes on both sides.
+pub(super) fn rows(
+    builder: &Builder<'_>,
+    units: &[Unit],
+    layers: &[Vec<usize>],
+    reserve: u16,
+) -> Vec<Vec<usize>> {
+    let limit = builder.viewport.map_or(u16::MAX, |(width, _)| {
+        width.saturating_sub((MARGIN + GAP_X).max(2 * reserve))
+    });
+    let mut rows = Vec::new();
+    for layer in layers {
+        let mut row = Vec::new();
+        let mut used = 0u16;
+        for &unit in layer {
+            let width = builder.size.width(&units[unit].card, false);
+            let next = used.saturating_add(GAP_X + width);
+            let full = match builder.size.across {
+                Some(rooms) => row.len() >= rooms,
+                None => next > limit,
+            };
+            if !row.is_empty() && full {
+                rows.push(std::mem::take(&mut row));
+            }
+            used = if row.is_empty() { width } else { next };
+            row.push(unit);
+        }
+        rows.push(row);
     }
-    let mut rows = ordered_rows(builder, units, by_layer);
-    isolate_expanded_unit(builder, units, &mut rows);
+    isolate_expanded_unit(units, &mut rows);
     rows
 }
 
 /// Give the unit containing the expanded card its own measured row. Its
 /// height can then grow without sharing a vertical band with other units.
-fn isolate_expanded_unit(builder: &Builder<'_>, units: &[Unit], rows: &mut Vec<Vec<usize>>) {
-    let Some(expanded) = builder.size.expanded_key.as_deref() else {
-        return;
-    };
-    let Some(unit) = units.iter().position(|unit| {
-        member_keys(builder.view, unit)
-            .iter()
-            .any(|key| key == expanded)
-    }) else {
+fn isolate_expanded_unit(units: &[Unit], rows: &mut Vec<Vec<usize>>) {
+    let Some(unit) = units.iter().position(|unit| unit.expanded) else {
         return;
     };
     let Some(row) = rows.iter().position(|row| row.contains(&unit)) else {
@@ -171,129 +204,12 @@ fn isolate_expanded_unit(builder: &Builder<'_>, units: &[Unit], rows: &mut Vec<V
     rows.insert(next_row, vec![unit]);
 }
 
-fn ordered_rows(
-    builder: &Builder<'_>,
-    units: &[Unit],
-    by_layer: BTreeMap<u16, Vec<usize>>,
-) -> Vec<Vec<usize>> {
-    let mut position = HashMap::<usize, f64>::new();
-    let mut rows = Vec::new();
-    for (_, layer) in by_layer {
-        append_layer_rows(builder, units, layer, &mut position, &mut rows);
-    }
-    rows
-}
-
-fn append_layer_rows(
-    builder: &Builder<'_>,
-    units: &[Unit],
-    mut layer: Vec<usize>,
-    position: &mut HashMap<usize, f64>,
-    rows: &mut Vec<Vec<usize>>,
-) {
-    sort_by_parent_position(units, &mut layer, position);
-    let limit = builder.viewport.map_or(u16::MAX, |(width, _)| {
-        let limit = width.saturating_sub(MARGIN + GAP_X);
-        if builder.lanes == 0 {
-            limit
-        } else {
-            limit.min(width.saturating_sub(2 * builder.lanes))
-        }
-    });
-    wrap_layer(builder, units, layer, limit, position, rows);
-}
-
-fn sort_by_parent_position(units: &[Unit], layer: &mut [usize], position: &HashMap<usize, f64>) {
-    let position_of = |unit: &usize| {
-        let known: Vec<f64> = units[*unit]
-            .parents
-            .iter()
-            .filter_map(|parent| position.get(parent).copied())
-            .collect();
-        if known.is_empty() {
-            f64::MAX
-        } else {
-            known.iter().sum::<f64>() / known.len() as f64
-        }
-    };
-    layer.sort_by(|a, b| position_of(a).total_cmp(&position_of(b)).then(a.cmp(b)));
-}
-
-fn wrap_layer(
-    builder: &Builder<'_>,
-    units: &[Unit],
-    layer: Vec<usize>,
-    limit: u16,
-    position: &mut HashMap<usize, f64>,
-    rows: &mut Vec<Vec<usize>>,
-) {
-    let mut row = Vec::new();
-    let mut used = 0u16;
-    for (slot, unit) in layer.into_iter().enumerate() {
-        position.insert(unit, slot as f64);
-        push_wrapped_unit(builder, units, unit, limit, &mut used, &mut row, rows);
-    }
-    if !row.is_empty() {
-        rows.push(row);
-    }
-}
-
-fn push_wrapped_unit(
-    builder: &Builder<'_>,
-    units: &[Unit],
-    unit: usize,
-    limit: u16,
-    used: &mut u16,
-    row: &mut Vec<usize>,
-    rows: &mut Vec<Vec<usize>>,
-) {
-    let width = unit_width(builder, &units[unit]);
-    let full = match builder.size.across {
-        Some(rooms) => row.len() >= rooms,
-        None => used.saturating_add(GAP_X + width) > limit,
-    };
-    if !row.is_empty() && full {
-        rows.push(std::mem::take(row));
-        *used = 0;
-    }
-    *used = if row.is_empty() {
-        width
+fn card_height(builder: &Builder<'_>, unit: &Unit, width: u16) -> u16 {
+    if builder.size.expanded_key.as_ref() == Some(&unit.card) {
+        let height = builder.size.expanded_h;
+        card_content::height(builder.view, &unit.card, width, height, false).max(height)
     } else {
-        used.saturating_add(GAP_X + width)
-    };
-    row.push(unit);
-}
-
-/// The unit's cards the layout places, each with whether it is folded: all
-/// of them, or only the expanded one, which then takes the unit's width.
-pub(super) fn shown_members(builder: &Builder<'_>, unit: &Unit) -> Vec<(String, bool)> {
-    let key = format!("worker:{}", builder.view.tasks[unit.task].id);
-    vec![(key, folded(builder, unit.task))]
-}
-
-pub(super) fn unit_width(builder: &Builder<'_>, unit: &Unit) -> u16 {
-    let shown = shown_members(builder, unit);
-    let widths = shown.iter().map(|(key, _)| builder.size.width(key, false));
-    let frame = if super::shares_expanded_frame(builder, unit) {
-        0
-    } else {
-        2 * FRAME_X
-    };
-    frame + widths.sum::<u16>() + (shown.len() as u16).saturating_sub(1) * CARD_GAP
-}
-
-pub(super) fn card_height(builder: &Builder<'_>, key: &str, folded: bool) -> u16 {
-    if builder.size.expanded_key.as_deref() == Some(key) {
-        card_content::height(
-            builder.view,
-            key,
-            builder.size.width(key, false),
-            builder.size.layout_height(key, false),
-            false,
-        )
-        .max(builder.size.layout_height(key, false))
-    } else {
-        match (builder.graph.office, folded) {
+        match (builder.graph.office, unit.folded) {
             (false, false) => 8,
             (false, true) => 4,
             (true, false) => office::ROOM_HEIGHT,
@@ -308,25 +224,13 @@ pub(super) fn measure(builder: &Builder<'_>, units: &[Unit], rows: &[Vec<usize>]
         let mut x = 0;
         let first = placed.len();
         for &unit in members {
-            let shown = shown_members(builder, &units[unit]);
-            let width = unit_width(builder, &units[unit]);
-            let tallest = shown
-                .iter()
-                .map(|(key, folded)| card_height(builder, key, *folded))
-                .max()
-                .unwrap_or(builder.size.h);
-            let shared_expanded_frame = super::shares_expanded_frame(builder, &units[unit]);
+            let width = builder.size.width(&units[unit].card, false);
             placed.push(Placed {
                 unit,
                 row,
                 x,
                 width,
-                height: tallest
-                    + if shared_expanded_frame {
-                        0
-                    } else {
-                        2 * FRAME_Y
-                    },
+                height: card_height(builder, &units[unit], width),
                 band: (0, 0),
             });
             x += width + GAP_X;
@@ -348,27 +252,19 @@ pub(super) fn measure(builder: &Builder<'_>, units: &[Unit], rows: &[Vec<usize>]
 fn assign_rooms(builder: &Builder<'_>, units: &[Unit], placed: &mut [Placed]) {
     let building = &builder.graph.building;
     let width = building.width();
-    let mut slot_of = HashMap::<usize, usize>::new();
+    let mut slot_of = vec![None; units.len()];
     for floor in placed.chunk_by_mut(|a, b| a.row == b.row) {
         if floor.iter().any(|spot| spot.width != building.room) {
             continue;
         }
         let wanted: Vec<Option<f64>> = floor
             .iter()
-            .map(|spot| {
-                let parents: Vec<f64> = units[spot.unit]
-                    .parents
-                    .iter()
-                    .filter_map(|parent| slot_of.get(parent))
-                    .map(|&slot| slot as f64)
-                    .collect();
-                (!parents.is_empty()).then(|| parents.iter().sum::<f64>() / parents.len() as f64)
-            })
+            .map(|spot| parent_position(&units[spot.unit], &slot_of))
             .collect();
         let slots = office::assign_slots(&wanted, building.slots.into(), floor[0].row);
         let height = floor.iter().map(|spot| spot.height).max().unwrap_or(0);
         for (spot, slot) in floor.iter_mut().zip(slots) {
-            slot_of.insert(spot.unit, slot);
+            slot_of[spot.unit] = Some(slot);
             spot.x = building.column(slot as u16);
             spot.height = height;
             spot.band = (0, width);

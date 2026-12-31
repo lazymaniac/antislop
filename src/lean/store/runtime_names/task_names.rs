@@ -40,8 +40,7 @@ pub(in crate::lean::store) fn backfill_tasks(tx: &Transaction<'_>) -> Result<()>
 
 /// In order of creation, which decides who gets the wider of two colliding names.
 pub(super) fn unnamed_tasks(tx: &Transaction<'_>) -> Result<Vec<StoredTask>> {
-    query_rows(
-        tx,
+    tx.query_rows(
         &format!(
             "SELECT id,plan_id,spec FROM tasks t WHERE NOT EXISTS(\
          SELECT 1 FROM runtime_names r \

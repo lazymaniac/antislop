@@ -39,7 +39,7 @@ impl Store {
     pub(in crate::lean) fn mark_review_mail(&self, conversation: &str, task: &Task) -> Result<()> {
         let last: i64 = self
             .db()
-            .query_row("SELECT coalesce(max(id),0) FROM mail", [], |row| row.get(0))?;
+            .query_value("SELECT coalesce(max(id),0) FROM mail", [])?;
         self.append_event(
             conversation,
             None,
@@ -160,13 +160,13 @@ impl Store {
         let (role, run_plan): (String, Option<String>) = db.query_row(
             "SELECT role,plan_id FROM turns WHERE id=?1 AND conversation_id=?2",
             params![run, conversation],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.try_into(),
         )?;
         let diff_worker =
             crate::lean::diff::target(target).map(|location| format!("worker:{}", location.task));
         let target = diff_worker.as_deref().unwrap_or(target);
         let canonical = if let Some((kind, id)) = target.split_once(':') {
-            let task:Option<String>=db.query_row("SELECT id FROM tasks WHERE conversation_id=?1 AND plan_id=?2 AND (id=?3 OR json_extract(spec,'$.id')=?3)",params![conversation,plan,id],|r|r.get(0)).optional()?;
+            let task:Option<String>=db.query_value("SELECT id FROM tasks WHERE conversation_id=?1 AND plan_id=?2 AND (id=?3 OR json_extract(spec,'$.id')=?3)",params![conversation,plan,id]).optional()?;
             task.map_or_else(|| target.to_owned(), |task| format!("{kind}:{task}"))
         } else {
             target.to_owned()
@@ -184,7 +184,7 @@ impl Store {
     pub fn comment_scope(&self, conversation: &str, id: u64) -> Result<Value> {
         let scope: Option<(Option<u32>,Option<String>)> = self.db().query_row(
             "SELECT s.round,s.run FROM comment_scopes s JOIN comments c ON c.id=s.comment_id WHERE c.conversation_id=?1 AND c.id=?2",
-            params![conversation,id as i64],|row| Ok((row.get(0)?,row.get(1)?))).optional()?;
+            params![conversation,id as i64],|row| row.try_into()).optional()?;
         Ok(scope.map_or(
             serde_json::json!({"round":null,"run":null}),
             |(round, run)| serde_json::json!({"round":round,"run":run}),
@@ -200,15 +200,11 @@ fn invalidate_dependents(
     operation: &str,
     now: i64,
 ) -> Result<()> {
-    let mut statement = tx.prepare("WITH RECURSIVE affected(id,local_id) AS (
+    let affected = tx.query_column::<String>("WITH RECURSIVE affected(id,local_id) AS (
                 SELECT id,json_extract(spec,'$.id') FROM tasks WHERE id=?1 AND status<>'superseded'
                 UNION SELECT t.id,json_extract(t.spec,'$.id') FROM tasks t,affected a,json_each(t.spec,'$.depends_on') d
                 WHERE t.plan_id=?2 AND t.status<>'superseded' AND (d.value=a.id OR d.value=a.local_id))
-                SELECT id FROM affected WHERE id<>?1")?;
-    let affected = statement
-        .query_map(params![task, plan], |row| row.get::<_, String>(0))?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    drop(statement);
+                SELECT id FROM affected WHERE id<>?1", params![task, plan])?;
     for dependent in affected {
         invalidate_dependent(tx, &dependent, task, plan, conversation, operation, now)?;
     }
@@ -225,11 +221,8 @@ fn invalidate_dependent(
     now: i64,
 ) -> Result<()> {
     // A task that never ran has nothing from an earlier input to discard.
-    let untouched: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND status='queued' AND round=0 AND report IS NULL AND result IS NULL)",
-        [dependent],
-        |row| row.get(0),
-    )?;
+    let untouched: bool = tx.query_value("SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND status='queued' AND round=0 AND report IS NULL AND result IS NULL)",
+        [dependent])?;
     if untouched {
         return Ok(());
     }
@@ -238,10 +231,9 @@ fn invalidate_dependent(
 }
 
 fn invalidate_task_input(tx: &rusqlite::Transaction<'_>, dependent: &str) -> Result<()> {
-    let generation: i64 = tx.query_row(
+    let generation: i64 = tx.query_value(
         "SELECT coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0)",
         [dependent],
-        |r| r.get(0),
     )?;
     Store::retain_work_from_ids(
         tx,

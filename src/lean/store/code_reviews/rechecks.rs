@@ -57,8 +57,7 @@ impl Store {
     /// The findings of `review` that wait to be checked again, each after its
     /// fix, in the order of their numbers.
     pub(in crate::lean) fn waiting_rechecks(&self, review: &str) -> Result<Vec<(FixId, String)>> {
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             &format!(
                 "SELECT x.conversation_id,x.started,x.finding FROM code_review_fixes x
                  JOIN code_review_findings f ON f.id=x.finding
@@ -111,7 +110,7 @@ fn checking(tx: &Transaction<'_>, fix: &FixId, id: &str) -> Result<Option<String
          WHERE x.conversation_id=?1 AND x.started=?2 AND x.finding=?3 AND {NEWEST} AND f.outcome=?4"
     );
     let checking = params![fix.session, fix.started, id, word(Outcome::Checking)?];
-    let review = tx.query_row(&sql, checking, |row| row.get(0));
+    let review = tx.query_value(&sql, checking);
     Ok(review.optional()?)
 }
 

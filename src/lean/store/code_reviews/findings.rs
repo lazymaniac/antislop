@@ -56,8 +56,7 @@ impl Store {
 
     /// The marked findings of a review, in the order of their numbers.
     pub fn fix_candidates(&self, review: &str) -> Result<Vec<ReviewFinding>> {
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             &format!(
                 "SELECT {} FROM code_review_findings
              WHERE review=?1 AND marked=1 ORDER BY number",

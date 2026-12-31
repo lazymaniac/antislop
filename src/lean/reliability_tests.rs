@@ -53,10 +53,7 @@ fn task_branches_validate_ids_and_distinguish_shared_prefixes() {
 
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
-    let conversation = store
-        .create_conversation(dir.path().to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = store.test_conversation(dir.path()).id;
     let state = Path::new("state");
 
     // Equal checkout_name labels in the same plan get distinct compact worktrees and branches.
@@ -442,10 +439,7 @@ fn a_restart_releases_the_views_and_branches_of_settled_tasks_only() {
     let state = root.join(".antislop");
     fs::create_dir_all(&state).unwrap();
     let store = Store::open(&state.join("core.db")).unwrap();
-    let conversation = store
-        .create_conversation(root.to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = store.test_conversation(&root).id;
     let task = |id: &str| json!({"id":id,"title":id,"acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"g","change_kind": "none", "kind":"context","reviewer":{"summary": "f"}});
     let mut tasks = store
         .add_plan(&conversation, &[task("old"), task("open")])
@@ -509,10 +503,7 @@ fn legacy_generation_writer_checkouts_are_adopted_and_released_by_generation() {
     let state = root.join(".antislop");
     fs::create_dir_all(&state).unwrap();
     let store = Store::open(&state.join("core.db")).unwrap();
-    let conversation = store
-        .create_conversation(root.to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = store.test_conversation(&root).id;
     let spec = json!({
         "id": "writer",
         "title": "Writer",

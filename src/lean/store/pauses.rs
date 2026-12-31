@@ -95,16 +95,15 @@ impl Store {
         conversation: &str,
         since_ms: i64,
     ) -> Result<bool> {
-        Ok(self.db().query_row(
+        Ok(self.db().query_value(
             "SELECT EXISTS(SELECT 1 FROM messages
              WHERE conversation_id=?1 AND author='user' AND created_ms>=?2)",
             params![conversation, since_ms],
-            |row| row.get(0),
         )?)
     }
 
     fn conversations_matching(&self, query: &str) -> Result<Vec<String>> {
-        query_column(&self.db(), query, [])
+        self.db().query_column(query, [])
     }
 
     fn has_row(&self, query: &str, conversation: &str) -> Result<bool> {

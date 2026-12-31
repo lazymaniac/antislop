@@ -156,10 +156,9 @@ fn park_turn(harness: &Harness, plan_id: Option<&str>, record: &Parked) -> Strin
 fn count_turns(core: &Core, conversation: &str, role: &str) -> i64 {
     core.store
         .db()
-        .query_row(
+        .query_value(
             "SELECT count(*) FROM turns WHERE conversation_id=?1 AND role=?2",
             params![conversation, role],
-            |row| row.get(0),
         )
         .unwrap()
 }
@@ -200,7 +199,7 @@ sys.exit(0)
     let project = harness.directory.path().join("repo");
     std::fs::create_dir(&project).unwrap();
     let base = init_git_project(&project);
-    harness.conversation = new_conversation(&harness.core, &project);
+    harness.conversation = harness.core.store.test_conversation(&project).id;
 
     let tasks = harness
         .core
@@ -504,7 +503,7 @@ fn approved_change(harness: &mut Harness) -> (store::Task, PathBuf) {
     let project = harness.directory.path().join("repo");
     std::fs::create_dir(&project).unwrap();
     let base = init_git_project(&project);
-    harness.conversation = new_conversation(&harness.core, &project);
+    harness.conversation = harness.core.store.test_conversation(&project).id;
     let mut task = harness
         .core
         .store
@@ -1341,7 +1340,7 @@ fn conflicted(harness: &mut Harness) -> (PathBuf, store::Task) {
     let project = harness.directory.path().join("repo");
     std::fs::create_dir(&project).unwrap();
     let base = init_git_project(&project);
-    harness.conversation = new_conversation(&harness.core, &project);
+    harness.conversation = harness.core.store.test_conversation(&project).id;
     let contract = |id: &str| {
         json!({
             "id": id,
@@ -1570,7 +1569,7 @@ fn parked_role_recovery_manual_review_ends_once_without_a_verdict() {
         let project = harness.directory.path().join("repo");
         std::fs::create_dir(&project).unwrap();
         let base = init_git_project(&project);
-        harness.conversation = new_conversation(&harness.core, &project);
+        harness.conversation = harness.core.store.test_conversation(&project).id;
         let mut task = harness.accepted_task();
         task.base = Some(base.clone());
         task.result = Some(base);
@@ -1639,7 +1638,7 @@ fn parked_role_recovery_manual_review_applies_verdict_once_and_awaits_consent() 
     let project = harness.directory.path().join("repo");
     std::fs::create_dir(&project).unwrap();
     let base = init_git_project(&project);
-    let conversation = new_conversation(&harness.core, &project);
+    let conversation = harness.core.store.test_conversation(&project).id;
 
     std::fs::write(project.join("base.txt"), "manual fix\n").unwrap();
     let snapshot = git::snapshot(&project, git::CommitPurpose::ConflictSnapshot).unwrap();

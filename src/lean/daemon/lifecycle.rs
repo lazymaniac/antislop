@@ -324,12 +324,7 @@ mod tests {
         let (temp, runtime, listener) = runtime();
         let project = runtime.project.clone();
         let state = temp.path().join("state");
-        let conversation = runtime
-            .core
-            .store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = runtime.core.store.test_conversation(&project).id;
         let server = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             serve_connection(stream, &runtime, crate::transport::write)

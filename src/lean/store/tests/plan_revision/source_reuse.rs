@@ -110,10 +110,9 @@ fn reuse_requires_a_revision_of_the_current_generation() {
                     );
                     let revision_count: i64 = store
                         .db()
-                        .query_row(
+                        .query_value(
                             "SELECT count(*) FROM task_source_revisions WHERE task_id=?1",
                             [&reused.id],
-                            |r| r.get(0),
                         )
                         .unwrap();
                     assert_eq!(revision_count, i64::from(basis == "present"));

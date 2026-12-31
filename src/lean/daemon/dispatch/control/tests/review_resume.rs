@@ -120,10 +120,9 @@ fn continued_turns(fixture: &Fixture) -> i64 {
         .core
         .store
         .db()
-        .query_row(
+        .query_value(
             "SELECT COUNT(*) FROM turns WHERE recovery_origin IS NOT NULL",
             [],
-            |row| row.get(0),
         )
         .unwrap()
 }
@@ -155,9 +154,7 @@ fn record_running_session(fixture: &Fixture) -> String {
     let store = &fixture.core.store;
     let turn: String = store
         .db()
-        .query_row("SELECT id FROM turns WHERE status='running'", [], |row| {
-            row.get(0)
-        })
+        .query_value("SELECT id FROM turns WHERE status='running'", [])
         .unwrap();
     store.set_session(&turn, "review").unwrap();
     turn
@@ -398,11 +395,7 @@ fn question_state(fixture: &Fixture) -> String {
         .core
         .store
         .db()
-        .query_row(
-            "SELECT state FROM agent_questions WHERE id='open'",
-            [],
-            |row| row.get(0),
-        )
+        .query_value("SELECT state FROM agent_questions WHERE id='open'", [])
         .unwrap()
 }
 
@@ -637,10 +630,9 @@ fn review_messages(fixture: &Fixture) -> i64 {
         .core
         .store
         .db()
-        .query_row(
+        .query_value(
             "SELECT count(*) FROM messages WHERE conversation_id=?1 AND author='code-review'",
             [&fixture.conversation],
-            |row| row.get(0),
         )
         .unwrap()
 }
@@ -1017,11 +1009,7 @@ fn a_recorded_manual_review_is_applied_without_another_review() {
                 .core
                 .store
                 .db()
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM turns WHERE status='done')",
-                    [],
-                    |row| row.get::<_, bool>(0),
-                )
+                .query_value::<bool>("SELECT EXISTS(SELECT 1 FROM turns WHERE status='done')", [])
                 .unwrap()
         });
         force_stop(&fixture);

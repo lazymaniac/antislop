@@ -23,19 +23,18 @@ mod test_support;
 const CHANGED_AFTER_REVIEW: &str =
     "manual recovery files changed after review; review the current working tree again";
 
-pub(in crate::lean) struct RecoveryWork {
-    pub(in crate::lean) req: TaskRecoveryRequest,
-    pub(in crate::lean) actor: String,
-    pub(in crate::lean) project: PathBuf,
-    pub(in crate::lean) config: Arc<Config>,
-    pub(in crate::lean) spec: TaskContract,
-    pub(in crate::lean) task: Task,
-    pub(in crate::lean) token: String,
-    pub(in crate::lean) integrated_files: Vec<String>,
-    pub(in crate::lean) preserved_branch: Option<String>,
-    pub(in crate::lean) notice: Option<String>,
-    pub(in crate::lean) cancel: Arc<AtomicBool>,
-    pub(in crate::lean) interrupted: Option<InterruptionClaim>,
+struct RecoveryWork {
+    req: TaskRecoveryRequest,
+    actor: String,
+    project: PathBuf,
+    config: Arc<Config>,
+    spec: TaskContract,
+    task: Task,
+    integrated_files: Vec<String>,
+    preserved_branch: Option<String>,
+    notice: String,
+    cancel: Arc<AtomicBool>,
+    interrupted: Option<InterruptionClaim>,
 }
 
 impl Core {
@@ -90,13 +89,13 @@ impl Core {
         )?;
         let mut work = load_bound(self, req, actor, &operation)?;
         work.interrupted = interrupted;
-        if let Some(response) = admission::admit(self, &mut work)? {
+        if let Some(response) = admission::admit(self, &work)? {
             return Ok(response);
         }
         let applied = git::cancelled_by(&operation.cancel, || {
             act(self, &mut work, &operation, held_source)
         });
-        let reply = applied.and_then(|()| response::build(self, &work));
+        let reply = applied.and_then(|()| response::build(self, &mut work));
         if !self.fenced() && self.activity.manual_review_running(&work.task.id) {
             let (plan, task) = (&work.req.plan, &work.task.id);
             held_mail::end_review(self, operation, &work.req.conversation, plan, task);
@@ -136,8 +135,9 @@ fn act(
         }
         RecoveryAction::IntegrateWithConsent => integrate::apply(core, work),
         RecoveryAction::KeepOnBranch => actions::keep_branch(core, work),
-        RecoveryAction::RetryWithGuidance => actions::retry(core, work),
-        RecoveryAction::RestartAgent => actions::restart(core, work),
+        RecoveryAction::RetryWithGuidance | RecoveryAction::RestartAgent => {
+            actions::requeue(core, work)
+        }
         RecoveryAction::CancelTask => actions::cancel(core, work),
     };
     applied.or_else(|error| settle_failure(core, work, error))
@@ -266,12 +266,23 @@ mod artifact_recovery_tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let worker = core.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(worker.recover_task(req));
+            let missing = worker.recover_task(TaskRecoveryRequest {
+                consent_files: Some(Vec::new()),
+                ..req.clone()
+            });
+            let _ = tx.send((missing, worker.recover_task(req)));
         });
-        let response = rx
+        let (missing, response) = rx
             .recv_timeout(std::time::Duration::from_secs(120))
-            .expect("artifact recovery blocked on a shared scope lock")
-            .unwrap();
+            .expect("artifact recovery blocked on a shared scope lock");
+        let error = missing.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("consent for every changed output"),
+            "{error}"
+        );
+        let response = response.unwrap();
         assert_eq!(response.status, status::APPROVED);
         assert_eq!(
             std::fs::read_to_string(project.join("result.md")).unwrap(),

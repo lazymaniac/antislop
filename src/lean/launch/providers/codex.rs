@@ -11,7 +11,7 @@ pub(super) fn codex(command: &mut CommandBuilder, spec: &Spec, gateway: &Gateway
     command.arg("--no-daemon");
     command.arg("-C");
     command.arg(&spec.cwd);
-    append_codex_paths(command, spec);
+    append_directories(command, spec);
     append_codex_model(command, spec);
 }
 
@@ -24,13 +24,6 @@ fn append_codex_settings(command: &mut CommandBuilder, gateway: &Gateway) {
         format!("{prefix}.bearer_token_env_var={}", toml_string(TOKEN_ENV)),
     ] {
         command.args(["-c", &setting]);
-    }
-}
-
-fn append_codex_paths(command: &mut CommandBuilder, spec: &Spec) {
-    for dir in &spec.add_dirs {
-        command.arg("--add-dir");
-        command.arg(dir);
     }
 }
 

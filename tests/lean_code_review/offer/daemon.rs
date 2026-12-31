@@ -12,7 +12,6 @@ use std::fs::Permissions;
 use std::iter;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 struct Daemon {
     client: Client,
@@ -66,18 +65,13 @@ fn call(client: &Client, request: Value) -> antislop::Result<Value> {
 }
 
 fn spawn(root: &Path, project: &Path, search: &OsStr) -> ChildGuard {
-    common::runtime_environment(project);
     let config = root.join("antislop.toml");
     let text = include_str!("../../../examples/antislop.toml");
     let text = text.replace("binary = \"codex\"", &format!("binary = {NO_AGENT:?}"));
     fs::write(&config, text).unwrap();
     let state = root.join("state");
-    fs::create_dir(&state).unwrap();
-    fs::set_permissions(&state, Permissions::from_mode(0o700)).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_antislop"));
-    command.arg("__core").arg(project).arg(config).arg(state);
+    let mut command = common::daemon_command(project, &config, &state, None);
     command.env("PATH", search);
-    command.stdin(Stdio::null()).stdout(Stdio::null());
     ChildGuard::new(command.spawn().unwrap())
 }
 

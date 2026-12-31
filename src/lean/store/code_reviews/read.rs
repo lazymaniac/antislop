@@ -62,8 +62,7 @@ impl Store {
         after: &str,
         limit: usize,
     ) -> Result<Vec<Skipped>> {
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             "SELECT path,reason,unreadable FROM code_review_skipped
              WHERE review=?1 AND path>?2 ORDER BY path LIMIT ?3",
             params![review, after, limit as i64],
@@ -119,8 +118,7 @@ fn decode_review(row: &Row<'_>) -> rusqlite::Result<CodeReview> {
 }
 
 pub(super) fn part_rows(db: &Connection, review: &str) -> Result<Vec<ReviewPart>> {
-    query_rows(
-        db,
+    db.query_rows(
         "SELECT position,kind,files,checks,state,turn_id,reason,content_ref,revision,reviewer
          FROM code_review_parts WHERE review=?1 ORDER BY position",
         [review],

@@ -15,11 +15,7 @@ fn untracked_report_overrides_local_commits_and_conflicts_keep_the_worktree() {
 
             config.policy.local_commits = true;
             let core = Core::open(&directory.path().join("state"), config.clone()).unwrap();
-            let conversation = core
-                .store
-                .create_conversation(project.to_str().unwrap())
-                .unwrap()
-                .id;
+            let conversation = core.store.test_conversation(&project).id;
             let text = "Write analysis report";
             let _message = core.store.add_message(&conversation, "user", text).unwrap();
             let run = core.store.create_scope(&conversation, text).unwrap();
@@ -56,15 +52,17 @@ fn untracked_report_overrides_local_commits_and_conflicts_keep_the_worktree() {
             }
             let index_path = project.join(".git/index");
             let index = std::fs::read(&index_path).unwrap();
-            core.integrate(
-                &conversation,
-                &mut task,
-                &spec,
-                &project,
-                &worktree,
-                &config,
-                &AtomicBool::new(false),
-            )
+            WriterIntegration {
+                core: &core,
+                conversation: &conversation,
+                task: &mut task,
+                spec: &spec,
+                project: &project,
+                worktree: &worktree,
+                local_commits: config.policy.local_commits,
+                cancel: &AtomicBool::new(false),
+            }
+            .land()
             .unwrap();
             assert_eq!(git::head(&project).unwrap(), base);
             assert_eq!(std::fs::read(&index_path).unwrap(), index);

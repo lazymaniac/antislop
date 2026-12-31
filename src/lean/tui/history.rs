@@ -86,6 +86,7 @@ pub fn forget_seen(path: &Path, conversation: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::store::QueryExt;
 
     #[test]
     fn a_session_is_left_where_it_was_seen_last() {
@@ -122,7 +123,7 @@ mod tests {
         assert_eq!(entries.last().unwrap(), &format!("message {}", LIMIT + 1));
         let connection = open(&path).unwrap();
         let count: i64 = connection
-            .query_row("SELECT COUNT(*) FROM input_history", [], |row| row.get(0))
+            .query_value("SELECT COUNT(*) FROM input_history", [])
             .unwrap();
         assert_eq!(count, LIMIT as i64);
     }

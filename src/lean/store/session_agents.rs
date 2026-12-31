@@ -17,7 +17,7 @@ impl Store {
             .query_row(
                 "SELECT suggested,chosen FROM session_agents WHERE conversation_id=?1",
                 [conversation],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.try_into(),
             )
             .optional()?;
         let Some((suggested, chosen)) = stored else {
@@ -87,10 +87,9 @@ pub(super) fn suggested_agents(
     conversation: &str,
 ) -> Result<Vec<SuggestedAgent>> {
     let suggested: Option<String> = tx
-        .query_row(
+        .query_value(
             "SELECT suggested FROM session_agents WHERE conversation_id=?1",
             [conversation],
-            |row| row.get(0),
         )
         .optional()?;
     suggested.map_or(Ok(Vec::new()), |suggested| {

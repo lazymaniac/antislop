@@ -69,10 +69,9 @@ impl Store {
         if validate_database(&connection, path)? == 0 {
             return Ok(());
         }
-        let foreign: bool = connection.query_row(
+        let foreign: bool = connection.query_value(
             "SELECT EXISTS(SELECT 1 FROM project_identities WHERE identity<>?1)",
             [identity],
-            |row| row.get(0),
         )?;
         crate::require(
             !foreign,
@@ -124,10 +123,9 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         let previous: Option<String> = tx
-            .query_row(
+            .query_value(
                 "SELECT identity FROM project_identities WHERE project=?1",
                 [project],
-                |row| row.get(0),
             )
             .optional()?;
         crate::require(
@@ -142,10 +140,9 @@ impl Store {
     pub(in crate::lean) fn repository_id(&self, project: &str) -> Result<Option<String>> {
         Ok(self
             .db()
-            .query_row(
+            .query_value(
                 "SELECT identity FROM project_identities WHERE project=?1",
                 [project],
-                |row| row.get(0),
             )
             .optional()?)
     }
@@ -170,8 +167,7 @@ impl Store {
     }
 
     pub fn conversations(&self) -> Result<Vec<Conversation>> {
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             "SELECT id,project,created_ms FROM conversations ORDER BY created_ms DESC LIMIT 200",
             [],
             Conversation::from_row,
@@ -179,7 +175,7 @@ impl Store {
     }
 
     pub(in crate::lean) fn conversation_ids(&self) -> Result<Vec<String>> {
-        query_column(&self.db(), "SELECT id FROM conversations", [])
+        self.db().query_column("SELECT id FROM conversations", [])
     }
 
     /// Permanently removes a stopped conversation and its persisted history.
@@ -191,23 +187,16 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute_batch("PRAGMA defer_foreign_keys=ON;")?;
-        let exists: bool = tx.query_row(
+        let exists: bool = tx.query_value(
             "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1)",
             [conversation],
-            |row| row.get(0),
         )?;
         crate::require(exists, "session does not exist")?;
-        let running: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status IN ('running','parked'))",
-            [conversation],
-            |row| row.get(0),
-        )?;
+        let running: bool = tx.query_value("SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status IN ('running','parked'))",
+            [conversation])?;
         crate::require(!running, "stop this session's work before deleting it")?;
         let released = release_deleted_fixes(&tx, conversation)?;
-        let images = tx
-            .prepare("SELECT DISTINCT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id=?1) AND image_id NOT IN (SELECT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id<>?1))")?
-            .query_map([conversation], |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let images = tx.query_column::<String>("SELECT DISTINCT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id=?1) AND image_id NOT IN (SELECT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id<>?1))", [conversation])?;
         for statement in DELETE_SESSION {
             tx.execute(statement, [conversation])?;
         }
@@ -461,11 +450,10 @@ fn append_run_event(
 }
 
 fn validate_database(connection: &Connection, path: &Path) -> Result<u32> {
-    let found: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    let nonempty: bool = connection.query_row(
+    let found: u32 = connection.query_value("PRAGMA user_version", [])?;
+    let nonempty: bool = connection.query_value(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*')",
         [],
-        |row| row.get(0),
     )?;
     crate::require(
         found == SCHEMA || (found == 0 && !nonempty),

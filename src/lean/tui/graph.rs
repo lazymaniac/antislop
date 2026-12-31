@@ -112,8 +112,6 @@ const CARD_GAP: u16 = 2;
 const GAP_Y: u16 = 3;
 /// Room left of the first column for edges entering it.
 const MARGIN: u16 = 3;
-/// Columns between a task's title and its cards.
-const FRAME_X: u16 = 0;
 /// How long a message keeps its edge highlighted.
 const RECENT: Duration = Duration::from_secs(10);
 
@@ -171,16 +169,15 @@ struct Edge {
     to: String,
     kind: Kind,
     label: Option<String>,
-    /// The path laid out with the graph, for edges between and inside
-    /// frames; other edges are routed between their two cards.
+    /// Dependencies use the path laid out between task frames. Other edges
+    /// are routed between their two cards.
     path: Option<Vec<(u16, u16)>>,
 }
 
-/// A task's shared layout bounds and heading for its options, worker and
-/// reviewer cards. These bounds do not draw a border.
+/// A task's heading and layout bounds. Its stages share one card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
-    /// `task:{id}`, the `group` of every card inside.
+    /// `task:{id}`, the `group` of the task card.
     pub key: String,
     pub task: String,
     pub x: u16,

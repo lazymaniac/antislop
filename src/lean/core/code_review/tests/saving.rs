@@ -54,9 +54,7 @@ fn a_review_whose_job_cannot_start_is_not_left_running() {
     refused(&fixture);
 
     let db = fixture.core.store.db();
-    let state = db.query_row("SELECT state FROM code_reviews", [], |row| {
-        row.get::<_, String>(0)
-    });
+    let state = db.query_value::<String>("SELECT state FROM code_reviews", []);
     assert_eq!(state.unwrap(), "interrupted");
     assert!(!fixture.core.activity.review_running(&fixture.conversation));
 }

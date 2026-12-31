@@ -371,23 +371,34 @@ else:
     );
 }
 
-#[test]
-fn rounds_continue_while_the_worker_gets_closer() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = open(
-        dir.path(),
+/// Run the same task through successive review rounds. The reviewer sees the
+/// current round as n and decides which findings remain.
+fn open_repairs(dir: &Path, reviewer: &str) -> Arc<Core> {
+    open(
+        dir,
         r#"answer = "done" if "The plan finished. Results of each task follow." in prompt and "You are the planner" not in prompt else plan(task("t1", "Fix"))"#,
-        r#"
+        &format!(
+            r#"
 if "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
 elif "independent Task Reviewer" in prompt or "Re-verify earlier findings" in prompt:
     n = bump("verdicts")
-    say("reviewer", verdict(n >= 5, [] if n >= 5 else [{"severity": "high", "id":"case-%d" % n,"issue": "case %d" % n, "where": "a%d" % n}]))
+    {reviewer}
 else:
     say("worker", "report")
-"#,
+"#
+        ),
+    )
+}
+
+#[test]
+fn rounds_continue_while_the_worker_gets_closer() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_repairs(
+        dir.path(),
+        r#"say("reviewer", verdict(n >= 5, [] if n >= 5 else [{"severity": "high", "id":"case-%d" % n,"issue": "case %d" % n, "where": "a%d" % n}]))"#,
     );
     let conversation = ask(&core, dir.path(), "fix");
 
@@ -399,20 +410,9 @@ else:
 #[test]
 fn repeated_review_findings_do_not_stop_repairs() {
     let dir = tempfile::tempdir().unwrap();
-    let core = open(
+    let core = open_repairs(
         dir.path(),
-        r#"answer = "done" if "The plan finished. Results of each task follow." in prompt and "You are the planner" not in prompt else plan(task("t1", "Fix"))"#,
-        r#"
-if "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
-    say("reviewer", verdict(True))
-elif "found problems" in prompt:
-    say("worker", "report")
-elif "independent Task Reviewer" in prompt or "Re-verify earlier findings" in prompt:
-    n = bump("verdicts")
-    say("reviewer", verdict(n >= 6, [] if n >= 6 else [{"severity": "high", "issue": "still wrong", "where": "a"}]))
-else:
-    say("worker", "report")
-"#,
+        r#"say("reviewer", verdict(n >= 6, [] if n >= 6 else [{"severity": "high", "issue": "still wrong", "where": "a"}]))"#,
     );
     let conversation = ask(&core, dir.path(), "fix");
 
@@ -429,20 +429,9 @@ else:
 #[test]
 fn repairs_continue_beyond_sixteen_rounds() {
     let dir = tempfile::tempdir().unwrap();
-    let core = open(
+    let core = open_repairs(
         dir.path(),
-        r#"answer = "done" if "The plan finished. Results of each task follow." in prompt and "You are the planner" not in prompt else plan(task("t1", "Fix"))"#,
-        r#"
-if "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
-    say("reviewer", verdict(True))
-elif "found problems" in prompt:
-    say("worker", "report")
-elif "independent Task Reviewer" in prompt or "Re-verify earlier findings" in prompt:
-    n = bump("verdicts")
-    say("reviewer", verdict(n >= 20, [] if n >= 20 else [{"severity": "high", "id": "new-%d" % n, "issue": "problem %d" % n, "where": "a%d" % n}]))
-else:
-    say("worker", "report")
-"#,
+        r#"say("reviewer", verdict(n >= 20, [] if n >= 20 else [{"severity": "high", "id": "new-%d" % n, "issue": "problem %d" % n, "where": "a%d" % n}]))"#,
     );
     let conversation = support::fixture_conversation(&core, &dir.path().join("project"))
         .unwrap()
@@ -481,24 +470,13 @@ else:
 #[test]
 fn reworded_obligations_remain_visible_without_a_stall_stop() {
     let dir = tempfile::tempdir().unwrap();
-    let core = open(
+    let core = open_repairs(
         dir.path(),
-        r#"answer = "done" if "The plan finished. Results of each task follow." in prompt and "You are the planner" not in prompt else plan(task("t1", "Fix"))"#,
-        r#"
-if "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
-    say("reviewer", verdict(True))
-elif "found problems" in prompt:
-    say("worker", "report")
-elif "independent Task Reviewer" in prompt or "Re-verify earlier findings" in prompt:
-    n = bump("verdicts")
-    ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
+        r#"ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
     cov = {i: {"status": "ok", "note": "checked"} for i in ids}
     if n < 5: cov["V1"] = {"status": "issue", "note": "open %d" % n}
     findings = [] if n >= 5 else [{"severity": "high", "id":"same-case","issue": "case %d" % n, "where": "a"}]
-    say("reviewer", "```verdict\n" + json.dumps({"approved": n >= 5, "findings": findings, "coverage": cov}) + "\n```", False)
-else:
-    say("worker", "report")
-"#,
+    say("reviewer", "```verdict\n" + json.dumps({"approved": n >= 5, "findings": findings, "coverage": cov}) + "\n```", False)"#,
     );
     let conversation = ask(&core, dir.path(), "fix");
 
@@ -510,24 +488,13 @@ else:
 #[test]
 fn independently_reviewed_progress_continues_past_many_rounds() {
     let dir = tempfile::tempdir().unwrap();
-    let core = open(
+    let core = open_repairs(
         dir.path(),
-        r#"answer = "done" if "The plan finished. Results of each task follow." in prompt and "You are the planner" not in prompt else plan(task("t1", "Fix"))"#,
-        r#"
-if "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
-    say("reviewer", verdict(True))
-elif "found problems" in prompt:
-    say("worker", "report")
-elif "independent Task Reviewer" in prompt or "Re-verify earlier findings" in prompt:
-    n = bump("verdicts")
-    ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
+        r#"ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
     cov = {i: {"status": "ok", "note": "checked"} for i in ids}
     if n < 14: cov["V1" if n % 2 else "V2"] = {"status": "issue", "note": "open %d" % n}
     findings = [{"severity": "high", "id":"case-%d" % n,"issue": "case %d" % n, "where": "a%d" % n}]
-    say("reviewer", "```verdict\n" + json.dumps({"approved": n >= 14, "findings": [] if n >= 14 else findings, "coverage": cov}) + "\n```", False)
-else:
-    say("worker", "report")
-"#,
+    say("reviewer", "```verdict\n" + json.dumps({"approved": n >= 14, "findings": [] if n >= 14 else findings, "coverage": cov}) + "\n```", False)"#,
     );
     let conversation = ask(&core, dir.path(), "fix");
 

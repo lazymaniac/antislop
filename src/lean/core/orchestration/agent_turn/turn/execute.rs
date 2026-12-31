@@ -592,11 +592,7 @@ mod tests {
         let state = directory.path().join("state");
         let config = Config::example();
         let core = Core::open(&state, config.clone()).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(directory.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(directory.path()).id;
         let tasks = core
             .store
             .add_plan(

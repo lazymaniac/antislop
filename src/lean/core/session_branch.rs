@@ -36,8 +36,7 @@ impl Core {
             || self.activity.plan_running(conversation)
             || self.activity.review_running(conversation);
         let branch_path = self.session_branch_path(conversation)?;
-        if work_is_active && branch_path.try_exists()? {
-            let record = self.load_session_branch(conversation)?;
+        if work_is_active && let Some(record) = read_record(&branch_path)? {
             require(
                 Path::new(&record.project) == project
                     && record.worktree == self.session_worktree_path(conversation)?,
@@ -48,11 +47,7 @@ impl Core {
         let branch_lock = self.locks.turn(conversation, "session-branch");
         let _branches = git::wait_for(&branch_lock)?;
         let branch_path = self.session_branch_path(conversation)?;
-        let persisted = if branch_path.try_exists()? {
-            Some(self.load_session_branch(conversation)?)
-        } else {
-            None
-        };
+        let persisted = read_record(&branch_path)?;
         let had_record = persisted.is_some();
         let renamed = self.store.renamed_session_branch(conversation)?;
         let renamed = renamed.as_ref().map(|(_, current)| current.as_str());
@@ -66,72 +61,47 @@ impl Core {
         let requested_branch = self.store.session_branch_name(conversation)?;
         let has_durable_name = had_record || historical_branch.is_some();
         let worktree = self.session_worktree_path(conversation)?;
-        let project_lock = (!had_record && !has_durable_name).then(|| {
+        let project_lock = (!has_durable_name).then(|| {
             self.locks
                 .turn(&project.to_string_lossy(), "session-branch-project")
         });
         let _project_guard = project_lock
             .as_ref()
             .map(|lock| lock.lock().expect("session branch project mutex"));
-        let branch = if let Some(record) = &persisted {
-            record.branch.clone()
-        } else if let Some(branch) = historical_branch {
-            branch
-        } else if worktree.exists() {
-            require(
-                git::worktree_project(&worktree)?.canonicalize()?
-                    == git::worktree_project(&project)?.canonicalize()?,
-                "session integration worktree belongs to a different project",
-            )?;
-            let actual = git::worktree_branch(&worktree)?;
-            require(
-                is_expected_worktree_branch(
-                    &actual,
-                    conversation,
-                    renamed,
-                    requested_branch.as_deref(),
-                ),
-                "session integration worktree is on an unexpected branch",
-            )?;
-            actual
-        } else if let Some(requested) = requested_branch {
-            unique_branch_name(&project, &requested, conversation)?
+        let record = if let Some(record) = persisted {
+            record
         } else {
-            let fallback = self.fallback_session_branch_name(conversation)?;
-            unique_branch_name(&project, &fallback, conversation)?
-        };
-        let record = persisted.unwrap_or(SessionBranch {
-            project: project.to_string_lossy().into_owned(),
-            branch: branch.clone(),
-            worktree: worktree.clone(),
-        });
-        self.validate_session_record(conversation, &project, &record)?;
-        let reference = format!("refs/heads/{}", record.branch);
-        let found = git::git(&project, &["show-ref", "--verify", "--quiet", &reference])?;
-        require(
-            found.status.success() || found.status.code() == Some(1),
-            &format!(
-                "cannot inspect session integration branch: {}",
-                String::from_utf8_lossy(&found.stderr).trim()
-            ),
-        )?;
-        if found.status.success() {
-            git::ok(
-                &project,
-                &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
-            )?;
-        } else {
-            if worktree.exists() {
+            let branch = if let Some(branch) = historical_branch {
+                branch
+            } else if worktree.exists() {
+                let actual = checkout_branch(&project, &worktree)?;
                 require(
-                    git::worktree_project(&worktree)?.canonicalize()?
-                        == git::worktree_project(&project)?.canonicalize()?,
-                    "session integration worktree belongs to a different project",
-                )?;
-                require(
-                    git::worktree_branch(&worktree)? == record.branch,
+                    is_expected_worktree_branch(
+                        &actual,
+                        conversation,
+                        renamed,
+                        requested_branch.as_deref(),
+                    ),
                     "session integration worktree is on an unexpected branch",
                 )?;
-                git::head(&worktree)?;
+                actual
+            } else {
+                let requested = match requested_branch {
+                    Some(name) => name,
+                    None => self.fallback_session_branch_name(conversation)?,
+                };
+                unique_branch_name(&project, &requested, conversation)?
+            };
+            SessionBranch {
+                project: project.to_string_lossy().into_owned(),
+                branch,
+                worktree,
+            }
+        };
+        self.validate_session_record(conversation, &project, &record)?;
+        if branch_commit(&project, &record.branch, "session integration branch")?.is_none() {
+            if record.worktree.exists() {
+                record.check_checkout(&project)?;
             }
             require(
                 !has_durable_name,
@@ -172,21 +142,9 @@ impl Core {
         let branch_lock = self.locks.turn(conversation, "session-branch");
         let _branches = git::wait_for(&branch_lock)?;
         self.validate_session_record(conversation, project, record)?;
-        let worktree = &record.worktree;
-        if worktree.exists() {
-            require(
-                git::worktree_project(worktree)?.canonicalize()?
-                    == git::worktree_project(project)?.canonicalize()?,
-                "session integration worktree belongs to a different project",
-            )?;
-            require(
-                git::worktree_branch(worktree)? == record.branch,
-                "session integration worktree is on an unexpected branch",
-            )?;
-            git::head(worktree)?;
-            return Ok(());
+        if record.worktree.exists() {
+            return record.check_checkout(project);
         }
-
         check_out_preserved_branch(&self.store, project, record)
     }
 
@@ -211,11 +169,7 @@ impl Core {
         &self,
         conversation: &str,
     ) -> Result<Option<String>> {
-        let path = self.session_branch_path(conversation)?;
-        if !path.try_exists()? {
-            return Ok(None);
-        }
-        Ok(Some(self.load_session_branch(conversation)?.branch))
+        Ok(read_record(&self.session_branch_path(conversation)?)?.map(|record| record.branch))
     }
 
     pub(super) fn restore_session_branches(&self) -> Result<()> {
@@ -264,11 +218,8 @@ impl Core {
         if !workflow.interviewing() || !workflow.summary.trim().is_empty() {
             return Ok(true);
         }
-        let has_plan_or_started: bool = self.store.db().query_row(
-            "SELECT EXISTS(SELECT 1 FROM tasks WHERE conversation_id=?1) OR EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_started')",
-            [conversation],
-            |row| row.get(0),
-        )?;
+        let has_plan_or_started: bool = self.store.db().query_value("SELECT EXISTS(SELECT 1 FROM tasks WHERE conversation_id=?1) OR EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_started')",
+            [conversation])?;
         Ok(has_plan_or_started)
     }
 
@@ -337,33 +288,49 @@ impl Core {
 
     fn save_session_branch(&self, conversation: &str, record: &SessionBranch) -> Result<()> {
         let path = self.session_branch_path(conversation)?;
-        std::fs::create_dir_all(path.parent().expect("session branch parent"))?;
-        if path.exists() {
-            let existing = self.load_session_branch(conversation)?;
+        let parent = path.parent().expect("session branch parent");
+        std::fs::create_dir_all(parent)?;
+        let check_existing = || {
             require(
-                existing.branch == record.branch
-                    && existing.project == record.project
-                    && existing.worktree == record.worktree,
+                self.load_session_branch(conversation)? == *record,
                 "session already has a different integration branch",
-            )?;
-            return Ok(());
+            )
+        };
+        if path.exists() {
+            return check_existing();
         }
         use std::io::Write;
-        let mut temporary =
-            tempfile::NamedTempFile::new_in(path.parent().expect("session branch parent"))?;
+        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
         temporary.write_all(&serde_json::to_vec(record)?)?;
         temporary.as_file().sync_all()?;
         match temporary.persist_noclobber(&path) {
             Ok(_) => {}
             Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
-                require(
-                    self.load_session_branch(conversation)? == *record,
-                    "session already has a different integration branch",
-                )?;
+                check_existing()?;
             }
             Err(error) => return Err(error.error.into()),
         }
-        std::fs::File::open(path.parent().expect("session branch parent"))?.sync_all()?;
+        std::fs::File::open(parent)?.sync_all()?;
+        Ok(())
+    }
+}
+
+fn checkout_branch(project: &Path, worktree: &Path) -> Result<String> {
+    require(
+        git::worktree_project(worktree)?.canonicalize()?
+            == git::worktree_project(project)?.canonicalize()?,
+        "session integration worktree belongs to a different project",
+    )?;
+    git::worktree_branch(worktree)
+}
+
+impl SessionBranch {
+    fn check_checkout(&self, project: &Path) -> Result<()> {
+        require(
+            checkout_branch(project, &self.worktree)? == self.branch,
+            "session integration worktree is on an unexpected branch",
+        )?;
+        git::head(&self.worktree)?;
         Ok(())
     }
 }
@@ -382,29 +349,28 @@ fn session_project(project: &Path) -> Result<PathBuf> {
     Ok(project)
 }
 
-fn local_main(project: &Path) -> Result<String> {
-    let reference = git::git(
-        project,
-        &["show-ref", "--verify", "--quiet", "refs/heads/main"],
-    )?;
-    require(
-        reference.status.success() || reference.status.code() == Some(1),
-        &format!(
-            "cannot inspect local main branch: {}",
-            String::from_utf8_lossy(&reference.stderr).trim()
-        ),
-    )?;
-    require(
-        reference.status.success(),
-        &format!(
-            "cannot create a session integration branch for {}: local branch `main` does not exist",
-            project.display()
-        ),
-    )?;
+fn branch_commit(project: &Path, branch: &str, description: &str) -> Result<Option<String>> {
+    if !git::branch_exists_as(project, branch, description)? {
+        return Ok(None);
+    }
     git::ok(
         project,
-        &["rev-parse", "--verify", "refs/heads/main^{commit}"],
+        &[
+            "rev-parse",
+            "--verify",
+            &format!("refs/heads/{branch}^{{commit}}"),
+        ],
     )
+    .map(Some)
+}
+
+fn local_main(project: &Path) -> Result<String> {
+    branch_commit(project, "main", "local main branch")?.ok_or_else(|| {
+        Error::Invalid(format!(
+            "cannot create a session integration branch for {}: local branch `main` does not exist",
+            project.display()
+        ))
+    })
 }
 
 /// Checks the preserved branch out again where the session's checkout was.
@@ -431,6 +397,7 @@ fn check_out_preserved_branch(store: &Store, project: &Path, record: &SessionBra
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::core::integration::WriterIntegration;
 
     mod compact;
     mod preserve;
@@ -582,10 +549,7 @@ mod tests {
             let state = directory.path().join(format!("state-{count}"));
             let core = Core::open_example(&state);
             for _ in 0..count {
-                let conversation = core
-                    .store
-                    .create_conversation(project.to_str().unwrap())
-                    .unwrap();
+                let conversation = core.store.test_conversation(&project);
                 core.save_session_branch(
                     &conversation.id,
                     &SessionBranch {
@@ -635,10 +599,7 @@ mod tests {
         std::fs::write(project.join("source.txt"), "user draft\n").unwrap();
         let state = directory.path().join("state");
         let core = Core::open_example(&state);
-        let conversation = core
-            .store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap();
+        let conversation = core.store.test_conversation(&project);
         core.store
             .append_event(
                 &conversation.id,
@@ -724,10 +685,7 @@ mod tests {
         let main = git::head(&project).unwrap();
         let state = directory.path().join("state");
         let core = Core::open_example(&state);
-        let conversation = core
-            .store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap();
+        let conversation = core.store.test_conversation(&project);
         let branch = format!("antislop/session/{}", conversation.id);
         let tree = core.session_worktree_path(&conversation.id).unwrap();
         git::add_worktree(&project, &tree, &branch, &main).unwrap();
@@ -783,10 +741,7 @@ mod tests {
             );
             let state = directory.path().join("state");
             let core = Core::open_example(&state);
-            let conversation = core
-                .store
-                .create_conversation(project.to_str().unwrap())
-                .unwrap();
+            let conversation = core.store.test_conversation(&project);
             let tree = core.session_worktree_path(&conversation.id).unwrap();
             let record = core.session_branch_path(&conversation.id).unwrap();
             let mut expected_record = None;
@@ -1058,10 +1013,7 @@ mod tests {
         let project = directory.path().join("project");
         repository(&project, "main");
         let core = Core::open_example(&directory.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap();
+        let conversation = core.store.test_conversation(&project);
         core.store
             .interview_summary(
                 &conversation.id,
@@ -1282,15 +1234,17 @@ mod tests {
         task.result = Some(result);
         core.store.update_task(&task).unwrap();
 
-        core.integrate(
-            &conversation.id,
-            &mut task,
-            &spec,
-            &project,
-            &worktree,
-            &config,
-            &AtomicBool::new(false),
-        )
+        WriterIntegration {
+            core: &core,
+            conversation: &conversation.id,
+            task: &mut task,
+            spec: &spec,
+            project: &project,
+            worktree: &worktree,
+            local_commits: config.policy.local_commits,
+            cancel: &AtomicBool::new(false),
+        }
+        .land()
         .unwrap();
 
         let session = core.session_worktree(&conversation.id, &project).unwrap();

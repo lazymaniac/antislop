@@ -141,7 +141,7 @@ fn changed(core: &Core, work: &mut RecoveryWork, snapshot: &str) -> Result<Store
     work.task.verdict = None;
     note(&mut work.task, CHANGED_AFTER_REVIEW);
     persist_manual(core, work, CHANGED_AFTER_REVIEW, snapshot, None)?;
-    work.notice = Some(CHANGED_AFTER_REVIEW.into());
+    work.notice = CHANGED_AFTER_REVIEW.into();
     Ok(Stored::Concluded)
 }
 
@@ -213,9 +213,9 @@ pub(super) fn await_consent(
         "manual fix review approved snapshot {}; choose files to integrate",
         review.snapshot
     );
-    note(&mut work.task, notice.clone());
+    note(&mut work.task, &notice);
     persist_manual(core, work, &notice, &review.snapshot, None)?;
-    work.notice = Some(notice);
+    work.notice = notice;
     Ok(())
 }
 
@@ -228,19 +228,8 @@ pub(super) fn persist_manual(
     findings: Option<&str>,
 ) -> Result<()> {
     core.publish_task(&work.req.conversation, &work.task, findings)?;
-    manual_event(core, work, notice, snapshot, findings)
-}
-
-fn manual_event(
-    core: &Core,
-    work: &RecoveryWork,
-    notice: &str,
-    snapshot: &str,
-    findings: Option<&str>,
-) -> Result<()> {
-    let mut payload = json!({ "actor": work.actor, "task": work.task.id,
-        "action": tasks::action::REVIEW_MANUAL_SNAPSHOT, "status": work.task.status,
-        "detail": tasks::bound(notice, tasks::DETAIL_LIMIT) });
+    let mut payload = events::action_payload(work, tasks::action::REVIEW_MANUAL_SNAPSHOT);
+    payload["detail"] = json!(tasks::bound(notice, tasks::DETAIL_LIMIT));
     if findings.is_some() {
         payload["findings"] = json!(work.task.verdict.as_ref().map(|v| &v["findings"]));
     } else {

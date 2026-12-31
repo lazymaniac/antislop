@@ -79,14 +79,10 @@ impl Core {
     }
 
     pub(in crate::lean) fn replay_delivered_answers(self: &Arc<Self>) -> Result<()> {
-        let conversations = {
-            let db = self.store.db();
-            db.prepare(
-                "SELECT DISTINCT conversation FROM agent_answer_receipts WHERE resume_pending=1",
-            )?
-            .query_map([], |r| r.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?
-        };
+        let conversations = self.store.db().query_column::<String>(
+            "SELECT DISTINCT conversation FROM agent_answer_receipts WHERE resume_pending=1",
+            [],
+        )?;
         for conversation in conversations {
             // A paused conversation replays them when the user continues it.
             if !self.store.paused(&conversation)? {
@@ -97,11 +93,8 @@ impl Core {
     }
 
     pub(in crate::lean) fn delivered_answers_pending(&self, conversation: &str) -> Result<bool> {
-        Ok(self.store.db().query_row(
-            "SELECT EXISTS(SELECT 1 FROM agent_answer_receipts WHERE conversation=?1 AND resume_pending=1)",
-            [conversation],
-            |r| r.get(0),
-        )?)
+        Ok(self.store.db().query_value("SELECT EXISTS(SELECT 1 FROM agent_answer_receipts WHERE conversation=?1 AND resume_pending=1)",
+            [conversation])?)
     }
 
     pub(in crate::lean) fn resume_delivered_answer(self: &Arc<Self>, conversation: &str) {
@@ -118,10 +111,9 @@ impl Core {
     }
 
     fn apply_delivered_answers(self: &Arc<Self>, conversation: &str) -> Result<()> {
-        let upto: i64 = self.store.db().query_row(
+        let upto: i64 = self.store.db().query_value(
             "SELECT coalesce(max(rowid),0) FROM agent_answer_receipts WHERE conversation=?1",
             [conversation],
-            |r| r.get(0),
         )?;
         if let Some(plan) = self.store.accepted_plan(conversation)? {
             self.continue_interrupted_plan(conversation, &plan, || {

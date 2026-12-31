@@ -565,11 +565,7 @@ fn attention_deferred_question_leaves_with_its_settled_task() {
     let project = dir.path().join("project");
     fs::create_dir(&project).unwrap();
     git::ok(&project, &["init", "-q"]).unwrap();
-    let conversation = core
-        .store
-        .create_conversation(project.to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = core.store.test_conversation(&project).id;
     let mut task = plan(&core.store, &conversation, &["a"]).remove(0);
     let turn = core
         .store
@@ -732,11 +728,10 @@ fn attention_planner_blocker_is_a_session_stop() {
 fn hide_message(store: &Store, conversation: &str, nth: u32) -> (PathBuf, PathBuf) {
     let stored: String = store
         .db()
-        .query_row(
+        .query_value(
             "SELECT text FROM messages WHERE conversation_id=?1 AND author='user'
              ORDER BY seq LIMIT 1 OFFSET ?2",
             params![conversation, nth],
-            |row| row.get(0),
         )
         .unwrap();
     let reference = Content::reference(&stored).unwrap();

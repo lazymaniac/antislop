@@ -28,17 +28,11 @@ impl Store {
 
 /// The scope of the latest plan, else the latest scope of the session.
 fn recorded_goal(db: &Connection, conversation: &str) -> Result<Option<String>> {
-    let planned: Option<String> = db.query_row(
-        "SELECT s.summary FROM plan_scopes b JOIN scopes s ON s.id=b.scope_id JOIN plans p ON p.id=b.plan_id WHERE p.conversation_id=?1 ORDER BY p.created_ms DESC,p.rowid DESC,b.revision DESC LIMIT 1",
-        [conversation],
-        |row| row.get(0),
-    ).optional()?;
+    let planned: Option<String> = db.query_value("SELECT s.summary FROM plan_scopes b JOIN scopes s ON s.id=b.scope_id JOIN plans p ON p.id=b.plan_id WHERE p.conversation_id=?1 ORDER BY p.created_ms DESC,p.rowid DESC,b.revision DESC LIMIT 1",
+        [conversation]).optional()?;
     if planned.is_some() {
         return Ok(planned);
     }
-    Ok(db.query_row(
-        "SELECT summary FROM scopes WHERE conversation_id=?1 ORDER BY created_ms DESC,rowid DESC LIMIT 1",
-        [conversation],
-        |row| row.get(0),
-    ).optional()?)
+    Ok(db.query_value("SELECT summary FROM scopes WHERE conversation_id=?1 ORDER BY created_ms DESC,rowid DESC LIMIT 1",
+        [conversation]).optional()?)
 }

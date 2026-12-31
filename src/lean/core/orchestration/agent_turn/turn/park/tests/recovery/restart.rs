@@ -38,10 +38,9 @@ impl Harness {
         self.core
             .store
             .db()
-            .query_row(
+            .query_value(
                 "SELECT count(*) FROM turns WHERE conversation_id=?1 AND role=?2",
                 [self.conversation.as_str(), role],
-                |row| row.get(0),
             )
             .unwrap()
     }

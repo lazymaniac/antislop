@@ -107,10 +107,9 @@ impl Core {
     }
 
     fn conversation_images(&self, conversation: &str, turn: &str, args: &Value) -> Result<Value> {
-        let provider: String = self.store.db().query_row(
+        let provider: String = self.store.db().query_value(
             "SELECT provider FROM turns WHERE id=?1 AND conversation_id=?2",
             rusqlite::params![turn, conversation],
-            |row| row.get(0),
         )?;
         require(
             agent::provider(&provider).is_ok_and(agent::supports_mcp_images),

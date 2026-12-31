@@ -104,7 +104,7 @@ fn blockers(fixture: &Fixture) -> Vec<String> {
 fn failed_planner_turns(fixture: &Fixture) -> i64 {
     let query = "SELECT COUNT(*) FROM turns WHERE role=?1 AND status='failed'";
     let db = fixture.core.store.db();
-    db.query_row(query, [PLANNER], |row| row.get(0)).unwrap()
+    db.query_value(query, [PLANNER]).unwrap()
 }
 
 /// Presses Space, lets consultations finish and waits for the proposed plan.

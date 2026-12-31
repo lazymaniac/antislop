@@ -95,7 +95,7 @@ impl Private {
     fn commit_root(&self) -> Result<()> {
         let empty = ["hash-object", "-w", "-t", "tree", "/dev/null"];
         let tree = git::ok(&self.path, &empty)?;
-        let subject = git::commit_subject(CommitPurpose::ReviewSnapshot);
+        let subject = CommitPurpose::ReviewSnapshot.subject();
         let root = git::ok(&self.path, &["commit-tree", &tree, "-m", subject])?;
         git::ok(&self.path, &["update-ref", "HEAD", &root]).map(drop)
     }

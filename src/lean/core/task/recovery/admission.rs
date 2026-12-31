@@ -8,17 +8,14 @@ pub(super) fn signal(
     req: &TaskRecoveryRequest,
     actor: &str,
 ) -> Result<Option<TaskRecoveryResponse>> {
-    if !matches!(
-        req.action,
-        RecoveryAction::CancelTask | RecoveryAction::RestartAgent
-    ) {
+    if !prepare::can_interrupt(&req.action) {
         return Ok(None);
     }
     // Validate the caller's token before signalling.
     let mut preview = prepare::load(core, req.clone(), actor)?;
     let _graph = core.locks.graph();
     core.store.assert_task_inputs(&preview.task)?;
-    if let Some(response) = prepare::interrupt_if_active(core, &mut preview) {
+    if let Some(response) = prepare::interrupt_if_active(core, &preview) {
         core.cancel_task_operations(&req.conversation, &preview.task.id);
         return Ok(Some(response));
     }
@@ -30,15 +27,15 @@ fn cancel_recovery(
     core: &Core,
     preview: &mut RecoveryWork,
 ) -> Result<Option<TaskRecoveryResponse>> {
-    let conversation = preview.req.conversation.clone();
     let operations = core.activity.operations.lock().expect("operation leases");
-    let matching = operations
+    let mut matching = operations
         .values()
         .filter(|op| {
-            op.conversation == conversation && op.task.as_deref() == Some(&preview.task.id)
+            op.conversation == preview.req.conversation
+                && op.task.as_deref() == Some(&preview.task.id)
         })
-        .collect::<Vec<_>>();
-    if matching.is_empty() {
+        .peekable();
+    if matching.peek().is_none() {
         return Ok(None);
     }
     require(
@@ -62,9 +59,10 @@ fn stop_cancelling(core: &Core, preview: &mut RecoveryWork) -> Result<TaskRecove
         status::CANCELLED,
         Some("manual recovery cancellation requested"),
     )?;
-    let mut response = response::interrupted(preview);
-    response.notice = "cancelling the active recovery operation".into();
-    Ok(response)
+    Ok(response::interrupted(
+        preview,
+        "cancelling the active recovery operation",
+    ))
 }
 
 /// A manual review holds no lock while its reviewer works, so only a cancel
@@ -90,7 +88,7 @@ pub(super) fn require_free(core: &Core, req: &TaskRecoveryRequest) -> Result<()>
 }
 
 /// The checks made again once the source scope is held.
-pub(super) fn admit(core: &Core, work: &mut RecoveryWork) -> Result<Option<TaskRecoveryResponse>> {
+pub(super) fn admit(core: &Core, work: &RecoveryWork) -> Result<Option<TaskRecoveryResponse>> {
     require_no_review(core, &work.req.action, &work.task.id)?;
     let _graph = core.locks.graph();
     let _integration = core.locks.integration();

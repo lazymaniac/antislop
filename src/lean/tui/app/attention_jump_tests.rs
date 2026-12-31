@@ -670,7 +670,7 @@ fn attention_jump_same_id_cross_daemon_and_unregistered_linked_worktree() {
     assert!(rendered.contains("2 of 2"));
 
     // Submit B's selected item via keyboard -> must go ONLY to B's client for req-b2.
-    assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    assert!(app.key(key_press(KeyCode::Enter)));
     let rpc_b = seen_b_rx
         .recv_timeout(Duration::from_secs(5))
         .expect("B client must receive approval answer");
@@ -816,14 +816,14 @@ fn attention_jump_started_by_a_key_survives_that_key_but_not_the_next_navigation
     assert!(app.has_pending_attention_landing());
 
     app.start_composer();
-    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('x')));
     assert_eq!(app.input.text, "x");
     assert!(
         app.has_pending_attention_landing(),
         "typing is no navigation"
     );
     app.leave_composer();
-    app.key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('?')));
     assert!(app.help.is_some(), "? opens help");
     assert!(!app.has_pending_attention_landing());
     assert!(
@@ -1189,7 +1189,7 @@ fn attention_jump_shows_the_whole_reason_of_every_session_stop() {
         assert!(!text.contains("TAIL_MARK"), "{role}:\n{text}");
         let mut seen = text;
         for _ in 0..20 {
-            app.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+            app.key(key_press(KeyCode::PageDown));
             seen.push_str(&frame_text(&mut app));
         }
         assert!(frame_text(&mut app).contains("TAIL_MARK"), "{role}");
@@ -1729,7 +1729,7 @@ fn edited_settings() -> config::ConfigEditor {
     let source = crate::config::EXAMPLE_TOML;
     let mut editor = config::ConfigEditor::new(source, "antislop.toml".into()).unwrap();
     editor.selected = 1;
-    editor.key(KeyEvent::new(KeyCode::Char('7'), KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Char('7')));
     assert!(editor.is_dirty());
     editor
 }
@@ -2261,8 +2261,8 @@ fn review_keys() -> Vec<KeyEvent> {
             .map(|c| plain(KeyCode::Char(c))),
     );
     keys.push(plain(KeyCode::Backspace));
-    keys.push(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
-    keys.push(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    keys.push(key_ctrl('x'));
+    keys.push(key_ctrl('r'));
     keys
 }
 
@@ -2386,18 +2386,15 @@ fn confirming_keys() -> Vec<KeyEvent> {
     let plain = |code| key_press(code);
     let mut keys = vec![plain(KeyCode::Enter)];
     keys.extend("y1 ".chars().map(|c| plain(KeyCode::Char(c))));
-    keys.push(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
-    keys.push(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+    keys.push(key_ctrl('s'));
+    keys.push(key_ctrl('y'));
     keys
 }
 
 #[test]
 fn attention_jump_returned_comment_editor_keeps_text_and_holds_sending() {
     let (_fixture, mut app, updates) = returned(|app| app.editor = Some(draft("text")));
-    let commands = [
-        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
-    ];
+    let commands = [key_press(KeyCode::Enter), key_ctrl('s')];
     press_twice(&mut app, &updates, &commands);
     press(&mut app, KeyCode::Char('y'));
     app.paste(" pasted");
@@ -2413,7 +2410,7 @@ fn attention_jump_returned_comment_editor_keeps_text_and_holds_sending() {
 fn attention_jump_returned_retirement_is_not_sent_or_discarded_before_a_move() {
     let (_fixture, mut app, updates) = returned(|app| app.open_flow_retire_task("t2"));
     let mut keys = confirming_keys();
-    keys.push(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    keys.push(key_press(KeyCode::Esc));
     press_twice(&mut app, &updates, &keys);
     let form = app.flow_editor.as_ref().expect("Esc is held");
     assert!(!form.sending && !form.request_ai_review);
@@ -2441,9 +2438,9 @@ fn attention_jump_returned_flow_editor_keeps_typed_and_pasted_text() {
     let typed = flow_text(&app);
     assert!(typed.contains("ypasted"), "{before} -> {typed}");
     let commands = [
-        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
-        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+        key_press(KeyCode::Enter),
+        key_ctrl('s'),
+        key_press(KeyCode::Esc),
     ];
     press_twice(&mut app, &updates, &commands);
     let form = app.flow_editor.as_ref().expect("Esc is held");
@@ -2474,7 +2471,7 @@ fn attention_jump_returned_graph_filters_change_nothing_before_a_move() {
     let (_fixture, mut app, updates) = returned(|app| app.graph_filters = Some(Default::default()));
     let before = (app.relations, app.graph_scope.clone());
     let mut keys = confirming_keys();
-    keys.push(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+    keys.push(key_press(KeyCode::Char('r')));
     press_twice(&mut app, &updates, &keys);
     assert_eq!((app.relations, app.graph_scope.clone()), before);
     press(&mut app, KeyCode::Down);
@@ -2518,12 +2515,8 @@ fn attention_jump_returned_consent_integrates_nothing_before_a_move() {
 fn attention_jump_returned_settings_hold_commands_and_keep_text() {
     let (_fixture, mut app, updates) = returned(|app| app.config_editor = Some(edited_settings()));
     let before = settings(&app);
-    let mut commands = vec![KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)];
-    commands.extend(
-        "sndro"
-            .chars()
-            .map(|c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)),
-    );
+    let mut commands = vec![key_press(KeyCode::Enter)];
+    commands.extend("sndro".chars().map(key_ctrl));
     press_twice(&mut app, &updates, &commands);
     assert_eq!(settings(&app), before);
     press(&mut app, KeyCode::Char('8'));

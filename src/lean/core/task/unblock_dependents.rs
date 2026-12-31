@@ -178,21 +178,16 @@ mod start_tests {
 
     #[test]
     fn another_plan_start_does_not_wait_for_an_active_writers_integration_lock() {
-        let directory = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&directory.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(directory.path().to_str().unwrap())
-            .unwrap();
+        let (_directory, core, conversation) = Core::example_session();
         core.activity
             .plans
             .lock()
             .unwrap()
-            .insert(conversation.id.clone(), Arc::new(AtomicBool::new(false)));
+            .insert(conversation.clone(), Arc::new(AtomicBool::new(false)));
         let held = core.locks.integrating.lock().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let worker = core.clone();
-        let id = conversation.id.clone();
+        let id = conversation.clone();
         let joining = std::thread::spawn(move || {
             let result =
                 worker.start_plan(&id, "replacement", |_, _| panic!("replacement was queued"));
@@ -205,19 +200,13 @@ mod start_tests {
             .expect("replacement start waited on active integration")
             .unwrap_err();
         assert!(error.contains("a plan is already running"), "{error}");
-        assert!(core.activity.plan_running(&conversation.id));
-        core.activity.plans.lock().unwrap().remove(&conversation.id);
+        assert!(core.activity.plan_running(&conversation));
+        core.activity.plans.lock().unwrap().remove(&conversation);
     }
 
     #[test]
     fn continuing_a_plan_that_another_start_just_took_is_no_error() {
-        let directory = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&directory.path().join("state"));
-        let id = core
-            .store
-            .create_conversation(directory.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (_directory, core, id) = Core::example_session();
         let task = json!({"id":"only","title":"Only","goal":"List inputs","kind":"analysis",
             "change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Done"}]});
         let mut task = core.store.add_plan(&id, &[task]).unwrap().remove(0);

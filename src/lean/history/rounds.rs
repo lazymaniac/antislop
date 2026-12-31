@@ -43,7 +43,7 @@ impl Store {
             .query_row(
                 "SELECT status,content FROM task_rounds WHERE task_id=?1 AND round=?2",
                 params![task, round],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.try_into(),
             )
             .optional()?;
         match encoded {
@@ -73,10 +73,9 @@ impl Store {
     }
 
     fn unavailable_round_record(&self, current: &Task, round: u32) -> Result<Value> {
-        let assigned: bool = self.db().query_row(
+        let assigned: bool = self.db().query_value(
             "SELECT EXISTS(SELECT 1 FROM turn_scopes WHERE task_id=?1 AND round=?2)",
             params![current.id, round],
-            |r| r.get(0),
         )?;
         crate::require(assigned, "round history is unavailable")?;
         Ok(
@@ -161,15 +160,7 @@ impl Store {
         if let Some(generation) = result["input_generation"].as_i64() {
             return Ok(generation);
         }
-        let db = self.db();
-        let mut statement = db.prepare(
-            "SELECT DISTINCT i.generation FROM turns t JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs i ON i.turn_id=t.id WHERE s.task_id=?1 AND s.round=?2 AND t.role='reviewer:'||?1 ORDER BY i.generation",
-        )?;
-        let generations: Vec<i64> = statement
-            .query_map(params![task, round], |row| row.get(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        drop(statement);
-        drop(db);
+        let generations: Vec<i64> = self.db().query_column("SELECT DISTINCT i.generation FROM turns t JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs i ON i.turn_id=t.id WHERE s.task_id=?1 AND s.round=?2 AND t.role='reviewer:'||?1 ORDER BY i.generation", params![task, round])?;
         match generations.as_slice() {
             [generation] => Ok(*generation),
             [] => {
@@ -188,7 +179,7 @@ impl Store {
     }
 
     fn load_round_messages(&self, task: &str, round: u32) -> Result<Vec<Value>> {
-        query_rows(&self.db(), "SELECT m.id,m.sender,m.recipient,m.text,m.delivered_turn FROM mail m LEFT JOIN mail_scopes s ON s.mail_id=m.id
+        self.db().query_rows("SELECT m.id,m.sender,m.recipient,m.text,m.delivered_turn FROM mail m LEFT JOIN mail_scopes s ON s.mail_id=m.id
             WHERE m.conversation_id=(SELECT conversation_id FROM tasks WHERE id=?1)
             AND ((s.task_id=?1 AND s.round=?2 AND m.delivered_turn IS NULL
                 AND NOT EXISTS(SELECT 1 FROM mail_sources source WHERE source.mail_id=m.id)) OR m.delivered_turn IN (SELECT turn_id FROM turn_scopes WHERE task_id=?1 AND round=?2)
@@ -233,7 +224,7 @@ impl Store {
         task: &str,
         round: u32,
     ) -> Result<Option<(u32, String)>> {
-        let row: Option<(u32,String)> = self.db().query_row("SELECT s.round,r.result FROM agent_results r JOIN turns t ON t.id=r.turn_id JOIN turn_scopes s ON s.turn_id=t.id WHERE s.task_id=?1 AND s.round<=?2 AND t.role='worker:'||?1 AND json_extract(r.result,'$.type')='completed' ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",params![task,round],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        let row: Option<(u32,String)> = self.db().query_row("SELECT s.round,r.result FROM agent_results r JOIN turns t ON t.id=r.turn_id JOIN turn_scopes s ON s.turn_id=t.id WHERE s.task_id=?1 AND s.round<=?2 AND t.role='worker:'||?1 AND json_extract(r.result,'$.type')='completed' ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",params![task,round],|r| r.try_into()).optional()?;
         row.map(|(round, result)| {
             let result: crate::lean::turn_result::TurnResult = serde_json::from_str(&result)?;
             Ok((round, result.text().to_owned()))
@@ -257,9 +248,7 @@ impl Store {
 }
 
 fn stored_rounds(db: &rusqlite::Connection, task: &str) -> Result<Vec<Value>> {
-    query_rows(
-        db,
-        "SELECT round,status FROM task_rounds WHERE task_id=?1 ORDER BY round",
+    db.query_rows("SELECT round,status FROM task_rounds WHERE task_id=?1 ORDER BY round",
         [task],
         |row| {
             Ok(
@@ -294,7 +283,7 @@ fn add_current_round(db: &rusqlite::Connection, task: &str, rounds: &mut Vec<Val
         .query_row(
             "SELECT round,status FROM tasks WHERE id=?1",
             [task],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     if let Some((round, status)) = current
@@ -315,9 +304,7 @@ fn round_exists(rounds: &[Value], round: u32) -> bool {
 type HandoffRound = (u32, String, bool, bool);
 
 fn load_round_turns(db: &rusqlite::Connection, task: &str, round: u32) -> Result<Vec<Value>> {
-    let rows = query_rows(
-        db,
-        "SELECT t.id,t.role,t.status,t.session_id,t.finished_ms,t.provider,(SELECT profile FROM run_contexts WHERE turn_id=t.id),t.conversation_id FROM turns t JOIN turn_scopes s ON s.turn_id=t.id WHERE s.task_id=?1 AND s.round=?2 ORDER BY t.started_ms,t.rowid",
+    let rows = db.query_rows("SELECT t.id,t.role,t.status,t.session_id,t.finished_ms,t.provider,(SELECT profile FROM run_contexts WHERE turn_id=t.id),t.conversation_id FROM turns t JOIN turn_scopes s ON s.turn_id=t.id WHERE s.task_id=?1 AND s.round=?2 ORDER BY t.started_ms,t.rowid",
         params![task, round],
         |row| {
             Ok((
@@ -349,9 +336,7 @@ fn load_round_turns(db: &rusqlite::Connection, task: &str, round: u32) -> Result
 }
 
 fn load_native_sessions(db: &rusqlite::Connection, task: &str, round: u32) -> Result<Vec<Value>> {
-    query_rows(
-        db,
-        "SELECT t.role,COALESCE(r.provider_thread_id,r.provider_session_id,t.session_id) FROM tasks k JOIN turns t ON t.conversation_id=k.conversation_id AND t.role IN ('worker:'||k.id,'reviewer:'||k.id) JOIN run_contexts r ON r.turn_id=t.id JOIN turn_scopes current_scope ON current_scope.turn_id=t.id AND current_scope.round=k.round WHERE k.id=?1 AND k.round=?2 AND t.id=(SELECT p.id FROM turns p WHERE p.conversation_id=t.conversation_id AND p.role=t.role ORDER BY p.started_ms DESC,p.rowid DESC LIMIT 1)",
+    db.query_rows("SELECT t.role,COALESCE(r.provider_thread_id,r.provider_session_id,t.session_id) FROM tasks k JOIN turns t ON t.conversation_id=k.conversation_id AND t.role IN ('worker:'||k.id,'reviewer:'||k.id) JOIN run_contexts r ON r.turn_id=t.id JOIN turn_scopes current_scope ON current_scope.turn_id=t.id AND current_scope.round=k.round WHERE k.id=?1 AND k.round=?2 AND t.id=(SELECT p.id FROM turns p WHERE p.conversation_id=t.conversation_id AND p.role=t.role ORDER BY p.started_ms DESC,p.rowid DESC LIMIT 1)",
         params![task, round],
         |row| {
             Ok(serde_json::json!({
@@ -366,10 +351,8 @@ fn load_handoff_round_rows(
     task: &str,
     through: u32,
 ) -> Result<Vec<HandoffRound>> {
-    query_rows(
-        db,
-        "SELECT r.round,r.content,EXISTS(SELECT 1 FROM turn_scopes s JOIN turns t ON t.id=s.turn_id WHERE s.task_id=r.task_id AND s.round=r.round AND t.role='worker:'||r.task_id),EXISTS(SELECT 1 FROM turn_scopes s JOIN turns t ON t.id=s.turn_id WHERE s.task_id=r.task_id AND s.round=r.round AND t.role='worker:'||r.task_id AND t.status='done') FROM task_rounds r WHERE r.task_id=?1 AND r.round>0 AND r.round<=?2 ORDER BY r.round DESC",
+    db.query_rows("SELECT r.round,r.content,EXISTS(SELECT 1 FROM turn_scopes s JOIN turns t ON t.id=s.turn_id WHERE s.task_id=r.task_id AND s.round=r.round AND t.role='worker:'||r.task_id),EXISTS(SELECT 1 FROM turn_scopes s JOIN turns t ON t.id=s.turn_id WHERE s.task_id=r.task_id AND s.round=r.round AND t.role='worker:'||r.task_id AND t.status='done') FROM task_rounds r WHERE r.task_id=?1 AND r.round>0 AND r.round<=?2 ORDER BY r.round DESC",
         params![task, through],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        |row| row.try_into(),
     )
 }

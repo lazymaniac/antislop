@@ -137,26 +137,20 @@ fn decode_risks(raw: &str) -> Result<Vec<ReviewRiskSelection>> {
 }
 
 pub(crate) fn task_exists_tx(tx: &Connection, task: &str) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)",
-        [task],
-        |row| row.get(0),
-    )?)
+    Ok(tx.query_value("SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)", [task])?)
 }
 
 pub(crate) fn task_belongs_tx(tx: &Connection, task: &str, conversation: &str) -> Result<bool> {
-    Ok(tx.query_row(
+    Ok(tx.query_value(
         "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND conversation_id=?2)",
         params![task, conversation],
-        |row| row.get(0),
     )?)
 }
 
 pub(crate) fn current_generation_tx(tx: &Connection, task: &str) -> Result<i64> {
-    Ok(tx.query_row(
+    Ok(tx.query_value(
         "SELECT coalesce((SELECT generation FROM task_inputs WHERE task_id=?1), 0)",
         [task],
-        |row| row.get(0),
     )?)
 }
 
@@ -166,20 +160,18 @@ pub(crate) fn marker_format_tx(
     generation: i64,
 ) -> Result<Option<String>> {
     Ok(tx
-        .query_row(
+        .query_value(
             "SELECT format FROM task_review_risk_bindings WHERE task_id=?1 AND generation=?2",
             params![task, generation],
-            |row| row.get(0),
         )
         .optional()?)
 }
 
 pub(crate) fn pin_json_tx(tx: &Connection, task: &str, generation: i64) -> Result<Option<String>> {
     Ok(tx
-        .query_row(
+        .query_value(
             "SELECT risks FROM task_review_risks WHERE task_id=?1 AND generation=?2",
             params![task, generation],
-            |row| row.get(0),
         )
         .optional()?)
 }
@@ -235,10 +227,9 @@ fn paired_binding_tx(
 /// True when a marked review turn was registered for this generation, so
 /// its generation marker/pin are required rather than legacy-derivable.
 pub(crate) fn marked_by_turn_tx(tx: &Connection, task: &str, generation: i64) -> Result<bool> {
-    Ok(tx.query_row(
+    Ok(tx.query_value(
         "SELECT EXISTS(SELECT 1 FROM turn_review_risk_bindings WHERE task_id=?1 AND generation=?2)",
         params![task, generation],
-        |row| row.get(0),
     )?)
 }
 
@@ -249,11 +240,8 @@ fn required_binding_missing_error(task: &str, generation: i64) -> Error {
 }
 
 pub(crate) fn has_legacy_reviewer_tx(tx: &Connection, task: &str, generation: i64) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM turns t JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs i ON i.turn_id=t.id WHERE s.task_id=?1 AND i.generation=?2 AND t.role='reviewer:'||?1)",
-        params![task, generation],
-        |row| row.get(0),
-    )?)
+    Ok(tx.query_value("SELECT EXISTS(SELECT 1 FROM turns t JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs i ON i.turn_id=t.id WHERE s.task_id=?1 AND i.generation=?2 AND t.role='reviewer:'||?1)",
+        params![task, generation])?)
 }
 
 pub(crate) fn retained_contract_tx(
@@ -261,19 +249,16 @@ pub(crate) fn retained_contract_tx(
     task: &str,
 ) -> Result<crate::lean::tasks::TaskContract> {
     let spec: Option<String> = tx
-        .query_row(
+        .query_value(
             "SELECT spec FROM task_contracts WHERE task_id=?1 ORDER BY version DESC LIMIT 1",
             [task],
-            |row| row.get(0),
         )
         .optional()?
         .or_else(|| {
-            tx.query_row("SELECT spec FROM tasks WHERE id=?1", [task], |row| {
-                row.get(0)
-            })
-            .optional()
-            .ok()
-            .flatten()
+            tx.query_value("SELECT spec FROM tasks WHERE id=?1", [task])
+                .optional()
+                .ok()
+                .flatten()
         });
     let Some(spec) = spec else {
         return Err(Error::Invalid(format!(
@@ -444,9 +429,7 @@ impl Store {
     pub fn review_risk_binding_for_turn(&self, turn: &str) -> Result<ReviewRiskBinding> {
         let db = self.db();
         let role: String = db
-            .query_row("SELECT role FROM turns WHERE id=?1", [turn], |row| {
-                row.get::<_, String>(0)
-            })
+            .query_value::<String>("SELECT role FROM turns WHERE id=?1", [turn])
             .optional()?
             .ok_or_else(|| Error::Invalid(format!("no turn {turn}")))?;
         let Some((task, is_reviewer)) = crate::lean::task_role(&role) else {
@@ -460,10 +443,9 @@ impl Store {
         )?;
         let task = task.to_owned();
         let generation: i64 = db
-            .query_row(
+            .query_value(
                 "SELECT generation FROM turn_inputs WHERE turn_id=?1",
                 [turn],
-                |row| row.get(0),
             )
             .optional()?
             .ok_or_else(|| {
@@ -472,10 +454,9 @@ impl Store {
                 ))
             })?;
         let scoped_task: Option<String> = db
-            .query_row(
+            .query_value::<Option<String>>(
                 "SELECT task_id FROM turn_scopes WHERE turn_id=?1",
                 [turn],
-                |row| row.get::<_, Option<String>>(0),
             )
             .optional()?
             .flatten();
@@ -487,13 +468,7 @@ impl Store {
             .query_row(
                 "SELECT task_id,generation,format FROM turn_review_risk_bindings WHERE turn_id=?1",
                 [turn],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
-                },
+                |row| <(String, i64, String)>::try_from(row),
             )
             .optional()?
         {

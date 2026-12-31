@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Vec<Task>) {
-    let (directory, core, conversation) = core();
+    let (directory, core, conversation) = Core::example_session();
     let message = core
         .store
         .add_message(
@@ -307,11 +307,7 @@ fn evidence_is_immutable_scoped_and_not_a_filesystem_or_history_backdoor() {
     let metadata: String = core
         .store
         .db()
-        .query_row(
-            "SELECT group_concat(label||sha256) FROM agent_evidence",
-            [],
-            |r| r.get(0),
-        )
+        .query_value("SELECT group_concat(label||sha256) FROM agent_evidence", [])
         .unwrap();
     assert!(!metadata.contains("exit=137"));
     let mut changed = args["text"].as_str().unwrap().as_bytes().to_vec();
@@ -819,7 +815,7 @@ fn harmless_source_arguments_are_accepted_and_a_missing_review_is_an_answer() {
 
 #[test]
 fn a_reviewer_gets_the_scenario_back_and_only_required_proof_is_checked() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let mut task = core
         .store
         .add_plan(&conversation, &[

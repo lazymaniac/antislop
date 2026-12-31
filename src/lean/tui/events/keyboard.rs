@@ -325,6 +325,7 @@ impl App {
                 }
             }
             if key.code == KeyCode::Char('t') {
+                self.workbench_select_tab(WorkbenchTab::Pty);
                 self.focus_native_terminal();
                 return true;
             }
@@ -605,8 +606,7 @@ impl App {
         true
     }
 
-    fn focus_native_terminal(&mut self) {
-        self.workbench_select_tab(WorkbenchTab::Pty);
+    pub(in crate::lean::tui) fn focus_native_terminal(&mut self) {
         self.navigation.focus = NavigationFocus::WorkbenchTerminal;
         self.navigation.update_presentation(|presentation| {
             presentation.focus = NavigationFocus::WorkbenchTerminal;

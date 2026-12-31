@@ -2,16 +2,11 @@ mod common;
 mod support;
 use antislop::{
     config::Config,
-    lean::{
-        Core,
-        daemon::{Client, Request},
-        store::Store,
-    },
+    lean::{Core, daemon::Request, store::Store},
 };
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 fn fake_clis(dir: &Path) -> (PathBuf, PathBuf) {
     let codex = dir.join("codex");
@@ -45,53 +40,6 @@ print(json.dumps({"event": "result", "result": {"conversation_id": "c1", "status
 fn test_config(codex: &Path, agy: &Path) -> Config {
     let text = common::fixture_config_toml(codex, Some(agy));
     Config::from_toml(&text).unwrap()
-}
-
-struct DaemonGuard {
-    child: common::ChildGuard,
-    client: Client,
-}
-
-impl DaemonGuard {
-    fn start(project: &Path, config: &Path, state: &Path) -> Self {
-        common::runtime_environment(project);
-        std::fs::create_dir_all(state).unwrap();
-        std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
-            .arg("__core")
-            .arg(project)
-            .arg(config)
-            .arg(state)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::inherit())
-            .spawn()
-            .map(common::ChildGuard::new)
-            .unwrap();
-        let client = Client::at(state);
-        let deadline = Instant::now() + Duration::from_secs(120);
-        while Instant::now() < deadline {
-            if client
-                .call(&Request::Control(
-                    antislop::lean::daemon::ControlRequest::Identity,
-                ))
-                .is_ok()
-            {
-                return Self { child, client };
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-        panic!("daemon did not start within 10 seconds");
-    }
-}
-
-impl Drop for DaemonGuard {
-    fn drop(&mut self) {
-        common::stop_daemon(&self.client);
-        self.child.stop();
-    }
 }
 
 // 1. Multiple plans with repeating short labels ('t1', 't2' in plan 1 and plan 2).
@@ -456,7 +404,7 @@ fn daemon_rejects_foreign_scope_requests() {
     common::initialize_git_project(&project_a);
     common::initialize_git_project(&project_b);
     let state_a = dir.path().join("state_a");
-    let daemon_a = DaemonGuard::start(&project_a, &config_path, &state_a);
+    let daemon_a = common::Daemon::start(&project_a, &config_path, &state_a, None);
 
     // Start conversation in project A
     let conv_a = daemon_a
@@ -469,7 +417,7 @@ fn daemon_rejects_foreign_scope_requests() {
 
     // Start a daemon in project B
     let state_b = dir.path().join("state_b");
-    let daemon_b = DaemonGuard::start(&project_b, &config_path, &state_b);
+    let daemon_b = common::Daemon::start(&project_b, &config_path, &state_b, None);
     let store_b = Store::open(&state_b.join("core.db")).unwrap();
     let foreign_in_b = store_b
         .create_conversation(&project_a.canonicalize().unwrap().to_string_lossy())

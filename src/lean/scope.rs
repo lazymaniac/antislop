@@ -1,6 +1,6 @@
 //! Immutable plan scope and original sources; acceptance checks live on tasks.
 use crate::lean::prompts;
-use crate::lean::store::fix_started_ms;
+use crate::lean::store::{QueryExt, fix_started_ms};
 use crate::lean::{Core, Store, store};
 use crate::{Result, require};
 use rusqlite::{OptionalExtension, params};
@@ -29,7 +29,7 @@ pub(in crate::lean) fn require_task_inputs(
     task: &store::Task,
 ) -> Result<()> {
     require(
-        db.query_row("SELECT i.generation FROM task_inputs i JOIN tasks t ON t.id=i.task_id WHERE t.id=?1 AND t.plan_id=?2",params![task.id,task.plan_id],|r|r.get::<_,i64>(0)).optional()? == Some(task.input_generation),
+        db.query_value::<i64>("SELECT i.generation FROM task_inputs i JOIN tasks t ON t.id=i.task_id WHERE t.id=?1 AND t.plan_id=?2",params![task.id,task.plan_id]).optional()? == Some(task.input_generation),
         "stale task generation; result retained in turn history",
     )
 }
@@ -39,35 +39,27 @@ impl Store {
         require(!summary.trim().is_empty(), "scope must not be empty")?;
         let mut db = self.db();
         let tx = db.transaction()?;
-        let upto = tx.query_row(
+        let upto = tx.query_value::<i64>(
             "SELECT coalesce(max(seq),0) FROM messages WHERE conversation_id=?1",
             [conversation],
-            |r| r.get::<_, i64>(0),
         )?;
-        let scope = Scope {
-            id: crate::id(),
-            conversation_id: conversation.into(),
-            summary: summary.into(),
-            upto_message: upto as u64,
-            source_ids: Vec::new(),
-        };
+        let id = crate::id();
         tx.execute(
             "INSERT INTO scopes VALUES(?1,?2,?3,?4,?5)",
-            params![scope.id, conversation, summary, upto, store::now_ms()],
+            params![id, conversation, summary, upto, store::now_ms()],
         )?;
-        tx.execute("INSERT INTO scope_documents SELECT ?1,id FROM conversation_sources WHERE conversation_id=?2", params![scope.id,conversation])?;
+        tx.execute("INSERT INTO scope_documents SELECT ?1,id FROM conversation_sources WHERE conversation_id=?2", params![id,conversation])?;
         tx.commit()?;
         drop(db);
-        self.scope(conversation, &scope.id)
+        self.scope(conversation, &id)
     }
 
     pub fn scope(&self, conversation: &str, id: &str) -> Result<Scope> {
         let mut scope=self.db().query_row("SELECT id,conversation_id,summary,upto_message FROM scopes WHERE id=?1 AND conversation_id=?2",params![id,conversation],|r|Ok(Scope{id:r.get(0)?,conversation_id:r.get(1)?,summary:r.get(2)?,upto_message:r.get::<_,i64>(3)? as u64,source_ids:Vec::new()}))?;
-        scope.source_ids = self
-            .db()
-            .prepare("SELECT source_id FROM scope_documents WHERE scope_id=?1 ORDER BY source_id")?
-            .query_map([id], |r| r.get(0))?
-            .collect::<std::result::Result<_, _>>()?;
+        scope.source_ids = self.db().query_column(
+            "SELECT source_id FROM scope_documents WHERE scope_id=?1 ORDER BY source_id",
+            [id],
+        )?;
         Ok(scope)
     }
 
@@ -76,7 +68,7 @@ impl Store {
         conversation: &str,
         id: &str,
     ) -> Result<bool> {
-        Ok(!self.db().query_row("SELECT EXISTS(SELECT 1 FROM conversation_sources s WHERE s.conversation_id=?1 AND NOT EXISTS(SELECT 1 FROM scope_documents d WHERE d.scope_id=?2 AND d.source_id=s.id))",params![conversation,id],|r|r.get::<_,bool>(0))?)
+        Ok(!self.db().query_value::<bool>("SELECT EXISTS(SELECT 1 FROM conversation_sources s WHERE s.conversation_id=?1 AND NOT EXISTS(SELECT 1 FROM scope_documents d WHERE d.scope_id=?2 AND d.source_id=s.id))",params![conversation,id])?)
     }
 
     pub(in crate::lean) fn additional_source_context(
@@ -84,7 +76,7 @@ impl Store {
         conversation: &str,
         scope: Option<&str>,
     ) -> Result<String> {
-        let sources=self.db().prepare("SELECT id,reference FROM conversation_sources s WHERE conversation_id=?1 AND NOT EXISTS(SELECT 1 FROM scope_documents d WHERE d.scope_id=?2 AND d.source_id=s.id) ORDER BY created_ms,id")?.query_map(params![conversation,scope],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<std::result::Result<Vec<_>,_>>()?;
+        let sources=self.db().query_rows("SELECT id,reference FROM conversation_sources s WHERE conversation_id=?1 AND NOT EXISTS(SELECT 1 FROM scope_documents d WHERE d.scope_id=?2 AND d.source_id=s.id) ORDER BY created_ms,id", params![conversation,scope], |r| <(String, String)>::try_from(r))?;
         let mut text = String::new();
         for (id, reference) in sources {
             self.source_text(conversation, &id)?;
@@ -101,10 +93,9 @@ impl Store {
     pub fn plan_scope_id(&self, plan: &str) -> Result<Option<String>> {
         Ok(self
             .db()
-            .query_row(
+            .query_value(
                 "SELECT scope_id FROM plan_scopes WHERE plan_id=?1 ORDER BY revision DESC LIMIT 1",
                 [plan],
-                |r| r.get(0),
             )
             .optional()?)
     }
@@ -156,7 +147,7 @@ impl Store {
         let (reference, hash): (String, String) = self.db().query_row(
             "SELECT reference,hash FROM conversation_sources WHERE conversation_id=?1 AND id=?2",
             params![conversation, source],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.try_into(),
         )?;
         let text = self.content.read(&serde_json::from_str(&reference)?)?;
         require(
@@ -182,7 +173,7 @@ impl Store {
                 message.author, message.seq, message.text
             ));
         }
-        let sources=self.db().prepare("SELECT s.id,s.reference FROM conversation_sources s JOIN scope_documents d ON d.source_id=s.id WHERE d.scope_id=?1 ORDER BY s.created_ms,s.id")?.query_map([&scope.id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<std::result::Result<Vec<_>,_>>()?;
+        let sources=self.db().query_rows("SELECT s.id,s.reference FROM conversation_sources s JOIN scope_documents d ON d.source_id=s.id WHERE d.scope_id=?1 ORDER BY s.created_ms,s.id", [&scope.id], |r| <(String, String)>::try_from(r))?;
         for (id, reference) in sources {
             self.source_text(conversation, &id)?;
             let path = self.content.path(&serde_json::from_str(&reference)?)?;
@@ -215,25 +206,24 @@ impl Store {
     pub(in crate::lean) fn fix_scope_changed(&self, conversation: &str) -> Result<bool> {
         let db = self.db();
         let since = fix_started_ms(&db, conversation)?;
-        Ok(db.query_row(
+        Ok(db.query_value(
             "SELECT EXISTS(SELECT 1 FROM scope_revision_proposals s
              JOIN plan_revision_jobs j ON j.id=s.request JOIN plans p ON p.id=j.plan_id
              WHERE j.conversation_id=?1 AND s.state='accepted' AND p.created_ms>=?2)",
             rusqlite::params![conversation, since],
-            |row| row.get(0),
         )?)
     }
 
     pub(in crate::lean) fn pending_scope_revision(&self, plan: &str) -> Result<Option<String>> {
-        Ok(self.db().query_row("SELECT p.request FROM scope_revision_proposals p JOIN plan_revision_jobs j ON j.id=p.request WHERE j.plan_id=?1 AND p.state='awaiting_acceptance' AND j.status='awaiting_acceptance'",[plan],|r|r.get(0)).optional()?)
+        Ok(self.db().query_value("SELECT p.request FROM scope_revision_proposals p JOIN plan_revision_jobs j ON j.id=p.request WHERE j.plan_id=?1 AND p.state='awaiting_acceptance' AND j.status='awaiting_acceptance'",[plan]).optional()?)
     }
 
     pub(in crate::lean) fn scope_revision_token(&self, request: &str) -> Result<String> {
-        Ok(self.db().query_row("SELECT fingerprint FROM scope_revision_proposals WHERE request=?1 AND state='awaiting_acceptance'",[request],|r|r.get(0))?)
+        Ok(self.db().query_value("SELECT fingerprint FROM scope_revision_proposals WHERE request=?1 AND state='awaiting_acceptance'",[request])?)
     }
 
     pub(in crate::lean) fn scope_holds_task(&self, task: &str) -> Result<bool> {
-        Ok(self.db().query_row("SELECT EXISTS(SELECT 1 FROM scope_revision_proposals p JOIN json_each(p.affected) a WHERE p.state='awaiting_acceptance' AND a.value=?1)",[task],|r|r.get(0))?)
+        Ok(self.db().query_value("SELECT EXISTS(SELECT 1 FROM scope_revision_proposals p JOIN json_each(p.affected) a WHERE p.state='awaiting_acceptance' AND a.value=?1)",[task])?)
     }
 }
 

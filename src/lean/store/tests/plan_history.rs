@@ -93,10 +93,9 @@ fn plan_history_cost_as_conversation_turns_grow() {
         {
             let db = store.db();
             let existing: i64 = db
-                .query_row(
+                .query_value(
                     "SELECT COUNT(*) FROM turns WHERE conversation_id=?1",
                     [&conversation.id],
-                    |r| r.get(0),
                 )
                 .unwrap();
             let mut insert = db.prepare(
@@ -164,14 +163,11 @@ fn plan_history_cost_as_conversation_turns_grow() {
         let p95 = samples[47].as_micros();
         let legacy_p50 = legacy_samples[25].as_micros();
         let legacy_p95 = legacy_samples[47].as_micros();
-        let selected_rows: i64 = store.db().query_row(
-            "SELECT COUNT(*) FROM turns WHERE conversation_id=?1 AND (plan_id=?2 OR role IN ('worker:target','reviewer:target'))",
-            rusqlite::params![conversation.id, task.plan_id],
-            |r| r.get(0),
-        ).unwrap();
+        let selected_rows: i64 = store.db().query_value("SELECT COUNT(*) FROM turns WHERE conversation_id=?1 AND (plan_id=?2 OR role IN ('worker:target','reviewer:target'))",
+            rusqlite::params![conversation.id, task.plan_id]).unwrap();
         let db = store.db();
-        let page_count: i64 = db.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
-        let page_size: i64 = db.query_row("PRAGMA page_size", [], |r| r.get(0)).unwrap();
+        let page_count: i64 = db.query_value("PRAGMA page_count", []).unwrap();
+        let page_size: i64 = db.query_value("PRAGMA page_size", []).unwrap();
         drop(db);
         let database_bytes = page_count * page_size;
         let wal_bytes = std::fs::metadata(format!("{}-wal", db_path.display()))

@@ -616,9 +616,7 @@ fn live_cli_that_never_connects_is_cancellable_and_cleaned_up() {
     let process_rows: i64 = core
         .store
         .db()
-        .query_row("SELECT COUNT(*) FROM native_processes", [], |row| {
-            row.get(0)
-        })
+        .query_value("SELECT COUNT(*) FROM native_processes", [])
         .unwrap();
     assert_eq!(process_rows, 0, "the timed-out CLI must be reaped");
 }
@@ -962,11 +960,7 @@ fn a_provider_limit_parks_without_blocking_later_launches_or_restart() {
     profile.model = None;
     let state = directory.path().join("state");
     let core = Core::open(&state, config.clone()).unwrap();
-    let conversation = core
-        .store
-        .create_conversation(directory.path().to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = core.store.test_conversation(directory.path()).id;
     let probe = |core: &Arc<Core>, role: &str| {
         let setup = crate::lean::TurnSetup::new(
             crate::lean::SessionPolicy::Independent,
@@ -1586,7 +1580,7 @@ fn answer_as_user(core: Arc<Core>, choice: &'static str) -> thread::JoinHandle<(
             let open = core.store.db().query_row(
                 "SELECT conversation_id,id FROM approvals WHERE state='open' AND decider='user'",
                 [],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                |row| <(String, String)>::try_from(row),
             );
             if let Ok((conversation, request)) = open {
                 core.answer_approval(&conversation, &request, choice)
@@ -1799,11 +1793,7 @@ fn claude_2_1_353_production_approver_pty_smoke() {
     fs::create_dir(&project).unwrap();
     let outside = dir.path().join("outside");
     fs::create_dir(&outside).unwrap();
-    let conversation = core
-        .store
-        .create_conversation(project.to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = core.store.test_conversation(&project).id;
     let spec = agent::Spec {
         args: env::var("ANTISLOP_REAL_CLI_ARGS")
             .map(|args| args.split_whitespace().map(str::to_owned).collect())
@@ -1842,10 +1832,9 @@ fn claude_2_1_353_production_approver_pty_smoke() {
         request = core
             .store
             .db()
-            .query_row(
+            .query_value::<String>(
                 "SELECT id FROM approvals WHERE conversation_id=?1 AND state='open'",
                 [&conversation],
-                |row| row.get::<_, String>(0),
             )
             .ok();
         if request.is_some() {
@@ -1860,7 +1849,7 @@ fn claude_2_1_353_production_approver_pty_smoke() {
         .query_row(
             "SELECT kind,decider,summary FROM approvals WHERE id=?1",
             [&request],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .unwrap();
     eprintln!("approval request {request}: kind={kind} decider={decider} summary={summary:?}");
@@ -2104,9 +2093,7 @@ fn single_agent_closes_the_previous_cli_before_launching_another_role() {
     let processes: i64 = core
         .store
         .db()
-        .query_row("SELECT COUNT(*) FROM native_processes", [], |row| {
-            row.get(0)
-        })
+        .query_value("SELECT COUNT(*) FROM native_processes", [])
         .unwrap();
     assert_eq!(processes, 1);
 }
@@ -2216,10 +2203,7 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
         drop(session);
         core.native.shutdown().unwrap();
         // Reopen the actual durable store through Core's daemon recovery path.
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap();
+        let conversation = core.store.test_conversation(dir.path());
         let saved = core
             .store
             .start_turn(&conversation.id, "worker:recovery", "pi", 0, None)
@@ -2313,11 +2297,7 @@ fn pi_core_rounds_continue_and_startup_retry_binds_only_the_ready_session() {
             script.replacen("#!/bin/sh\n", &format!("#!/bin/sh\n{retry}"), 1),
         )
         .unwrap();
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(dir.path()).id;
         let mut task = core.store.add_plan(&conversation, &[json!({"id":"pi-rounds","title":"Pi rounds","goal":"Preserve round isolation and startup recovery","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"The fixture reports its result"}]})]).unwrap().remove(0);
         let role = format!("worker:{}", task.id);
         let mut profile = core
@@ -2628,10 +2608,7 @@ fn session_launch_exposes_phase_tools_before_first_turn_and_splits_phase_scopes(
     let project = dir.path().join("project");
     std::fs::create_dir(&project).unwrap();
     let core = core(dir.path());
-    let conversation = core
-        .store
-        .create_conversation(project.to_str().unwrap())
-        .unwrap();
+    let conversation = core.store.test_conversation(&project);
     let spec = core.test_spec(ProviderKind::Opencode, opencode(dir.path()), project);
 
     // Planner revision of a running plan: tools/list must include revise_plan
@@ -4190,11 +4167,7 @@ time.sleep(60)
     .unwrap();
     std::fs::set_permissions(&binary, PermissionsExt::from_mode(0o755)).unwrap();
     fixture::interactive(&binary);
-    let conversation = core
-        .store
-        .create_conversation(dir.path().to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = core.store.test_conversation(dir.path()).id;
     let turn = core
         .store
         .start_turn(&conversation, "worker:task", "codex", 0, None)
@@ -4325,11 +4298,7 @@ fn lookup_turn(listing: &str, turn_script: &str) -> LookupTurn {
 }
 
 fn start_lookup_turn(dir: TestDir, core: Arc<Core>, script: PathBuf) -> LookupTurn {
-    let conversation = core
-        .store
-        .create_conversation(dir.path().to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = core.store.test_conversation(dir.path()).id;
     let turn = core
         .store
         .start_turn(&conversation, "worker:task", "opencode", 0, None)

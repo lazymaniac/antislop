@@ -12,7 +12,7 @@ fn authorize(core: &Core, conversation: &str, plan: &str) {
 
 #[test]
 fn orchestrator_reads_its_accepted_plan_while_newer_rejected_drafts_exist() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let spec = json!({"id":"inventory","title":"Inventory","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report","change_kind": "none", "kind":"analysis"});
     let mut source = core
         .store
@@ -108,7 +108,7 @@ fn orchestrator_reads_its_accepted_plan_while_newer_rejected_drafts_exist() {
 
 #[test]
 fn approved_dependency_exposes_complete_earlier_rounds_after_a_carried_amendment() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let specs = [
         json!({"id":"inventory","title":"Inventory","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report","change_kind": "none", "kind":"analysis"}),
         json!({"id":"consumer","title":"Consumer","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Read inventory","change_kind": "none", "kind":"analysis","depends_on":["inventory"]}),
@@ -248,7 +248,7 @@ fn approved_dependency_exposes_complete_earlier_rounds_after_a_carried_amendment
 
 #[test]
 fn compliance_roles_read_full_text_deliverables_only_in_their_bound_run() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let run = core.store.create_scope(&conversation, "Analyze").unwrap();
     let spec = json!({"id":"analysis","title":"Analysis","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Deliver text","change_kind": "none", "kind":"analysis"});
     let mut task = core
@@ -387,7 +387,7 @@ fn compliance_roles_read_full_text_deliverables_only_in_their_bound_run() {
 
 #[test]
 fn local_options_handoff_alias_reads_the_complete_selection_without_expanding_access() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let rationale = format!("All details retained: {}", "e\u{301} 👩‍💻 ".repeat(3000));
     let specs = [
         json!({"id":"consumer-options","title":"Options","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Choose","change_kind": "none", "kind":"options","options_for":"consumer"}),
@@ -503,7 +503,7 @@ fn local_options_handoff_alias_reads_the_complete_selection_without_expanding_ac
 
 #[test]
 fn approved_transitive_results_are_readable_but_siblings_and_foreign_results_are_not() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let specs = [
         json!({"id":"measurement-path","title":"Measurement","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report","change_kind": "none", "kind":"analysis"}),
         json!({"id":"baseline","title":"Baseline","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Measure","change_kind": "none", "kind":"analysis","depends_on":["measurement-path"]}),

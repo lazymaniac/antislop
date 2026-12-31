@@ -450,15 +450,7 @@ pub(in crate::lean) fn sources(core: &Core, task: &Task) -> Result<Vec<serde_jso
             }
             sources.push(source);
         }
-        let prior = {
-            let db = core.store.db();
-            let mut query = db.prepare("SELECT DISTINCT source_task FROM task_resume_results WHERE task_id=?1 AND generation<=?2 AND source_task<>?1")?;
-            query
-                .query_map(rusqlite::params![owner.id, owner.input_generation], |r| {
-                    r.get::<_, String>(0)
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?
-        };
+        let prior = core.store.db().query_column::<String>("SELECT DISTINCT source_task FROM task_resume_results WHERE task_id=?1 AND generation<=?2 AND source_task<>?1", rusqlite::params![owner.id, owner.input_generation])?;
         for id in prior {
             pending.push(
                 core.store
@@ -495,10 +487,7 @@ mod tests {
 
     fn registered(state: &Path) -> (Store, Task) {
         let store = Store::open(&state.join("core.db")).unwrap();
-        let conversation = store
-            .create_conversation(state.to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = store.test_conversation(state).id;
         let spec = json!({
             "id":"t1","title":"Source","checkout_name":"fix-auth",
             "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],
@@ -698,13 +687,7 @@ mod tests {
 
     #[test]
     fn runtime_sources_support_more_than_sixty_four_dependencies() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (_dir, core, conversation) = Core::example_session();
         let dependencies: Vec<_> = (0..70).map(|index| format!("source-{index}")).collect();
         let mut specs: Vec<_> = dependencies.iter().map(|id| json!({
             "id":id,"title":"Source","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Provide evidence","kind":"analysis","change_kind":"none"

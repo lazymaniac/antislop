@@ -42,9 +42,7 @@ fn database_without_scopes_is_rejected_before_use() {
     assert!(error.contains("incompatible schema 11"), "{error}");
     assert_eq!(bytes, std::fs::read(&path).unwrap());
     let db = Connection::open(&path).unwrap();
-    let id: String = db
-        .query_row("SELECT id FROM conversations", [], |row| row.get(0))
-        .unwrap();
+    let id: String = db.query_value("SELECT id FROM conversations", []).unwrap();
     assert_eq!(id, conversation.id);
 }
 
@@ -73,10 +71,9 @@ fn current_schema_initializes_and_reopens_without_removed_columns() {
         ("run_contexts", "provider_turn_id"),
     ] {
         let count: i64 = db
-            .query_row(
+            .query_value(
                 "SELECT count(*) FROM pragma_table_info(?1) WHERE name=?2",
                 params![table, column],
-                |r| r.get(0),
             )
             .unwrap();
         assert_eq!(count, 0);
@@ -285,6 +282,6 @@ fn chosen_agents_survive_a_restart_and_leave_with_their_session() {
     assert_eq!(store.agents(&conversation).unwrap(), agents);
     store.delete_session(&conversation).unwrap();
     let left = "SELECT count(*) FROM session_agents";
-    let left: i64 = store.db().query_row(left, [], |row| row.get(0)).unwrap();
+    let left: i64 = store.db().query_value(left, []).unwrap();
     assert_eq!(left, 0);
 }

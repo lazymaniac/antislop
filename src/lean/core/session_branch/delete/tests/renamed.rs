@@ -249,7 +249,7 @@ fn everything(fixture: &Fixture) -> (String, String, BTreeMap<PathBuf, Option<Ve
         .map(|path| (path.clone(), fs::read(path).ok()))
         .collect();
     let db = fixture.core.store.db();
-    let written = db.query_row("SELECT total_changes()", [], |row| row.get(0));
+    let written = db.query_value("SELECT total_changes()", []);
     let checkouts = git(&["worktree", "list", "--porcelain"]);
     (git(&["for-each-ref"]), checkouts, files, written.unwrap())
 }

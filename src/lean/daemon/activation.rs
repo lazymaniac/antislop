@@ -682,13 +682,7 @@ mod tests {
 
     #[test]
     fn a_settled_activation_resumes_interrupted_reviews() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (dir, core, conversation) = Core::example_session();
         core.store
             .start_turn_with_assignment(
                 &conversation,
@@ -713,13 +707,7 @@ mod tests {
 
     #[test]
     fn a_settled_activation_continues_an_unfinished_final_audit() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (dir, core, conversation) = Core::example_session();
         let task = core
             .store
             .add_plan(&conversation, &[json!({"id":"done","title":"Done","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Do work","change_kind":"none","kind":"analysis"})])
@@ -765,13 +753,7 @@ mod tests {
             (Some("successor preflight failed"), false),
             (None, true),
         ] {
-            let dir = tempfile::tempdir().unwrap();
-            let core = Core::open_example(&dir.path().join("state"));
-            let conversation = core
-                .store
-                .create_conversation(dir.path().to_str().unwrap())
-                .unwrap()
-                .id;
+            let (dir, core, conversation) = Core::example_session();
             let tasks = core.store.add_plan(&conversation, &[
                 json!({"id":"activate","title":"Activate","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run successor","change_kind":"none","kind":"delivery"}),
                 json!({"id":"next","title":"Continue","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Use successor","change_kind":"none","kind":"analysis","depends_on":["activate"]}),
@@ -1046,10 +1028,9 @@ mod operation_tests {
         let recorded: i64 = core
             .store
             .db()
-            .query_row(
+            .query_value(
                 "SELECT count(*) FROM runtime_validation_processes WHERE operation='restart'",
                 [],
-                |r| r.get(0),
             )
             .unwrap();
         assert_eq!(recorded, 1);
@@ -1163,11 +1144,7 @@ mod operation_tests {
         }
         // Pending mail must survive startup without registering a review
         // worker before the successor has settled its readiness fence.
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(dir.path()).id;
         core.store.db().execute(
             "INSERT INTO mail(conversation_id,sender,recipient,kind,text,created_ms) VALUES(?1,'orchestrator','worker:retained','guidance','Retained guidance',0)",
             [&conversation],

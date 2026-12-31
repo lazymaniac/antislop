@@ -140,8 +140,9 @@ mod render;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::tui::tests::key_press;
     use crate::lean::tui::tests::terminal_text;
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crossterm::event::KeyCode;
     use ratatui::{Terminal, backend::TestBackend};
 
     fn form() -> Form {
@@ -169,28 +170,22 @@ mod tests {
     #[test]
     fn choices_and_custom_answers_require_explicit_submission() {
         let mut form = form();
+        assert!(form.key(key_press(KeyCode::Down)).is_none());
         assert!(
-            form.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE))
-                .is_none()
-        );
-        assert!(
-            form.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            form.key(key_press(KeyCode::Enter))
                 .unwrap()
                 .ends_with("Answer: Full")
         );
-        form.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-        assert!(
-            form.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-                .is_none()
-        );
+        form.key(key_press(KeyCode::Tab));
+        assert!(form.key(key_press(KeyCode::Enter)).is_none());
         form.paste("3 👩‍💻e\u{301}");
-        form.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        form.key(key_press(KeyCode::Backspace));
         assert_eq!(form.input.text, "3 👩‍💻");
-        form.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        form.key(key_press(KeyCode::Backspace));
         assert_eq!(form.input.text, "3 ");
         form.paste("custom answer");
         assert!(
-            form.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            form.key(key_press(KeyCode::Enter))
                 .unwrap()
                 .ends_with("Answer: 3 custom answer")
         );
@@ -287,7 +282,7 @@ mod tests {
             .draw(|frame| form.draw(frame, frame.area(), &Theme::new(false, true)))
             .unwrap();
         while form.scroll > 0 {
-            form.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+            form.key(key_press(KeyCode::PageUp));
             terminal
                 .draw(|frame| form.draw(frame, frame.area(), &Theme::new(false, true)))
                 .unwrap();
@@ -302,7 +297,7 @@ mod tests {
                 break;
             }
             previous_scroll = form.scroll;
-            form.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+            form.key(key_press(KeyCode::PageDown));
         }
         for part in (0..18).map(|index| format!("PART{index:02}")) {
             assert!(
@@ -322,9 +317,7 @@ mod tests {
                 "choice is not visible: {label} {second_word}; rendered={text:?}; scroll={}",
                 form.scroll
             );
-            let answer = form
-                .key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-                .unwrap();
+            let answer = form.key(key_press(KeyCode::Enter)).unwrap();
             assert!(answer.ends_with(&format!(
                 "Answer: {}",
                 if selected == 0 {

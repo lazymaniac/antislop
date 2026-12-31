@@ -15,10 +15,8 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         for name in keep {
-            let source: Option<String> = tx.query_row(
-                "SELECT id FROM tasks WHERE conversation_id=?1 AND plan_id<>?2 AND CASE WHEN json_valid(spec) THEN json_extract(spec,'$.id') END=?3 AND (status IN ('approved','stale') OR (status IN ('coordinating','failed','cancelled','needs_user','waiting','queued') AND (report IS NOT NULL OR result IS NOT NULL))) AND (status='approved' OR (status='stale' AND report IS NOT NULL)) ORDER BY created_ms DESC,rowid DESC LIMIT 1",
-                params![conversation, plan, name], |r| r.get(0),
-            ).optional()?;
+            let source: Option<String> = tx.query_value("SELECT id FROM tasks WHERE conversation_id=?1 AND plan_id<>?2 AND CASE WHEN json_valid(spec) THEN json_extract(spec,'$.id') END=?3 AND (status IN ('approved','stale') OR (status IN ('coordinating','failed','cancelled','needs_user','waiting','queued') AND (report IS NOT NULL OR result IS NOT NULL))) AND (status='approved' OR (status='stale' AND report IS NOT NULL)) ORDER BY created_ms DESC,rowid DESC LIMIT 1",
+                params![conversation, plan, name]).optional()?;
             let Some(source) = source else { continue };
             let Some(approval) = approval(&tx, &source)? else {
                 continue;
@@ -43,10 +41,8 @@ impl Store {
 }
 
 fn approval(tx: &rusqlite::Transaction<'_>, source: &str) -> Result<Option<Value>> {
-    let encoded: Option<String> = tx.query_row(
-        "SELECT json_object('source',t.id,'generation',coalesce(i.generation,0),'version',coalesce((SELECT max(version) FROM task_contracts WHERE task_id=t.id),0),'round',t.round) FROM tasks t LEFT JOIN task_inputs i ON i.task_id=t.id WHERE t.id=?1 AND t.status='approved'",
-        [source], |r| r.get(0),
-    ).optional()?;
+    let encoded: Option<String> = tx.query_value("SELECT json_object('source',t.id,'generation',coalesce(i.generation,0),'version',coalesce((SELECT max(version) FROM task_contracts WHERE task_id=t.id),0),'round',t.round) FROM tasks t LEFT JOIN task_inputs i ON i.task_id=t.id WHERE t.id=?1 AND t.status='approved'",
+        [source]).optional()?;
     encoded
         .map(|s| {
             let mut pin: Value = serde_json::from_str(&s)?;
@@ -83,10 +79,8 @@ fn dependency_result(
     owner: &str,
     name: &str,
 ) -> Result<Option<(String, i64)>> {
-    let id: Option<String> = tx.query_row(
-        "SELECT id FROM tasks WHERE plan_id=(SELECT plan_id FROM tasks WHERE id=?1) AND CASE WHEN json_valid(spec) THEN json_extract(spec,'$.id') END=?2 AND status<>'superseded' AND status='approved'",
-        params![owner, name], |r| r.get(0),
-    ).optional()?;
+    let id: Option<String> = tx.query_value("SELECT id FROM tasks WHERE plan_id=(SELECT plan_id FROM tasks WHERE id=?1) AND CASE WHEN json_valid(spec) THEN json_extract(spec,'$.id') END=?2 AND status<>'superseded' AND status='approved'",
+        params![owner, name]).optional()?;
     id.map(|id| result_identity(tx, &id))
         .transpose()
         .map(Option::flatten)
@@ -95,7 +89,7 @@ fn dependency_result(
 fn result_identity(tx: &rusqlite::Transaction<'_>, task: &str) -> Result<Option<(String, i64)>> {
     Ok(tx.query_row(
         "SELECT coalesce(s.producer_task_id,json_extract(t.feedback,'$.carried_from'),t.id),t.round FROM tasks t LEFT JOIN task_result_sources s ON s.task_id=t.id AND s.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=t.id),0) WHERE t.id=?1 AND t.status='approved'",
-        [task], |r| Ok((r.get(0)?, r.get(1)?)),
+        [task], |r| r.try_into(),
     ).optional()?)
 }
 

@@ -542,16 +542,8 @@ impl Execution<'_> {
         if self.task.status == status::APPROVED {
             return Ok(());
         }
-        if let Some(path) = &self.worktree {
-            return self.core.integrate(
-                self.conversation,
-                self.task,
-                &self.spec,
-                &self.project,
-                path,
-                &self.config,
-                self.cancel,
-            );
+        if let Some(writer) = self.writer_integration() {
+            return writer.land();
         }
         let _integration = self.core.locks.integration();
         if self.core.defer_agent_work(self.conversation, self.task)? {

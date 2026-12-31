@@ -13,11 +13,10 @@ mod retained;
 impl Store {
     /// The last user message a successful turn of `role` answered.
     pub fn last_answered(&self, conversation: &str, role: &str) -> Result<u64> {
-        Ok(self.db().query_row(
+        Ok(self.db().query_value::<i64>(
             "SELECT COALESCE(MAX(upto_message),0) FROM turns
              WHERE conversation_id=?1 AND role=?2 AND status='done'",
             params![conversation, role],
-            |row| row.get::<_, i64>(0),
         )? as u64)
     }
 
@@ -35,22 +34,18 @@ impl Store {
     pub fn last_session_delivered_upto(&self, conversation: &str, role: &str) -> Result<u64> {
         let db = self.db();
         let session: Option<String> = db
-            .query_row(
+            .query_value(
                 "SELECT session_id FROM turns
                  WHERE conversation_id=?1 AND role=?2 AND session_id IS NOT NULL
                  ORDER BY started_ms DESC, id DESC LIMIT 1",
                 params![conversation, role],
-                |row| row.get(0),
             )
             .optional()?;
         let Some(session) = session else {
             return Ok(0);
         };
-        Ok(db.query_row(
-            "SELECT COALESCE(MAX(upto_message),0) FROM turns WHERE conversation_id=?1 AND session_id=?2",
-            params![conversation, session],
-            |row| row.get::<_, i64>(0),
-        )? as u64)
+        Ok(db.query_value::<i64>("SELECT COALESCE(MAX(upto_message),0) FROM turns WHERE conversation_id=?1 AND session_id=?2",
+            params![conversation, session])? as u64)
     }
 
     /// Forgets the CLI sessions of a task’s worker and reviewer turns.
@@ -70,11 +65,8 @@ impl Store {
         session: &str,
         current: &str,
     ) -> Result<Option<i64>> {
-        Ok(self.db().query_row(
-            "SELECT MAX(started_ms) FROM turns WHERE conversation_id=?1 AND session_id=?2 AND id<>?3",
-            params![conversation, session, current],
-            |row| row.get(0),
-        )?)
+        Ok(self.db().query_value("SELECT MAX(started_ms) FROM turns WHERE conversation_id=?1 AND session_id=?2 AND id<>?3",
+            params![conversation, session, current])?)
     }
 
     /// The session of the latest turn of `role` with `provider` that got one,
@@ -87,9 +79,7 @@ impl Store {
         provider: &str,
     ) -> Result<Option<String>> {
         Ok(self
-            .db()
-            .query_row(
-                "SELECT t.session_id FROM turns t WHERE t.conversation_id=?1 AND t.role=?2 AND t.provider=?3
+            .db().query_value("SELECT t.session_id FROM turns t WHERE t.conversation_id=?1 AND t.role=?2 AND t.provider=?3
                  AND t.session_id IS NOT NULL
                  AND NOT EXISTS (
                     SELECT 1 FROM events e JOIN turns retired ON retired.id=e.turn_id
@@ -98,9 +88,7 @@ impl Store {
                       AND (retired.started_ms>t.started_ms
                         OR (retired.started_ms=t.started_ms AND retired.rowid>t.rowid))
                  ) ORDER BY t.started_ms DESC, t.rowid DESC LIMIT 1",
-                params![conversation, role, provider],
-                |row| row.get(0),
-            )
+                params![conversation, role, provider])
             .optional()?)
     }
 
@@ -112,13 +100,12 @@ impl Store {
         let (conversation, role, provider): (String, String, String) = tx.query_row(
             "SELECT conversation_id,role,provider FROM turns WHERE id=?1",
             [turn],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )?;
-        let session: Option<String> = tx.query_row(
+        let session: Option<String> = tx.query_value(
             "SELECT coalesce(t.session_id,r.provider_thread_id,r.provider_session_id)
              FROM turns t LEFT JOIN run_contexts r ON r.turn_id=t.id WHERE t.id=?1",
             [turn],
-            |row| row.get(0),
         )?;
         clear_session_identity(&tx, turn)?;
         tx.execute(
@@ -148,13 +135,12 @@ impl Store {
         provider: &str,
         session: &str,
     ) -> Result<bool> {
-        Ok(self.db().query_row(
+        Ok(self.db().query_value(
             "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1
                  AND kind='provider_session_lost'
                  AND json_extract(payload,'$.provider')=?2
                  AND json_extract(payload,'$.session')=?3)",
             params![conversation, provider, session],
-            |row| row.get(0),
         )?)
     }
 
@@ -218,11 +204,10 @@ impl Store {
     pub fn accepted_plan(&self, conversation: &str) -> Result<Option<String>> {
         Ok(self
             .db()
-            .query_row(
+            .query_value(
                 "SELECT p.id FROM plans p JOIN plan_activations a ON a.plan_id=p.id
                  WHERE p.conversation_id=?1 ORDER BY p.created_ms DESC,p.rowid DESC LIMIT 1",
                 [conversation],
-                |row| row.get(0),
             )
             .optional()?)
     }
@@ -230,12 +215,11 @@ impl Store {
     pub fn plan_review_approved(&self, conversation: &str, plan_id: &str) -> Result<bool> {
         let reviewed: Option<bool> = self
             .db()
-            .query_row(
+            .query_value(
                 "SELECT json_extract(payload,'$.review.approved') FROM events
                  WHERE conversation_id=?1 AND plan_id=?2 AND kind='plan_proposed'
                  ORDER BY seq DESC LIMIT 1",
                 params![conversation, plan_id],
-                |row| row.get(0),
             )
             .optional()?;
         Ok(reviewed == Some(true))
@@ -363,11 +347,10 @@ impl Store {
     pub fn latest_plan(&self, conversation: &str) -> Result<Vec<Task>> {
         let latest: Option<String> = self
             .db()
-            .query_row(
+            .query_value(
                 "SELECT plan_id FROM tasks WHERE conversation_id=?1
                  ORDER BY created_ms DESC, rowid DESC LIMIT 1",
                 [conversation],
-                |row| row.get(0),
             )
             .optional()?;
         match latest {

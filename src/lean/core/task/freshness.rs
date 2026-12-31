@@ -312,11 +312,7 @@ mod tests {
         ))
         .unwrap();
         let core = Core::open(&dir.path().join("state"), config).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(dir.path()).id;
         let plan = core
             .store
             .add_plan(&conversation, &[spec("proj"), spec("empty")])
@@ -397,13 +393,7 @@ mod tests {
 
     #[test]
     fn marked_generation_with_missing_pin_rejects_turn_registration_and_results() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (dir, core, conversation) = Core::example_session();
         let plan = core
             .store
             .add_plan(&conversation, &[spec("marked")])

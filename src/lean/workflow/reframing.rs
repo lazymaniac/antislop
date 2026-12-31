@@ -3,7 +3,7 @@
 use super::{Store, now_ms};
 use crate::lean::COMMENT_PREFIX;
 use crate::lean::content::Content;
-use crate::lean::store::query_rows;
+use crate::lean::store::QueryExt;
 use crate::lean::turn_result::{REFRAMING_FIELDS, TurnResult};
 use crate::{Error, Result, require};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -71,26 +71,16 @@ impl Store {
             };
             let encoded = serde_json::to_string(result)?;
             let previous: Option<String> = tx
-                .query_row(
-                    "SELECT result FROM agent_results WHERE turn_id=?1",
-                    [turn],
-                    |row| row.get(0),
-                )
+                .query_value("SELECT result FROM agent_results WHERE turn_id=?1", [turn])
                 .optional()?;
             if let Some(previous) = &previous {
                 require(*previous == encoded, "turn already has a different result")?;
             }
-            let existing: Option<i64> = tx.query_row(
-                "SELECT event_seq FROM interview_reframings WHERE entry_seq=?1 AND conversation_id=?2",
-                params![boundary.entry_seq as i64, conversation],
-                |row| row.get(0),
-            ).optional()?;
+            let existing: Option<i64> = tx.query_value("SELECT event_seq FROM interview_reframings WHERE entry_seq=?1 AND conversation_id=?2",
+                params![boundary.entry_seq as i64, conversation]).optional()?;
             if let Some(event_seq) = existing {
-                let stored: String = tx.query_row(
-                    "SELECT payload FROM events WHERE seq=?1",
-                    [event_seq],
-                    |row| row.get(0),
-                )?;
+                let stored: String =
+                    tx.query_value("SELECT payload FROM events WHERE seq=?1", [event_seq])?;
                 let payload = self.hydrate_event_payload("interview_reframing", &stored)?;
                 require(
                     reframing_fields(&payload)? == fields,
@@ -107,10 +97,7 @@ impl Store {
                 tx.commit()?;
                 return Ok(true);
             }
-            let role: String =
-                tx.query_row("SELECT role FROM turns WHERE id=?1", [turn], |row| {
-                    row.get(0)
-                })?;
+            let role: String = tx.query_value("SELECT role FROM turns WHERE id=?1", [turn])?;
             let mut payload = json!({
                 "version": 1,
                 "entry_seq": boundary.entry_seq,
@@ -135,9 +122,7 @@ impl Store {
             payload["source_text"] = primary.1.clone().into();
             let mut source_messages = Vec::new();
             for (seq, stored) in source_rows {
-                let images = query_rows(
-                    &tx,
-                    "SELECT image_id,mime_type,bytes,name FROM message_images WHERE message_seq=?1 ORDER BY image_id",
+                let images = tx.query_rows("SELECT image_id,mime_type,bytes,name FROM message_images WHERE message_seq=?1 ORDER BY image_id",
                     [seq as i64],
                     |row| {
                         Ok(
@@ -194,9 +179,7 @@ impl Store {
         conversation: &str,
     ) -> Result<Vec<InterviewReframingRecord>> {
         let db = self.db();
-        let entries: Vec<u64> = query_rows(
-            &db,
-            "SELECT entry_seq FROM interview_reframings WHERE conversation_id=?1 AND state IN ('pending','claimed') ORDER BY created_ms,entry_seq",
+        let entries: Vec<u64> = db.query_rows("SELECT entry_seq FROM interview_reframings WHERE conversation_id=?1 AND state IN ('pending','claimed') ORDER BY created_ms,entry_seq",
             [conversation],
             |row| row.get::<_, i64>(0).map(|v| v as u64),
         )?;
@@ -230,7 +213,7 @@ impl Store {
         ) = tx.query_row(
             "SELECT role,status,conversation_id,session_id,rowid FROM turns WHERE id=?1",
             [turn],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| r.try_into(),
         )?;
         require(
             owner == conversation
@@ -248,11 +231,8 @@ impl Store {
                 "reframing handoff session does not belong to the fresh turn",
             )?;
         }
-        let context_session: Option<String> = tx.query_row(
-            "SELECT COALESCE(provider_session_id,provider_thread_id) FROM run_contexts WHERE turn_id=?1",
-            [turn],
-            |row| row.get(0),
-        ).optional()?.flatten();
+        let context_session: Option<String> = tx.query_value("SELECT COALESCE(provider_session_id,provider_thread_id) FROM run_contexts WHERE turn_id=?1",
+            [turn]).optional()?.flatten();
         if let Some(context_session) = context_session {
             require(
                 context_session == session,
@@ -262,7 +242,7 @@ impl Store {
         let (state, origin_turn, origin_rowid, origin_session): (String, String, i64, Option<String>) = tx.query_row(
             "SELECT h.state,t.id,t.rowid,t.session_id FROM interview_reframings h JOIN turns t ON t.id=h.origin_turn WHERE h.entry_seq=?1 AND h.conversation_id=?2",
             params![entry_seq as i64, conversation],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| r.try_into(),
         )?;
         require(
             turn != origin_turn && rowid > origin_rowid,
@@ -281,7 +261,7 @@ impl Store {
             let (bound_turn, bound_session, abandoned): (String, String, bool) = tx.query_row(
                 "SELECT h.claimed_turn,h.claimed_session,t.status NOT IN ('running','parked') FROM interview_reframings h JOIN turns t ON t.id=h.claimed_turn WHERE h.entry_seq=?1",
                 [entry_seq as i64],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| r.try_into(),
             )?;
             if bound_turn == turn && bound_session == session {
                 return Ok("claimed".into());
@@ -306,18 +286,15 @@ impl Store {
     ) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        let owner: String = tx.query_row(
-            "SELECT conversation_id FROM turns WHERE id=?1",
-            [turn],
-            |row| row.get(0),
-        )?;
+        let owner: String =
+            tx.query_value("SELECT conversation_id FROM turns WHERE id=?1", [turn])?;
         require(
             owner == conversation && !session.trim().is_empty(),
             "reframing handoff turn/session does not belong to this conversation",
         )?;
         let (state, claimed_turn, claimed_session, completed_turn, completed_session): (String, Option<String>, Option<String>, Option<String>, Option<String>) = tx.query_row(
             "SELECT state,claimed_turn,claimed_session,completed_turn,completed_session FROM interview_reframings WHERE entry_seq=?1 AND conversation_id=?2",
-            params![entry_seq as i64, conversation], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            params![entry_seq as i64, conversation], |r| r.try_into(),
         )?;
         if state == "completed" {
             require(
@@ -359,10 +336,9 @@ fn source_message_rows(
     let mut rows = Vec::with_capacity(sequences.len());
     for seq in sequences {
         let stored: String = tx
-            .query_row(
+            .query_value(
                 "SELECT text FROM messages WHERE seq=?1 AND conversation_id=?2 AND author='user'",
                 params![*seq as i64, conversation],
-                |row| row.get(0),
             )
             .optional()?
             .ok_or_else(|| Error::Invalid("reframing source message is missing".into()))?;
@@ -415,10 +391,9 @@ fn reframing_record(
     let Some(mut record) = row else {
         return Ok(None);
     };
-    let stored: String = db.query_row(
+    let stored: String = db.query_value(
         "SELECT payload FROM events WHERE seq=?1",
         [record.event_seq as i64],
-        |r| r.get(0),
     )?;
     record.payload = store.hydrate_event_payload("interview_reframing", &stored)?;
     Ok(Some(record))
@@ -439,16 +414,12 @@ struct InterviewEntry {
 /// databases with existing interviews readable without inferring entries from
 /// an empty summary (questions and scope summaries also use that field).
 fn interview_entry(db: &Connection, conversation: &str) -> Result<Option<InterviewEntry>> {
-    let interviewing: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM session_workflow WHERE conversation_id=?1 AND phase='interview')",
-        [conversation],
-        |row| row.get(0),
-    )?;
+    let interviewing: bool = db.query_value("SELECT EXISTS(SELECT 1 FROM session_workflow WHERE conversation_id=?1 AND phase='interview')",
+        [conversation])?;
     if !interviewing {
         return Ok(None);
     }
-    let rows = query_rows(
-        db,
+    let rows = db.query_rows(
         "SELECT seq,payload FROM events WHERE conversation_id=?1 AND kind='workflow' ORDER BY seq",
         [conversation],
         |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, String>(1)?)),
@@ -487,7 +458,7 @@ fn reframing_boundary(
         .query_row(
             "SELECT role,status,upto_message FROM turns WHERE id=?1 AND conversation_id=?2",
             params![turn, conversation],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     let Some((role, status, upto)) = info else {
@@ -502,22 +473,17 @@ fn reframing_boundary(
     // A runtime notice at the turn's boundary does not move the request: the
     // gate follows the newest user message the turn covers.
     let Some(upto) = db
-        .query_row(
+        .query_value::<Option<i64>>(
             "SELECT MAX(seq) FROM messages WHERE conversation_id=?1 AND author='user' AND seq<=?2",
             params![conversation, upto],
-            |row| row.get::<_, Option<i64>>(0),
         )?
         .map(|seq| seq as u64)
     else {
         return Ok(None);
     };
     // A stale running turn must not win a race with the active orchestrator.
-    let active: Option<String> = db
-        .query_row(
-            "SELECT id FROM turns WHERE conversation_id=?1 AND status='running' AND role IN ('orchestrator','comment-orchestrator') ORDER BY rowid DESC LIMIT 1",
-            [conversation],
-            |row| row.get(0),
-        )
+    let active: Option<String> = db.query_value("SELECT id FROM turns WHERE conversation_id=?1 AND status='running' AND role IN ('orchestrator','comment-orchestrator') ORDER BY rowid DESC LIMIT 1",
+            [conversation])
         .optional()?;
     if active.as_deref() != Some(turn) {
         return Ok(None);
@@ -525,26 +491,18 @@ fn reframing_boundary(
     let Some(entry) = interview_entry(db, conversation)? else {
         return Ok(None);
     };
-    let already_recorded: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM interview_reframings WHERE entry_seq=?1 AND conversation_id=?2)",
-        params![entry.seq as i64, conversation],
-        |row| row.get(0),
-    )?;
+    let already_recorded: bool = db.query_value("SELECT EXISTS(SELECT 1 FROM interview_reframings WHERE entry_seq=?1 AND conversation_id=?2)",
+        params![entry.seq as i64, conversation])?;
     // Within an interview, a later workflow event always carries a summary.
-    let past_reframing: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND seq>?2
+    let past_reframing: bool = db.query_value("SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND seq>?2
            AND (kind='workflow' OR (?3 AND kind IN ('interview_question','user_decision_requested'))))",
-        params![conversation, entry.seq as i64, !entry.marked],
-        |row| row.get(0),
-    )?;
+        params![conversation, entry.seq as i64, !entry.marked])?;
     if past_reframing && !already_recorded {
         return Ok(None);
     }
     // CROSS JOIN keeps the bounded event range outermost; each message is
     // then a primary-key lookup.
-    let messages = query_rows(
-        db,
-        "SELECT m.seq,m.text,e.seq FROM events e CROSS JOIN messages m ON m.seq=json_extract(e.payload,'$.seq') WHERE e.conversation_id=?1 AND e.seq>?2 AND e.kind='message' AND m.conversation_id=?1 AND m.author='user' ORDER BY m.seq",
+    let messages = db.query_rows("SELECT m.seq,m.text,e.seq FROM events e CROSS JOIN messages m ON m.seq=json_extract(e.payload,'$.seq') WHERE e.conversation_id=?1 AND e.seq>?2 AND e.kind='message' AND m.conversation_id=?1 AND m.author='user' ORDER BY m.seq",
         params![conversation, entry.previous_seq as i64],
         |row| {
             Ok((

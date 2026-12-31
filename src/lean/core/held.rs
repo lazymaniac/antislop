@@ -112,8 +112,7 @@ impl Core {
 
     fn held_turns(&self, conversation: &str) -> Result<Option<HeldWork>> {
         let db = self.store.db();
-        let roles = crate::lean::store::query_column::<String>(
-            &db,
+        let roles = db.query_column::<String>(
             "SELECT DISTINCT role FROM turns WHERE conversation_id=?1 AND status='running'",
             [conversation],
         )?;

@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 #[test]
 fn worker_blocker_ends_the_turn_without_approving_or_releasing_dependents() {
     for options in [true, false] {
-        let (_directory, core, conversation) = core();
+        let (_directory, core, conversation) = Core::example_session();
         let tasks = options_tasks(&core, &conversation);
         let mut consumer = tasks[1].clone();
         consumer.status = status::QUEUED.into();
@@ -103,7 +103,7 @@ fn worker_blocker_ends_the_turn_without_approving_or_releasing_dependents() {
 
 #[test]
 fn blockers_require_a_worker_and_a_concrete_resume_condition() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let tasks = options_tasks(&core, &conversation);
     for task in &tasks {
         let role = format!("reviewer:{}", task.id);

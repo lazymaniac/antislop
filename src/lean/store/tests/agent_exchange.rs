@@ -5,10 +5,7 @@ use serde_json::json;
 fn fixture() -> (tempfile::TempDir, Store, String, Task, Turn) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
-    let conversation = store
-        .create_conversation(dir.path().to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = store.test_conversation(dir.path()).id;
     let mut task = store.add_plan(&conversation,&[json!({"id":"local","title":"Local change","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Expose an API","change_kind": "code", "kind":"implementation","outputs":["api"],"reviewer":{"summary": "Inspect API"}})]).unwrap().remove(0);
     task.round = 1;
     task.status = "working".into();
@@ -202,7 +199,7 @@ fn a_submission_is_recorded_once_before_acknowledgement() {
     );
     let count: i64 = store
         .db()
-        .query_row("SELECT count(*) FROM agent_results", [], |r| r.get(0))
+        .query_value("SELECT count(*) FROM agent_results", [])
         .unwrap();
     assert_eq!(count, 1);
 }
@@ -463,10 +460,7 @@ fn unknown_question_ids_are_actionable_and_cannot_cross_conversations() {
 fn a_closing_task_also_receives_the_summaries_of_earlier_checks() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
-    let conversation = store
-        .create_conversation(dir.path().to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = store.test_conversation(dir.path()).id;
     let task = |id: &str, kind: &str, depends: &[&str]| json!({"id":id,"title":id,"acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"g","change_kind": "none", "kind":kind,"depends_on":depends,"reviewer":{"summary": "f"}});
     let mut gate = task("gate", "testing", &["audit", "lint", "context"]);
     gate["quality_gate"] = json!(true);
@@ -662,10 +656,9 @@ fn a_wait_on_a_rejected_revision_can_be_superseded_without_losing_the_answer() {
     );
     let saved: String = store
         .db()
-        .query_row(
+        .query_value(
             "SELECT answer FROM agent_answer_history WHERE request=?1",
             [&request],
-            |row| row.get(0),
         )
         .unwrap();
     assert_eq!(saved, "Wait for first");
@@ -754,10 +747,9 @@ fn delivered_receipts_are_scoped_and_failure_artifacts_remain_in_history() {
     );
     let original: String = store
         .db()
-        .query_row(
+        .query_value(
             "SELECT text FROM messages WHERE seq=?1",
             [artifact.seq as i64],
-            |r| r.get(0),
         )
         .unwrap();
     assert_eq!(store.content.decode(&original).unwrap(), command);

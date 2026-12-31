@@ -3,7 +3,7 @@ use crate::lean::agent::{self, SubmissionState};
 use crate::lean::native::fixture;
 use crate::lean::native::reset_time::ParkTiming;
 use crate::lean::store::parked_turns::ParkStage;
-use crate::lean::{Core, ORCHESTRATOR, SessionPolicy, TurnSetup, store};
+use crate::lean::{Core, ORCHESTRATOR, QueryExt, SessionPolicy, TurnSetup, store};
 use crate::test_resources::{TestDir, tempdir};
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
@@ -79,7 +79,7 @@ print(json.dumps({{"type": "text", "part": {{"text": "double answer"}}}}))
             Duration::from_millis(200),
             Duration::from_millis(300),
         ));
-        let conversation = new_conversation(&core, directory.path());
+        let conversation = core.store.test_conversation(directory.path()).id;
         Self {
             directory,
             binary,
@@ -241,13 +241,6 @@ mod manual_review;
 mod recovery;
 #[path = "tests/role_recovery.rs"]
 mod role_recovery;
-
-fn new_conversation(core: &Core, directory: &Path) -> String {
-    core.store
-        .create_conversation(directory.to_str().unwrap())
-        .unwrap()
-        .id
-}
 
 fn until(what: &str, done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -689,7 +682,11 @@ fn parked_turn_keeps_its_session_while_queued_after_a_pause_hold() {
             .set_paused(&harness.conversation, paused)
             .unwrap();
     };
-    let other = new_conversation(&harness.core, harness.directory.path());
+    let other = harness
+        .core
+        .store
+        .test_conversation(harness.directory.path())
+        .id;
     let first = harness.start(ORCHESTRATOR);
     let turn = harness.wait_parked(ORCHESTRATOR);
     harness.put(".hold_connect", "");

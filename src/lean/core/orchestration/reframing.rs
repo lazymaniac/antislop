@@ -88,11 +88,10 @@ impl Core {
         conversation: &str,
         session: &str,
     ) -> Result<bool> {
-        Ok(self.store.db().query_row(
+        Ok(self.store.db().query_value(
             "SELECT EXISTS(SELECT 1 FROM interview_reframings h JOIN turns t ON t.id=h.origin_turn
              WHERE h.conversation_id=?1 AND t.session_id=?2)",
             rusqlite::params![conversation, session],
-            |row| row.get(0),
         )?)
     }
 
@@ -116,7 +115,7 @@ impl Core {
             .query_row(
                 "SELECT role,session_id FROM turns WHERE id=?1 AND conversation_id=?2",
                 rusqlite::params![turn, conversation],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.try_into(),
             )
             .optional()?;
         let Some((role, recorded)) = row else {

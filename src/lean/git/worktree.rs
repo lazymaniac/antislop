@@ -267,13 +267,21 @@ pub fn branches(project: &Path, prefix: &str) -> Result<Vec<String>> {
 
 /// Whether the branch exists; an unreadable repository is an error.
 pub fn branch_exists(project: &Path, branch: &str) -> Result<bool> {
+    branch_exists_as(project, branch, format_args!("branch {branch}"))
+}
+
+pub(in crate::lean) fn branch_exists_as(
+    project: &Path,
+    branch: &str,
+    description: impl std::fmt::Display,
+) -> Result<bool> {
     let reference = format!("refs/heads/{branch}");
     let found = git(project, &["show-ref", "--verify", "--quiet", &reference])?;
     match found.status.code() {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
         _ => Err(Error::Invalid(format!(
-            "cannot inspect branch {branch}: {}",
+            "cannot inspect {description}: {}",
             String::from_utf8_lossy(&found.stderr).trim()
         ))),
     }
@@ -299,7 +307,7 @@ pub fn remove_worktree_keep_branch(project: &Path, path: &Path) -> Result<()> {
 /// the worker changed nothing).
 pub fn commit_all(worktree: &Path, purpose: CommitPurpose) -> Result<String> {
     stage_source(worktree, None)?;
-    commit_staged(worktree, commit_subject(purpose))
+    commit_staged(worktree, purpose.subject())
 }
 
 pub(crate) fn commit_all_with_message(worktree: &Path, message: &str) -> Result<String> {
@@ -435,7 +443,7 @@ fn apply_changes(
         stage_outputs.extend(held);
         ok(scratch, &stage_outputs)?;
     }
-    commit_staged(scratch, commit_subject(CommitPurpose::DependencySnapshot))
+    commit_staged(scratch, CommitPurpose::DependencySnapshot.subject())
 }
 
 fn apply_change(

@@ -88,10 +88,9 @@ impl Fixture {
     fn task_status(&self, index: usize) -> String {
         self.store
             .db()
-            .query_row(
+            .query_value(
                 "SELECT status FROM tasks WHERE id=?1",
                 [&self.tasks[index].id],
-                |row| row.get(0),
             )
             .unwrap()
     }
@@ -99,9 +98,7 @@ impl Fixture {
     fn turn_status(&self, turn: &str) -> String {
         self.store
             .db()
-            .query_row("SELECT status FROM turns WHERE id=?1", [turn], |row| {
-                row.get(0)
-            })
+            .query_value("SELECT status FROM turns WHERE id=?1", [turn])
             .unwrap()
     }
 
@@ -912,7 +909,7 @@ fn parked_final_audit_keeps_the_completed_goal_open() {
     let phase: String = fixture
         .store
         .db()
-        .query_row("SELECT phase FROM session_workflow", [], |row| row.get(0))
+        .query_value("SELECT phase FROM session_workflow", [])
         .unwrap();
     assert_eq!(phase, "implementation");
 }

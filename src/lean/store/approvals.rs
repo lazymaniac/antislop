@@ -24,10 +24,9 @@ impl Store {
     pub(in crate::lean) fn approval_mode(&self, conversation: &str) -> Result<String> {
         Ok(self
             .db()
-            .query_row(
+            .query_value(
                 "SELECT mode FROM approval_modes WHERE conversation_id=?1",
                 [conversation],
-                |row| row.get(0),
             )
             .optional()?
             .unwrap_or_else(|| SUPERVISED.to_owned()))
@@ -102,7 +101,7 @@ impl Store {
             .query_row(
                 "SELECT state,choice,decider FROM approvals WHERE id=?1",
                 [id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| row.try_into(),
             )
             .optional()?
             .ok_or_else(|| Error::Invalid("request: unknown approval ID".into()))
@@ -127,7 +126,7 @@ impl Store {
             .query_row(
                 "SELECT state,choice,answered_by,options FROM approvals WHERE id=?1 AND conversation_id=?2",
                 params![id, conversation],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| row.try_into(),
             )
             .optional()?
             .ok_or_else(|| {

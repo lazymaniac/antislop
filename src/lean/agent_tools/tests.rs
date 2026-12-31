@@ -2,16 +2,6 @@ use super::*;
 use crate::config::Config;
 use serde_json::json;
 
-pub(in crate::lean) fn core() -> (tempfile::TempDir, Arc<Core>, String) {
-    let directory = tempfile::tempdir().unwrap();
-    let core = Core::open_example(&directory.path().join("state"));
-    let conversation = core
-        .store
-        .create_conversation(directory.path().to_str().unwrap())
-        .unwrap();
-    (directory, core, conversation.id)
-}
-
 /// A core whose planning executor is a fake codex CLI, so planning
 /// consultations really run without a provider. The ui_design consult falls
 /// back to the research route's executor profile.
@@ -53,7 +43,7 @@ echo '{"type":"turn.completed"}'
 
 #[test]
 fn tool_dispatch_keeps_turn_ownership_and_role_gates() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let turn = core
         .store
         .start_turn(&conversation, "planner", "codex", 0, None)
@@ -103,7 +93,7 @@ fn required_text_validation_preserves_shared_error_contract() {
 #[test]
 fn create_session_pr_targets_completed_branch_and_records_success() {
     use std::os::unix::fs::PermissionsExt;
-    let (directory, app, conversation) = core();
+    let (directory, app, conversation) = Core::example_session();
     std::process::Command::new("git")
         .args(["init", "-b", "main"])
         .current_dir(directory.path())
@@ -184,7 +174,7 @@ fn create_session_pr_targets_completed_branch_and_records_success() {
 #[test]
 fn create_session_pr_records_raw_failures_and_missing_inputs() {
     use std::os::unix::fs::PermissionsExt;
-    let (directory, app, conversation) = core();
+    let (directory, app, conversation) = Core::example_session();
     std::process::Command::new("git")
         .args(["init", "-b", "main"])
         .current_dir(directory.path())
@@ -236,7 +226,7 @@ fn create_session_pr_records_raw_failures_and_missing_inputs() {
             .unwrap()
             .contains("raw-provider-error")
     );
-    let (_dir2, core2, conversation2) = core();
+    let (_dir2, core2, conversation2) = Core::example_session();
     let missing = core2
         .create_session_pr_with(&conversation2, gh.to_str().unwrap())
         .unwrap();
@@ -246,7 +236,7 @@ fn create_session_pr_records_raw_failures_and_missing_inputs() {
 #[test]
 fn image_retrieval_returns_provider_image_blocks_for_all_message_linked_images() {
     use base64::Engine;
-    let (directory, core, conversation) = core();
+    let (directory, core, conversation) = Core::example_session();
     let source = directory.path().join("ui.png");
     let image = crate::lean::content::valid_png_fixture();
     std::fs::write(&source, &image).unwrap();
@@ -333,7 +323,7 @@ fn image_retrieval_returns_provider_image_blocks_for_all_message_linked_images()
 
 #[test]
 fn task_tools_reject_superseded_input_generations() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let task = core
         .store
         .add_plan(
@@ -384,7 +374,7 @@ fn task_tools_reject_superseded_input_generations() {
 
 #[test]
 fn full_dependency_reports_are_paged_scoped_and_follow_the_original_producer() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let specs = [
         json!({"id":"analysis","title":"Analysis","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Find all issues","change_kind": "none", "kind":"analysis"}),
         json!({"id":"consumer","title":"Consume","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Use all findings","change_kind": "none", "kind":"analysis","depends_on":["analysis"]}),
@@ -469,12 +459,8 @@ fn full_dependency_reports_are_paged_scoped_and_follow_the_original_producer() {
 
 #[test]
 fn foreign_conversations_cannot_submit_bind_resume_or_revise_a_plan() {
-    let (directory, core, owner) = core();
-    let foreign = core
-        .store
-        .create_conversation(directory.path().to_str().unwrap())
-        .unwrap()
-        .id;
+    let (directory, core, owner) = Core::example_session();
+    let foreign = core.store.test_conversation(directory.path()).id;
     let task = core
         .store
         .add_plan(
@@ -509,7 +495,7 @@ fn foreign_conversations_cannot_submit_bind_resume_or_revise_a_plan() {
 
 #[test]
 fn answered_questions_return_their_answer_on_wait_and_are_not_asked_again() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let task = core
         .store
         .add_plan(
@@ -581,10 +567,9 @@ fn answered_questions_return_their_answer_on_wait_and_are_not_asked_again() {
     let count: i64 = core
         .store
         .db()
-        .query_row(
+        .query_value(
             "SELECT count(*) FROM agent_questions WHERE conversation_id=?1",
             [&conversation],
-            |r| r.get(0),
         )
         .unwrap();
     assert_eq!(count, 1);
@@ -602,7 +587,7 @@ mod size_check;
 
 #[test]
 fn answer_delivery_commits_while_integration_is_held_and_rejects_a_closed_caller() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let worker = core
         .store
         .start_turn(&conversation, "worker:question", "fixture", 0, None)
@@ -660,7 +645,7 @@ mod context;
 
 #[test]
 fn submit_reframing_is_orchestrator_interview_only_and_records_once() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let first = core
         .store
         .add_message(&conversation, "user", "Build the thing")
@@ -723,7 +708,7 @@ fn submit_reframing_is_orchestrator_interview_only_and_records_once() {
 
 #[test]
 fn interview_work_entry_rejects_questions_and_requirements_until_reframed() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let first = core
         .store
         .add_message(&conversation, "user", "Build the thing")
@@ -743,7 +728,7 @@ fn interview_work_entry_rejects_questions_and_requirements_until_reframed() {
 
 #[test]
 fn interview_reframing_handoff_waits_after_failures_and_resumes_only_its_fresh_session() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     let message = core
         .store
         .add_message(&conversation, "user", "Build the thing")

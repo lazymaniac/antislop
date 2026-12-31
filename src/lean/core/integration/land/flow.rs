@@ -1,42 +1,10 @@
+use super::WriterIntegration;
 use crate::lean::core::integration::conflicts::conflict_basis;
 use crate::lean::core::task::feedback_helpers::land;
 use crate::lean::*;
+use git::Integration;
 
-pub(super) struct Integration<'a> {
-    core: &'a Arc<Core>,
-    conversation: &'a str,
-    task: &'a mut Task,
-    spec: &'a TaskContract,
-    project: &'a Path,
-    worktree: &'a Path,
-    config: &'a Config,
-    cancel: &'a AtomicBool,
-}
-
-impl<'a> Integration<'a> {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn new(
-        core: &'a Arc<Core>,
-        conversation: &'a str,
-        task: &'a mut Task,
-        spec: &'a TaskContract,
-        project: &'a Path,
-        worktree: &'a Path,
-        config: &'a Config,
-        cancel: &'a AtomicBool,
-    ) -> Self {
-        Self {
-            core,
-            conversation,
-            task,
-            spec,
-            project,
-            worktree,
-            config,
-            cancel,
-        }
-    }
-
+impl WriterIntegration<'_> {
     pub(super) fn run(mut self, lock: std::sync::MutexGuard<'_, ()>) -> Result<()> {
         // The keyed conversation source scope protects Git; no global lock is held.
         let base = self.task.base.clone().unwrap_or_default();
@@ -48,34 +16,30 @@ impl<'a> Integration<'a> {
             && git::tree_identity(self.worktree, &landed).ok()
                 == git::tree_identity(self.worktree, &result).ok()
         {
-            let outcome = commit.map_or(git::Integration::Applied, git::Integration::Committed);
+            let outcome = commit.map_or(Integration::Applied, Integration::Committed);
             self.task.result = Some(landed.clone());
             return self.finish_outcome(&base, &landed, outcome);
         }
         let change = self.create_change(&base)?;
         let outcome = self.apply_change(&base, &change)?;
-        let landed = match &outcome {
-            git::Integration::Committed(commit) => Some(Some(commit.as_str())),
-            git::Integration::Applied => Some(None),
-            _ => None,
+        let conflict = match &outcome {
+            Integration::Committed(commit) => {
+                self.core
+                    .record_plan_landing_as(self.task, &change, Some(commit))?;
+                None
+            }
+            Integration::Applied => {
+                self.core.record_plan_landing_as(self.task, &change, None)?;
+                None
+            }
+            Integration::Conflict(files) => Some((Outcome::Conflict, files)),
+            Integration::UserEdits(files) => Some((Outcome::UserEdits, files)),
         };
-        if let Some(commit) = landed {
-            self.core
-                .record_plan_landing_as(self.task, &change, commit)?;
-        }
-        if let Some((kind, files, onto)) = self.register_conflict_repair(&change, &outcome)? {
+        if let Some((kind, files)) = conflict
+            && let Some(onto) = self.repair_target(&change)?
+        {
             drop(lock);
-            return self.core.repair_integration(
-                self.conversation,
-                self.task,
-                self.spec,
-                self.worktree,
-                &onto,
-                &change,
-                kind,
-                &files,
-                self.cancel,
-            );
+            return self.repair(onto, change, kind, files.clone()).run();
         }
         self.finish_outcome(&base, &change, outcome)
     }
@@ -106,7 +70,7 @@ impl<'a> Integration<'a> {
         Ok(change)
     }
 
-    fn apply_change(&self, base: &str, change: &str) -> Result<git::Integration> {
+    fn apply_change(&self, base: &str, change: &str) -> Result<Integration> {
         self.core.store.assert_task_inputs(self.task)?;
         self.spec
             .validate_change_paths(&git::changed_files(self.worktree, base, change)?)?;
@@ -123,25 +87,13 @@ impl<'a> Integration<'a> {
         let session_tree = self
             .core
             .session_worktree(self.conversation, self.project)?;
-        git::integrate(
-            &session_tree,
-            base,
-            change,
-            self.config.policy.local_commits,
-        )
+        git::integrate(&session_tree, base, change, self.local_commits)
     }
 
-    fn register_conflict_repair(
-        &self,
-        change: &str,
-        outcome: &git::Integration,
-    ) -> Result<Option<(Outcome, Vec<String>, String)>> {
+    fn repair_target(&self, change: &str) -> Result<Option<String>> {
         if self.spec.delivery == Some(tasks::DeliveryMode::Untracked) {
             return Ok(None);
         }
-        let Some((kind, files)) = conflict_with_files(outcome) else {
-            return Ok(None);
-        };
         let session_tree = self
             .core
             .session_worktree(self.conversation, self.project)?;
@@ -152,11 +104,10 @@ impl<'a> Integration<'a> {
             change,
             &onto,
         )?;
-        let attempted: bool = self.core.store.db().query_row(
+        let attempted: bool = self.core.store.db().query_value(
             "SELECT EXISTS(SELECT 1 FROM integration_attempts
              WHERE task_id=?1 AND generation=?2 AND basis=?3)",
             rusqlite::params![self.task.id, self.task.input_generation, basis],
-            |row| row.get(0),
         )?;
         if attempted
             && self
@@ -167,10 +118,10 @@ impl<'a> Integration<'a> {
         {
             return Ok(None);
         }
-        Ok(Some((kind, files.to_vec(), onto)))
+        Ok(Some(onto))
     }
 
-    fn finish_outcome(self, base: &str, change: &str, outcome: git::Integration) -> Result<()> {
+    fn finish_outcome(mut self, base: &str, change: &str, outcome: Integration) -> Result<()> {
         let target = if self.spec.delivery == Some(tasks::DeliveryMode::Untracked) {
             self.project.to_path_buf()
         } else {
@@ -178,15 +129,7 @@ impl<'a> Integration<'a> {
                 .session_worktree(self.conversation, self.project)?
         };
         let landed = git::changed_files(&target, base, change)?;
-        let landing = super::landing::record(
-            self.core,
-            self.conversation,
-            self.task,
-            self.spec,
-            &outcome,
-            &landed,
-            &target,
-        )?;
+        let landing = self.publish_landing(&outcome, &landed, &target)?;
         if landing.status == status::APPROVED {
             self.record_result_documents(&target, change, &landed)?;
         }
@@ -239,14 +182,6 @@ impl<'a> Integration<'a> {
     }
 }
 
-fn conflict_with_files(outcome: &git::Integration) -> Option<(Outcome, &[String])> {
-    match outcome {
-        git::Integration::Conflict(files) => Some((Outcome::Conflict, files)),
-        git::Integration::UserEdits(files) => Some((Outcome::UserEdits, files)),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,10 +198,7 @@ mod tests {
         let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
         let config = Config::example();
         let core = Core::open(&state, config.clone()).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap();
+        let conversation = core.store.test_conversation(&project);
         let request_text = "Write the declared output";
         let request = core
             .store
@@ -320,15 +252,17 @@ mod tests {
         task.result = Some(change.clone());
         core.store.update_task(&task).unwrap();
 
-        core.integrate(
-            &conversation.id,
-            &mut task,
-            &spec,
-            &project,
-            &worktree,
-            &config,
-            &AtomicBool::new(false),
-        )
+        WriterIntegration {
+            core: &core,
+            conversation: &conversation.id,
+            task: &mut task,
+            spec: &spec,
+            project: &project,
+            worktree: &worktree,
+            local_commits: config.policy.local_commits,
+            cancel: &AtomicBool::new(false),
+        }
+        .land()
         .unwrap();
 
         let documents = core.store.result_documents(&conversation.id).unwrap();
@@ -353,10 +287,7 @@ mod tests {
         std::fs::create_dir_all(&project).unwrap();
         let config = Config::example();
         let core = Core::open(&state, config.clone()).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap();
+        let conversation = core.store.test_conversation(&project);
         let mut task = core
             .store
             .add_plan(
@@ -376,18 +307,18 @@ mod tests {
             .remove(0);
         let spec: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
         let cancel = AtomicBool::new(false);
-        let integration = Integration {
+        let integration = WriterIntegration {
             core: &core,
             conversation: &conversation.id,
             task: &mut task,
             spec: &spec,
             project: &project,
             worktree: &project,
-            config: &config,
+            local_commits: config.policy.local_commits,
             cancel: &cancel,
         };
 
-        let result = integration.finish_outcome("base", "change", git::Integration::Applied);
+        let result = integration.finish_outcome("base", "change", Integration::Applied);
 
         assert!(result.is_err());
         assert_ne!(task.status, status::APPROVED);
@@ -423,11 +354,7 @@ mod tests {
             let mut config = Config::example();
             config.policy.local_commits = true;
             let core = Core::open(&state, config.clone()).unwrap();
-            let conversation = core
-                .store
-                .create_conversation(project.to_str().unwrap())
-                .unwrap()
-                .id;
+            let conversation = core.store.test_conversation(&project).id;
             core.create_session_branch(&conversation, &project).unwrap();
             let mut task = core
                 .store
@@ -479,18 +406,17 @@ mod tests {
             git::commit_all(&session, git::CommitPurpose::TestFixture).unwrap();
         }
 
-        fn integrate(&mut self) {
-            self.core
-                .integrate(
-                    &self.conversation,
-                    &mut self.task,
-                    &self.spec,
-                    &self.project,
-                    &self.worktree,
-                    &self.config,
-                    &AtomicBool::new(false),
-                )
-                .unwrap();
+        fn integration<'a>(&'a mut self, cancel: &'a AtomicBool) -> WriterIntegration<'a> {
+            WriterIntegration {
+                core: &self.core,
+                conversation: &self.conversation,
+                task: &mut self.task,
+                spec: &self.spec,
+                project: &self.project,
+                worktree: &self.worktree,
+                local_commits: self.config.policy.local_commits,
+                cancel,
+            }
         }
     }
 
@@ -503,18 +429,10 @@ mod tests {
         // A stop that arrives after landing started, before the repair turn.
         let (cancel, landing) = (AtomicBool::new(true), Mutex::new(()));
         for _ in 0..2 {
-            Integration::new(
-                &writer.core,
-                &writer.conversation,
-                &mut writer.task,
-                &writer.spec,
-                &writer.project,
-                &writer.worktree,
-                &writer.config,
-                &cancel,
-            )
-            .run(landing.lock().unwrap())
-            .unwrap();
+            writer
+                .integration(&cancel)
+                .run(landing.lock().unwrap())
+                .unwrap();
             assert_eq!(writer.task.status, status::QUEUED);
             let feedback = writer.task.feedback.as_ref().unwrap();
             assert_eq!(feedback["repair"]["base"], json!(writer.base), "{feedback}");
@@ -526,7 +444,7 @@ mod tests {
     fn resumed_landing_reports_its_own_commit_after_a_later_landing() {
         let mut writer = GreetingWriter::new();
         writer.write_greeting("hello");
-        writer.integrate();
+        writer.integration(&AtomicBool::new(false)).land().unwrap();
         let first = writer.task.feedback.as_ref().unwrap()["integration"].clone();
         assert_eq!(first["outcome"], "committed", "{first}");
 
@@ -535,7 +453,7 @@ mod tests {
         writer.task.status = status::WORKING.into();
         writer.task.feedback = None;
         writer.core.store.update_task(&writer.task).unwrap();
-        writer.integrate();
+        writer.integration(&AtomicBool::new(false)).land().unwrap();
 
         assert_eq!(writer.task.feedback.as_ref().unwrap()["integration"], first);
     }

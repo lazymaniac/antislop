@@ -518,11 +518,7 @@ mod tests {
         ]);
         let state = project.join("state");
         let core = Core::open_example(&state);
-        let conversation = core
-            .store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(project).id;
         let mut task = core
             .store
             .add_plan(

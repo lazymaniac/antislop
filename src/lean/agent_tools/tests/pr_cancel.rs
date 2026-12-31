@@ -6,7 +6,7 @@ use std::thread;
 
 /// A finished session: its branch is kept and its checkout removed.
 fn finished() -> (tempfile::TempDir, Arc<Core>, String) {
-    let (directory, core, conversation) = core();
+    let (directory, core, conversation) = Core::example_session();
     let project = directory.path();
     git::ok(project, &["init", "-q", "-b", "main"]).unwrap();
     fs::write(project.join(".gitignore"), "state/\n").unwrap();
@@ -69,7 +69,7 @@ fn the_session_checkout_returns_after_a_cancelled_pull_request_cleanup() {
 
 #[test]
 fn a_refused_pull_request_is_recorded_as_failed() {
-    let (_directory, core, conversation) = core();
+    let (_directory, core, conversation) = Core::example_session();
     fs::write(core.state.join("stopped"), []).unwrap();
 
     let refused = core.create_session_pr_with(&conversation, "gh").unwrap();

@@ -10,10 +10,6 @@ pub(super) struct Builder<'a> {
     pub(super) admin: Vec<(&'a str, bool)>,
     pub(super) extra_agents: Vec<&'a str>,
     pub(super) viewport: Option<(u16, u16)>,
-    /// How far the expanded card has grown, of `FULL_STEP`.
-    pub(super) step: u8,
-    /// Columns kept clear on either side of the rows for the lanes.
-    pub(super) lanes: u16,
     /// The cards of the office whose rooms may be closed, and whether
     /// nothing goes on there.
     resting: HashMap<String, bool>,
@@ -52,8 +48,6 @@ impl<'a> Builder<'a> {
             admin,
             extra_agents,
             viewport,
-            step,
-            lanes: 0,
             resting,
             focus,
         }

@@ -49,10 +49,8 @@ impl Core {
         &self,
         conversation: &str,
     ) -> Result<std::result::Result<FinishedSession, &'static str>> {
-        let completion: Option<String> = self.store.db().query_row(
-            "SELECT payload FROM events WHERE conversation_id=?1 AND kind='session_completed' ORDER BY seq DESC LIMIT 1",
-            [conversation], |row| row.get(0),
-        ).optional()?;
+        let completion: Option<String> = self.store.db().query_value("SELECT payload FROM events WHERE conversation_id=?1 AND kind='session_completed' ORDER BY seq DESC LIMIT 1",
+            [conversation]).optional()?;
         let payload: Value = match completion {
             Some(payload) => serde_json::from_str(&payload)?,
             None => return Ok(Err("completed session branch")),

@@ -1,10 +1,12 @@
 pub(super) struct Unit {
     pub(super) task: usize,
     pub(super) tasks: Vec<usize>,
-    pub(super) members: Vec<String>,
+    /// The task's single card represents every stage in the work unit.
+    pub(super) card: String,
+    pub(super) expanded: bool,
     pub(super) parents: Vec<usize>,
     pub(super) visible: bool,
-    pub(super) folded: Vec<bool>,
+    pub(super) folded: bool,
 }
 
 #[derive(Clone)]
@@ -19,15 +21,10 @@ pub(super) struct Placed {
     pub(super) band: (u16, u16),
 }
 
-/// One dependency between two visible units.
-pub(super) struct Link {
-    pub(super) from: usize,
-    pub(super) to: usize,
-}
-
 /// The links into one unit: they share its entry line and arrow, and the
 /// ones from rows other than the one right above share one lane.
 pub(super) struct Bus {
+    pub(super) from: Vec<usize>,
     pub(super) to: usize,
     pub(super) lane: Option<Lane>,
 }

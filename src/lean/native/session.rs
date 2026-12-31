@@ -979,11 +979,9 @@ impl Session {
         let recorded = core
             .as_ref()
             .map(|core| {
-                core.store.db().query_row(
-                    "SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1)",
-                    [turn],
-                    |row| row.get::<_, bool>(0),
-                )
+                core.store
+                    .db()
+                    .query_value::<bool>("SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1)", [turn])
             })
             .transpose()?
             .unwrap_or(false);

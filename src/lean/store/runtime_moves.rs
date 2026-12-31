@@ -92,11 +92,10 @@ impl Store {
             return false;
         };
         self.db()
-            .query_row(
+            .query_value(
                 "SELECT EXISTS(SELECT 1 FROM runtime_moves
                  WHERE done=0 AND (former=?1 OR current=?1))",
                 [path],
-                |row| row.get(0),
             )
             .unwrap_or(true)
     }
@@ -219,10 +218,9 @@ impl Store {
     pub(in crate::lean) fn turn_moved_from(&self, turn: &str) -> Result<Option<String>> {
         Ok(self
             .db()
-            .query_row(
+            .query_value(
                 "SELECT former_cwd FROM moved_contexts WHERE turn_id=?1",
                 [turn],
-                |row| row.get(0),
             )
             .optional()?)
     }
@@ -259,10 +257,7 @@ impl Store {
             (None, Some(task)) => ("SELECT conversation_id FROM tasks WHERE id=?1", task),
             (None, None) => return Ok(None),
         };
-        Ok(self
-            .db()
-            .query_row(query, [id], |row| row.get(0))
-            .optional()?)
+        Ok(self.db().query_value(query, [id]).optional()?)
     }
 }
 

@@ -53,13 +53,12 @@ impl Node {
 /// Animation steps from a normal card to a fully expanded one.
 pub const FULL_STEP: u8 = 16;
 
-/// The card size of one layout: full size, or smaller so that a unit's
-/// three cards fit across the viewport and two rows down it.
+/// Card sizes for one layout and animation step.
 #[derive(Debug, Clone)]
 pub(super) struct Size {
     pub(super) w: u16,
     pub(super) h: u16,
-    /// The session's own agents stand two across, not three.
+    /// The session's own agents stand two across.
     pub(super) admin_w: u16,
     pub(super) expanded_w: u16,
     pub(super) expanded_h: u16,
@@ -102,9 +101,7 @@ impl Size {
                 across: office.then_some(usize::MAX),
             };
         };
-        // Three cards of a unit side by side, in their frame.
-        let unit = MARGIN + 2 * FRAME_X;
-        // Leave one cell for the outer edge; unit fitting subtracts its frame.
+        // Leave one cell on each side of the expanded card.
         let full_w = vp_w.saturating_sub(2).max(MIN_WIDTH);
         let full_h = vp_h.saturating_sub(2).max(MIN_HEIGHT);
         let rooms = office.then(|| office::rooms_across(vp_w, 0));
@@ -112,7 +109,7 @@ impl Size {
             (w, w)
         } else {
             (
-                vp_w.saturating_sub(unit).clamp(range.0, range.1),
+                vp_w.saturating_sub(MARGIN).clamp(range.0, range.1),
                 (vp_w.saturating_sub(MARGIN + 2 * GAP_X) / 2).clamp(MIN_WIDTH, WIDTH),
             )
         };
@@ -147,18 +144,10 @@ impl Size {
             self.grow();
             return;
         }
-        let unit = 2 * FRAME_X + columns;
         let fit = viewport
-            .saturating_sub(unit)
+            .saturating_sub(columns)
             .clamp(self.range.0, self.range.1);
         self.w = self.w.min(fit);
-        self.grow();
-    }
-
-    /// Limit the fully grown expanded card so its frame stays within the viewport.
-    pub(super) fn limit_expanded_width(&mut self, width: u16, height: u16) {
-        self.full_w = self.full_w.min(width).max(MIN_WIDTH);
-        self.full_h = self.full_h.min(height).max(MIN_HEIGHT);
         self.grow();
     }
 
@@ -183,14 +172,6 @@ impl Size {
             self.admin_w
         } else {
             self.w
-        }
-    }
-
-    pub(super) fn layout_height(&self, key: &str, _admin: bool) -> u16 {
-        if self.expanded_key.as_deref() == Some(key) {
-            self.expanded_h
-        } else {
-            self.h
         }
     }
 }

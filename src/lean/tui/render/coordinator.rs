@@ -144,6 +144,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::lean::tui::tests::terminal_text;
+    use crate::lean::tui::tests::{key_ctrl, key_press};
     use crate::lean::tui::tests::{left_press, mouse_event};
     use crate::lean::tui::{
         Editor, InputBuffer, input_owner::InputKind, input_owner::InputOwner, palette::Help,
@@ -214,10 +215,7 @@ mod tests {
         let mut app = App::test_app();
         app.open_details("conversation".into());
         app.workbench_select_tab(WorkbenchTab::Conversation);
-        app.key(event::KeyEvent::new(
-            KeyCode::Char('k'),
-            KeyModifiers::CONTROL,
-        ));
+        app.key(key_ctrl('k'));
         app.input = InputBuffer::with_text("Retained draft 👩‍💻é");
         app.navigation.focus = NavigationFocus::Composer;
         app.view.idle = false;
@@ -244,7 +242,7 @@ mod tests {
         );
         let (_, content) = workbench::tab_strip_and_body(app.workbench_areas);
         assert_eq!(app.text_area.unwrap().bottom(), content.bottom() - 1);
-        app.key(event::KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char('!')));
         assert_eq!(app.input.text, "Retained draft 👩‍💻é!");
     }
 
@@ -279,10 +277,7 @@ mod tests {
                 terminal.draw(|frame| app.draw(frame)).unwrap();
                 assert_eq!(app.selected, "worker:t1");
                 app.selected = ORCHESTRATOR.into();
-                app.key(event::KeyEvent::new(
-                    KeyCode::Char('u'),
-                    event::KeyModifiers::NONE,
-                ));
+                app.key(key_press(KeyCode::Char('u')));
                 let unblock = app.unblock.take();
                 let notice = app.notice.take();
                 if audit_retryable {
@@ -296,10 +291,7 @@ mod tests {
                 }
                 // Compare with the existing explicit Details action on the same target.
                 app.diff = None;
-                app.key(event::KeyEvent::new(
-                    KeyCode::Char('u'),
-                    event::KeyModifiers::NONE,
-                ));
+                app.key(key_press(KeyCode::Char('u')));
                 assert_eq!(app.unblock, unblock);
                 assert_eq!(app.notice, notice);
                 assert_eq!(app.input.text, "draft 👩‍💻 é");
@@ -315,10 +307,7 @@ mod tests {
         let initial_tab = app.navigation.presentation().tab;
         app.details.as_mut().unwrap().editing = true;
         for character in "pz,.".chars() {
-            app.key(event::KeyEvent::new(
-                KeyCode::Char(character),
-                event::KeyModifiers::NONE,
-            ));
+            app.key(key_press(KeyCode::Char(character)));
         }
         let details = app.details.as_ref().unwrap();
         let draft_key = details.composer_key();
@@ -331,10 +320,7 @@ mod tests {
         app.details.as_mut().unwrap().editing = false;
         app.editor = Some(Editor::new("worker:t1", InputBuffer::with_text("")));
         for character in "pz,.".chars() {
-            app.key(event::KeyEvent::new(
-                KeyCode::Char(character),
-                event::KeyModifiers::NONE,
-            ));
+            app.key(key_press(KeyCode::Char(character)));
         }
         assert_eq!(app.editor.as_ref().unwrap().input.text, "pz,.");
         assert_eq!(
@@ -351,13 +337,10 @@ mod tests {
         let mut app = App::test_app();
         app.input = InputBuffer::with_text("chat draft");
         app.open_diff("worker:t1");
-        let project_key = event::KeyEvent::new(KeyCode::Char('O'), event::KeyModifiers::NONE);
+        let project_key = key_press(KeyCode::Char('O'));
         app.key(project_key);
         assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Projects);
-        app.key(event::KeyEvent::new(
-            KeyCode::Esc,
-            event::KeyModifiers::NONE,
-        ));
+        app.key(key_press(KeyCode::Esc));
         assert!(app.diff.is_some());
         assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Diff);
         assert_eq!(app.input.text, "chat draft");
@@ -375,10 +358,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .prepare_workbench_details(None, WorkbenchTab::Conversation);
-        app.key(event::KeyEvent::new(
-            KeyCode::Char('1'),
-            event::KeyModifiers::NONE,
-        ));
+        app.key(key_press(KeyCode::Char('1')));
         assert_eq!(
             app.details.as_ref().unwrap().content_tab(),
             Some(WorkbenchTab::Summary)
@@ -428,25 +408,16 @@ mod tests {
         assert!(app.workbench_areas.terminal.is_empty());
         assert!(app.graph_area.is_none());
         assert_eq!(app.input.text, "draft 👩‍💻 é");
-        app.key(event::KeyEvent::new(
-            KeyCode::Esc,
-            event::KeyModifiers::NONE,
-        ));
+        app.key(key_press(KeyCode::Esc));
         assert!(app.diff.is_none());
         assert!(app.details.is_some());
         assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Summary);
         assert_eq!(app.input.text, "draft 👩‍💻 é");
 
         app.details.as_mut().unwrap().selected_round = Some(1);
-        app.key(event::KeyEvent::new(
-            KeyCode::Esc,
-            event::KeyModifiers::NONE,
-        ));
+        app.key(key_press(KeyCode::Esc));
         app.selected = "worker:t1".into();
-        app.key(event::KeyEvent::new(
-            KeyCode::Char('v'),
-            event::KeyModifiers::NONE,
-        ));
+        app.key(key_press(KeyCode::Char('v')));
         assert_eq!(app.navigation.screen, Screen::Workbench);
         assert_eq!(app.details.as_ref().unwrap().selected_round, Some(1));
         assert!(app.historical_diff_selected());
@@ -567,7 +538,7 @@ mod tests {
         for (width, height) in [(80, 24), (160, 50)] {
             let mut app = App::test_app();
             app.input = InputBuffer::with_text("direction draft 👩‍💻é");
-            app.key(event::KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+            app.key(key_press(KeyCode::Char('i')));
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| app.draw(frame)).unwrap();
             assert!(app.direction_input_area.y >= height - 8);
@@ -596,7 +567,7 @@ mod tests {
                     !app.sending,
                     "a covering dialog isolates the dock's Send action"
                 );
-                app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+                app.key(key_press(KeyCode::Esc));
             }
             app.view.apply(
                 &serde_json::json!({"seq":1, "kind":"user_decision_requested", "payload":{
@@ -653,7 +624,7 @@ mod tests {
                 app.interview_forms[&active].sending,
                 "the second click on the highlighted option posts its answer"
             );
-            app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            app.key(key_press(KeyCode::Esc));
             assert!(!app.interview_visible());
             assert_eq!(app.input.text, "direction draft 👩‍💻é");
             assert_eq!(app.interview_forms[&active].input.text, "custom answer 👩‍💻é");
@@ -767,7 +738,7 @@ mod tests {
             assert_eq!(app.picker.as_ref().unwrap().kind, kind);
             if kind == Kind::Conversations {
                 assert_eq!(app.picker.as_ref().unwrap().selected, 1);
-                app.key(event::KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+                app.key(key_press(KeyCode::Up));
                 terminal
                     .draw(|frame| app.draw_with_theme(frame, &theme))
                     .unwrap();
@@ -776,7 +747,7 @@ mod tests {
                     |cell| cell.symbol() == "(" && cell.modifier.contains(Modifier::UNDERLINED)
                 ));
             }
-            app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            app.key(key_press(KeyCode::Esc));
             assert_eq!(app.input.text, "unsent draft");
         }
     }

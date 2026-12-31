@@ -436,11 +436,7 @@ mod deferred_tests {
 
     fn approved_plan(dir: &Path) -> (Arc<Core>, String, String) {
         let core = Core::open(&dir.join("state"), Config::example()).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(dir.to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(dir).id;
         let task = core
             .store
             .add_plan(
@@ -721,11 +717,7 @@ mod deferred_tests {
     fn a_plan_read_error_is_reported_and_releases_the_running_plan() {
         let dir = tempfile::tempdir().unwrap();
         let core = Core::open(&dir.path().join("state"), Config::example()).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(dir.path()).id;
         let task = core
             .store
             .add_plan(
@@ -771,13 +763,7 @@ mod deferred_tests {
 
     #[test]
     fn held_work_returns_control_instead_of_spinning_the_plan_runner() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (_dir, core, conversation) = Core::example_session();
         let mut tasks = core.store.add_plan(&conversation, &[json!({"id":"future","title":"Future","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Preserve future work","change_kind": "code", "kind":"implementation","deferred":true})]).unwrap();
         tasks[0].status = status::QUEUED.into();
         core.store.update_task(&tasks[0]).unwrap();
@@ -820,11 +806,7 @@ mod cancellation_tests {
             provider.command = None;
         }
         let core = Core::open(&directory.path().join("state"), configuration).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(directory.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(directory.path()).id;
         for blocked in [false, true] {
             let cancel = Arc::new(AtomicBool::new(true));
             core.activity
@@ -865,13 +847,7 @@ mod send_deletion_tests {
 
     #[test]
     fn send_registration_is_serialized_with_deletion() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (_dir, core, conversation) = Core::example_session();
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let worker = core.clone();

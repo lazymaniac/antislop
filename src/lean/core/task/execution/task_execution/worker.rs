@@ -47,20 +47,11 @@ pub(in crate::lean) fn writer_worktree(
         let branch = worktree_branch(&core.state, task)?;
         let start = task
             .result
-            .clone()
-            .or_else(|| task.base.clone())
+            .as_deref()
+            .or(task.base.as_deref())
             .expect("checked task base");
-        let compatible = git::ok(
-            project,
-            &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
-        )
-        .is_ok_and(|tip| {
-            tip == start
-                || git::tree_identity(project, &tip).ok()
-                    == git::tree_identity(project, &start).ok()
-        });
-        if compatible {
-            git::add_worktree(project, &path, &branch, &start)?;
+        if matching_tip(project, &branch, start).is_some() {
+            git::add_worktree(project, &path, &branch, start)?;
             return Ok(Some(path));
         }
     }
@@ -85,23 +76,21 @@ pub(in crate::lean) fn writer_worktree(
             let branch = worktree_branch(&core.state, task)?;
             git::add_worktree(project, &path, &branch, previous)?;
         }
-        let combined = match (&task.base, &task.result) {
+        let mut combined = match (&task.base, &task.result) {
             (Some(checkpoint_base), Some(result)) => {
                 combine_saved_checkpoint(core, task, spec, project, &base, checkpoint_base, result)?
             }
             _ => git::CombineResult::Applied(base.clone()),
         };
+        if let git::CombineResult::Applied(target) = &combined
+            && let Some(result) = previous
+            && path.exists()
+            && let Err(detail) = apply_checkpoint_delta(project, &path, result, target)?
+        {
+            combined = git::CombineResult::Conflicted(detail);
+        }
         match combined {
             git::CombineResult::Applied(combined) => {
-                if let Some(result) = previous
-                    && path.exists()
-                    && let Err(detail) = apply_checkpoint_delta(project, &path, result, &combined)?
-                {
-                    task.feedback.get_or_insert_with(|| json!({}))["checkpoint_merge"] =
-                        json!({"onto":base,"detail":detail});
-                    core.store.update_task(task)?;
-                    return Ok(Some(path));
-                }
                 task.remove_feedback("checkpoint_merge");
                 task.base = Some(base.clone());
                 task.result = Some(combined);
@@ -121,21 +110,24 @@ pub(in crate::lean) fn writer_worktree(
             }
         }
     }
-    let mut start = task.result.clone().unwrap_or_else(|| base.clone());
+    let start = task.result.as_deref().unwrap_or(&base);
     let branch = worktree_branch(&core.state, task)?;
-    // A preserved branch tip may be a different commit with the same content
-    // as the recorded result; reattach at the tip instead of resetting it.
-    if let Ok(tip) = git::ok(
-        project,
-        &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
-    ) && tip != start
-        && git::tree_identity(project, &tip).ok() == git::tree_identity(project, &start).ok()
-    {
-        start = tip;
-    }
-    git::add_worktree(project, &path, &branch, &start)?;
+    let tip = matching_tip(project, &branch, start);
+    git::add_worktree(project, &path, &branch, tip.as_deref().unwrap_or(start))?;
     task.base = Some(base);
     Ok(Some(path))
+}
+
+/// A preserved branch may point to a different commit with the same tree.
+fn matching_tip(project: &Path, branch: &str, start: &str) -> Option<String> {
+    let tip = git::ok(
+        project,
+        &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
+    )
+    .ok()?;
+    (tip == start
+        || git::tree_identity(project, &tip).ok() == git::tree_identity(project, start).ok())
+    .then_some(tip)
 }
 
 pub(super) fn task_directories(
@@ -1068,13 +1060,7 @@ mod tests {
                 checkpoint: "Awaiting an answer, not completed work".into(),
             },
         ] {
-            let dir = tempfile::tempdir().unwrap();
-            let core = Core::open_example(&dir.path().join("state"));
-            let conversation = core
-                .store
-                .create_conversation(dir.path().to_str().unwrap())
-                .unwrap()
-                .id;
+            let (_dir, core, conversation) = Core::example_session();
             let mut task=core.store.add_plan(&conversation,&[json!({"id":"work","title":"Work","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Inspect saved code","change_kind": "none", "kind":"analysis"})]).unwrap().remove(0);
             let worker = format!("worker:{}", task.id);
             let reviewer = format!("reviewer:{}", task.id);

@@ -9,10 +9,11 @@ impl Store {
     /// the conversation and id of each.
     pub fn mark_running_reviews_interrupted(&self, reason: &str) -> Result<Vec<(String, String)>> {
         self.transaction(|tx| {
-            let running: Vec<(String, String)> = tx
-                .prepare("SELECT conversation_id,id FROM code_reviews WHERE state='running'")?
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<std::result::Result<_, _>>()?;
+            let running: Vec<(String, String)> = tx.query_rows(
+                "SELECT conversation_id,id FROM code_reviews WHERE state='running'",
+                [],
+                |row| row.try_into(),
+            )?;
             for (_, review) in &running {
                 interrupt(tx, review, reason)?;
             }

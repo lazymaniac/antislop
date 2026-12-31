@@ -1,36 +1,29 @@
 use crate::lean::*;
+use serde::{Deserialize, Serialize};
 
 mod repair;
-pub(in crate::lean) use repair::{RepairContext, conflict_basis};
 
-impl Core {
-    /// Resolve in the allocated worktree, then run the independent reviewer
-    /// again. A semantic choice is the resolver's explicit user question.
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::lean) fn repair_integration(
-        self: &Arc<Self>,
-        conversation: &str,
-        task: &mut Task,
-        spec: &TaskContract,
-        worktree: &Path,
-        onto: &str,
-        change: &str,
-        outcome: Outcome,
-        files: &[String],
-        cancel: &AtomicBool,
-    ) -> Result<()> {
-        repair::Repair::new(repair::RepairParts {
-            core: self,
-            conversation,
-            task,
-            spec,
-            worktree,
-            onto,
-            change,
-            files,
-            outcome,
-            cancel,
-        })
-        .run()
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(in crate::lean) struct RepairContext {
+    pub(in crate::lean) onto: String,
+    pub(in crate::lean) change: String,
+    pub(in crate::lean) files: Vec<String>,
+    pub(in crate::lean) outcome: Outcome,
+    base: String,
+    after: i64,
+    repaired: Option<String>,
+}
+
+impl RepairContext {
+    pub(in crate::lean) fn of(task: &Task) -> Option<Self> {
+        serde_json::from_value(task.feedback.as_ref()?.get("repair")?.clone()).ok()
     }
+}
+
+pub(super) fn conflict_basis(tree: &Path, base: &str, change: &str, onto: &str) -> Result<String> {
+    crate::hash_json(&(
+        git::tree_identity(tree, base)?,
+        git::tree_identity(tree, change)?,
+        git::tree_identity(tree, onto)?,
+    ))
 }

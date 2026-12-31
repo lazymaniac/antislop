@@ -16,11 +16,7 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>, String, String) {
         provider.command = None;
     }
     let core = Core::open(&dir.path().join("state"), config).unwrap();
-    let conversation = core
-        .store
-        .create_conversation(project.to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = core.store.test_conversation(&project).id;
     core.store
         .add_message(&conversation, "user", "Inspect the input")
         .unwrap();
@@ -224,10 +220,9 @@ fn cancellation_after_commit_reaches_runner_and_activation_is_single() {
     let activations: i64 = core
         .store
         .db()
-        .query_row(
+        .query_value(
             "SELECT count(*) FROM plan_activations WHERE plan_id=?1",
             [&plan],
-            |r| r.get(0),
         )
         .unwrap();
     assert_eq!(activations, 1);
@@ -300,10 +295,9 @@ fn concurrent_start_publishes_only_one_activation() {
     let count: i64 = core
         .store
         .db()
-        .query_row(
+        .query_value(
             "SELECT count(*) FROM plan_activations WHERE plan_id=?1",
             [&plan],
-            |r| r.get(0),
         )
         .unwrap();
     assert_eq!(count, 1);
@@ -333,11 +327,7 @@ fn missing_carried_content_rolls_back_activation_and_can_retry() {
     let events: i64 = core
         .store
         .db()
-        .query_row(
-            "SELECT count(*) FROM events WHERE plan_id=?1",
-            [&plan],
-            |r| r.get(0),
-        )
+        .query_value("SELECT count(*) FROM events WHERE plan_id=?1", [&plan])
         .unwrap();
     let error = core
         .start_plan(&conversation, &plan, |store, cancel| {

@@ -1,13 +1,13 @@
 #![allow(dead_code)]
 
-use super::fixture::{BIN, CONFIG, REMOVED_ENV, assert_providers_reaped_in, install_provider};
+use super::fixture::{self, CONFIG, assert_providers_reaped_in, install_provider};
 use super::{Foreground, Keyboard};
 use crate::common;
 use antislop::{
     config::Config,
     lean::{
         Core,
-        daemon::{Client, ControlRequest, Request, private_directory, socket},
+        daemon::{Client, private_directory, socket},
         paths,
         projects::Projects,
         store::Store,
@@ -15,7 +15,6 @@ use antislop::{
 };
 use portable_pty::CommandBuilder;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 struct ProjectSlot {
     dir: PathBuf,
@@ -179,17 +178,12 @@ impl MultiProjectFixture {
         options: impl FnOnce(&mut CommandBuilder),
     ) -> Foreground {
         let slot = &self.projects[project_idx];
-        let mut command = CommandBuilder::new(BIN);
-        command.cwd(&slot.dir);
-        command.args(["chat", "--state"]);
-        command.arg(&slot.state);
-        command.args(["--conversation", &slot.conversation]);
-        for (key, value) in self.environment() {
-            command.env(key, value);
-        }
-        for key in REMOVED_ENV {
-            command.env_remove(key);
-        }
+        let mut command = fixture::chat_command(
+            &slot.dir,
+            &slot.state,
+            &slot.conversation,
+            self.environment(),
+        );
         options(&mut command);
         self.launches += 1;
         let log = self
@@ -202,64 +196,14 @@ impl MultiProjectFixture {
     fn start_daemon(&mut self, idx: usize) {
         let env = self.environment();
         let log_path = self.directory.path().join(format!("daemon-{idx}.log"));
-        let log = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log_path)
-            .unwrap();
         let slot = &mut self.projects[idx];
-        let mut command = Command::new(BIN);
-        command
-            .arg("__core")
-            .arg(&slot.dir)
-            .arg(slot.dir.join("antislop.toml"))
-            .arg(&slot.state)
-            .current_dir(&slot.dir)
-            .stdin(Stdio::null())
-            .stdout(log.try_clone().unwrap())
-            .stderr(log);
-        for (key, value) in env {
-            command.env(key, value);
-        }
-        for key in REMOVED_ENV {
-            command.env_remove(key);
-        }
-        slot.daemon = Some(common::ChildGuard::new(command.spawn().unwrap()));
-        common::wait_until(
-            &format!("multi-project daemon {idx} readiness (see daemon-{idx}.log)"),
-            || {
-                let child = slot.daemon.as_mut().unwrap();
-                assert!(
-                    child.try_wait().unwrap().is_none(),
-                    "multi-project daemon {idx} exited; see daemon-{idx}.log"
-                );
-                slot.client
-                    .call(&Request::Control(ControlRequest::Identity))
-                    .is_ok()
-            },
-        );
+        fixture::start_daemon(&mut slot.daemon, &slot.client, &slot.dir, env, &log_path);
     }
 
     pub fn stop(&mut self) {
-        for (idx, slot) in self.projects.iter_mut().enumerate() {
-            if let Some(mut daemon) = slot.daemon.take() {
-                common::stop_daemon(&slot.client);
-                daemon.stop();
-                assert!(
-                    daemon.try_wait().unwrap().is_some(),
-                    "multi-project daemon {idx} was not reaped"
-                );
-                assert!(
-                    !socket(&slot.state).exists(),
-                    "multi-project daemon {idx} owned socket remains"
-                );
-                common::daemon_lock_released_file(
-                    &std::fs::OpenOptions::new()
-                        .write(true)
-                        .open(slot.state.join("core.lock"))
-                        .unwrap(),
-                )
-                .unwrap();
+        for slot in &mut self.projects {
+            if let Some(daemon) = slot.daemon.take() {
+                fixture::stop_daemon(&slot.client, daemon);
             }
         }
         self.stop_unopened_daemon(false);
@@ -294,7 +238,7 @@ impl MultiProjectFixture {
         }
     }
 
-    fn environment(&self) -> [(&'static str, PathBuf); 6] {
+    fn environment(&self) -> fixture::Environment {
         [
             ("ANTISLOP_STATE_ROOT", self.state_root.clone()),
             ("ANTISLOP_CONFIG_DIR", self.config_dir.clone()),

@@ -15,7 +15,7 @@ fn payloads(fixture: &Fixture, kind: &str) -> Vec<(bool, bool)> {
              WHERE a.owner_kind=?1",
         )
         .unwrap()
-        .query_map([kind], |row| Ok((row.get(0)?, row.get(1)?)))
+        .query_map([kind], |row| row.try_into())
         .unwrap()
         .collect::<std::result::Result<_, _>>()
         .unwrap()
@@ -192,7 +192,7 @@ fn a_finished_plan_stores_no_payload_for_its_task_and_audit_turns() {
              FROM turn_assignments a JOIN turns t ON t.id=a.turn_id",
         )
         .unwrap()
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .query_map([], |row| row.try_into())
         .unwrap()
         .collect::<std::result::Result<_, _>>()
         .unwrap();

@@ -22,16 +22,11 @@ pub(super) fn rewrite_column(
     former: &Path,
     current: &Path,
 ) -> Result<()> {
-    let rows = {
-        let mut statement = tx.prepare(&format!(
-            "SELECT rowid,{column} FROM {table} WHERE instr({column},?1)>0"
-        ))?;
-        statement
-            .query_map([utf8(former)?], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?
-    };
+    let rows = tx.query_rows(
+        &format!("SELECT rowid,{column} FROM {table} WHERE instr({column},?1)>0"),
+        [utf8(former)?],
+        |row| <(i64, String)>::try_from(row),
+    )?;
     for (row, value) in rows {
         if let Some(value) = moved(&value, former, current)? {
             tx.execute(
@@ -66,8 +61,7 @@ fn rewrite_run_contexts(tx: &Transaction<'_>, former: &Path, current: &Path) -> 
 }
 
 fn contexts_naming(tx: &Transaction<'_>, former: &Path) -> Result<Vec<StoredContext>> {
-    query_rows(
-        tx,
+    tx.query_rows(
         "SELECT turn_id,cwd,add_dirs,provider_session_id FROM run_contexts
          WHERE instr(cwd,?1)>0 OR instr(provider_session_id,?1)>0
          OR EXISTS(SELECT 1 FROM json_each(add_dirs) WHERE instr(value,?1)>0)",
@@ -145,8 +139,7 @@ fn rewrite_turn_sessions(tx: &Transaction<'_>, former: &Path, current: &Path) ->
 }
 
 fn sessions_naming(tx: &Transaction<'_>, former: &Path) -> Result<Vec<StoredSession>> {
-    query_rows(
-        tx,
+    tx.query_rows(
         "SELECT t.id,t.session_id,r.cwd FROM turns t
          LEFT JOIN run_contexts r ON r.turn_id=t.id WHERE instr(t.session_id,?1)>0",
         [utf8(former)?],

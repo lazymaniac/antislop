@@ -27,6 +27,29 @@ pub(in crate::lean) fn event_files(files: &[String]) -> Vec<String> {
     files.iter().take(tasks::FILE_LIMIT).cloned().collect()
 }
 
+/// Normal execution and recovery report the same outcome for each kind of
+/// successful change. A manual snapshot has a more specific notice.
+pub(in crate::lean::core) fn land_applied(
+    task: &mut Task,
+    source: &str,
+    commit: Option<&str>,
+    files: &[String],
+    notice: Option<String>,
+) -> String {
+    let (outcome, text) = match commit {
+        Some(id) => (
+            Outcome::Committed,
+            notice.unwrap_or_else(|| format!("committed as {id}")),
+        ),
+        None => (
+            Outcome::Applied,
+            notice.unwrap_or_else(|| "applied to the working tree, not committed".into()),
+        ),
+    };
+    land(task, outcome, source, &text, commit, None, files);
+    text
+}
+
 /// Attaches one unambiguous integration outcome to the task's card feedback.
 /// Feedback from another round is stale and dropped; the kept part is the
 /// current round's effect and coverage. The detail keeps the raw reason,

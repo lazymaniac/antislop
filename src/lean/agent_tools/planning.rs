@@ -109,18 +109,14 @@ impl Core {
         conversation: &str,
         role: &str,
     ) -> Result<bool> {
-        Ok(self.store.db().query_row(
-            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='planning_consultation' AND json_extract(payload,'$.role')=?2 AND json_array_length(payload,'$.inputs')>0)",
-            rusqlite::params![conversation, role],
-            |row| row.get(0),
-        )?)
+        Ok(self.store.db().query_value("SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='planning_consultation' AND json_extract(payload,'$.role')=?2 AND json_array_length(payload,'$.inputs')>0)",
+            rusqlite::params![conversation, role])?)
     }
 
     fn planning_basis(&self, conversation: &str) -> Result<String> {
         // Draft revisions can reword scope without changing confirmed requirements.
         let requirements = self.store.workflow(conversation)?.summary;
-        let sources = store::query_column::<String>(
-            &self.store.db(),
+        let sources = self.store.db().query_column::<String>(
             "SELECT hash FROM conversation_sources WHERE conversation_id=?1 ORDER BY hash",
             [conversation],
         )?;
@@ -138,10 +134,8 @@ impl Core {
         basis: &str,
         kind: WorkKind,
     ) -> Result<Option<Value>> {
-        let encoded: Option<String> = self.store.db().query_row(
-            "SELECT payload FROM events WHERE conversation_id=?1 AND kind='planning_consultation' AND json_extract(payload,'$.basis')=?2 AND json_extract(payload,'$.kind')=?3 ORDER BY seq DESC LIMIT 1",
-            rusqlite::params![conversation, basis, tasks::work_kind_name(kind)], |row| row.get(0),
-        ).optional()?;
+        let encoded: Option<String> = self.store.db().query_value("SELECT payload FROM events WHERE conversation_id=?1 AND kind='planning_consultation' AND json_extract(payload,'$.basis')=?2 AND json_extract(payload,'$.kind')=?3 ORDER BY seq DESC LIMIT 1",
+            rusqlite::params![conversation, basis, tasks::work_kind_name(kind)]).optional()?;
         let Some(encoded) = encoded else {
             return Ok(None);
         };
@@ -482,13 +476,11 @@ impl Core {
         let reference = required_text(args, "reference")?;
         let (encoded, created): (String, i64) = self.store.db().query_row(
             "SELECT payload,created_ms FROM events WHERE conversation_id=?1 AND kind='planning_consultation' AND json_extract(payload,'$.reference')=?2",
-            rusqlite::params![conversation, reference], |row| Ok((row.get(0)?,row.get(1)?)),
+            rusqlite::params![conversation, reference], |row| row.try_into(),
         ).optional()?.ok_or_else(|| Error::Invalid("unknown planning reference in this conversation".into()))?;
         let request: Value = serde_json::from_str(&encoded)?;
-        let failed: Option<String> = self.store.db().query_row(
-            "SELECT json_extract(payload,'$.error') FROM events WHERE conversation_id=?1 AND kind='planning_consultation_failed' AND json_extract(payload,'$.reference')=?2 ORDER BY seq DESC LIMIT 1",
-            rusqlite::params![conversation, reference], |row| row.get(0),
-        ).optional()?;
+        let failed: Option<String> = self.store.db().query_value("SELECT json_extract(payload,'$.error') FROM events WHERE conversation_id=?1 AND kind='planning_consultation_failed' AND json_extract(payload,'$.reference')=?2 ORDER BY seq DESC LIMIT 1",
+            rusqlite::params![conversation, reference]).optional()?;
         if let Some(error) = failed {
             return Ok(json!({"reference":reference,"state":"failed","error":error}));
         }
@@ -712,11 +704,7 @@ mod tests {
         let core = std::sync::Arc::new(
             crate::lean::Core::open(&directory.path().join("state"), config).unwrap(),
         );
-        let conversation = core
-            .store
-            .create_conversation(directory.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(directory.path()).id;
         let body = "Established fact e\u{301} 👩‍💻 and verification scenario.\n".repeat(700);
         let requests = prepared_with_report(&core, &conversation, &body);
         let collect = || {
@@ -802,11 +790,7 @@ mod tests {
         )
         .unwrap();
         let core = crate::lean::Core::open(&directory.path().join("state"), config).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(directory.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(directory.path()).id;
         core.store.db().execute(
             "UPDATE session_workflow SET phase='planning', summary='Redesign the settings surface' WHERE conversation_id=?1",
             [&conversation],
@@ -847,7 +831,7 @@ mod tests {
 
     #[test]
     fn parallel_planning_collects_two_reports_in_wave_order_and_reuses_the_cache() {
-        let (_dir, core, conversation) = super::super::tests::core();
+        let (_dir, core, conversation) = Core::example_session();
         assert!(!core.config_snapshot().policy.single_agent);
         let requests = prepared_with_report(&core, &conversation, "Parallel wave evidence.");
         let index = core
@@ -884,7 +868,7 @@ mod tests {
 
     #[test]
     fn planning_requires_completed_inputs_and_reuses_them_across_corrections() {
-        let (_dir, core, conversation) = super::super::tests::core();
+        let (_dir, core, conversation) = Core::example_session();
         core.store.db().execute("UPDATE session_workflow SET phase='planning',summary='Preserve drafts' WHERE conversation_id=?1", [&conversation]).unwrap();
         let turn = core
             .store
@@ -996,7 +980,7 @@ mod tests {
 
     #[test]
     fn refreshing_a_producer_invalidates_only_its_consumers_and_history_stays_readable() {
-        let (_dir, core, conversation) = super::super::tests::core();
+        let (_dir, core, conversation) = Core::example_session();
         let turn = core
             .store
             .start_turn(&conversation, PLANNER, "fixture", 0, None)
@@ -1054,7 +1038,7 @@ mod tests {
 
     #[test]
     fn consultation_order_failures_and_paging_are_explicit() {
-        let (_dir, core, conversation) = super::super::tests::core();
+        let (_dir, core, conversation) = Core::example_session();
         core.store
             .db()
             .execute(
@@ -1176,7 +1160,7 @@ mod tests {
 
     #[test]
     fn a_finished_ui_design_consultation_is_answered_from_the_cache() {
-        let (_dir, core, conversation) = super::super::tests::core();
+        let (_dir, core, conversation) = Core::example_session();
         core.store
             .choose_agents(&conversation, tasks::AgentSet::all())
             .unwrap();
@@ -1265,11 +1249,7 @@ mod tests {
         let config = crate::config::Config::from_toml(&toml).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let core = Core::open(&directory.path().join("state"), config).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(directory.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let conversation = core.store.test_conversation(directory.path()).id;
         core.store
             .choose_agents(&conversation, tasks::AgentSet::all())
             .unwrap();
@@ -1343,7 +1323,7 @@ mod tests {
 
     #[test]
     fn submit_plan_needs_only_the_chosen_consultations() {
-        let (_dir, core, conversation) = super::super::tests::core();
+        let (_dir, core, conversation) = Core::example_session();
         core.store
             .db()
             .execute(
@@ -1393,7 +1373,7 @@ mod tests {
 
     #[test]
     fn a_goal_without_specialists_is_planned_directly() {
-        let (_dir, core, conversation) = super::super::tests::core();
+        let (_dir, core, conversation) = Core::example_session();
         core.store
             .db()
             .execute(

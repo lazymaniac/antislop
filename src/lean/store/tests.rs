@@ -25,6 +25,11 @@ fn planned_task(store: &Store, conversation: &str) -> Task {
 }
 
 impl Store {
+    #[track_caller]
+    pub(in crate::lean) fn test_conversation(&self, project: &Path) -> Conversation {
+        self.create_conversation(project.to_str().unwrap()).unwrap()
+    }
+
     pub(in crate::lean) fn test_completion(&self, task: &Task, report: &str) {
         let conversation = self.plan_conversation(&task.plan_id).unwrap();
         let turn = self

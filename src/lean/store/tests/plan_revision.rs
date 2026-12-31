@@ -12,10 +12,7 @@ pub(super) fn fixture() -> (tempfile::TempDir, Store, String, String, Vec<Task>)
 fn fixture_for(dependent: bool) -> (tempfile::TempDir, Store, String, String, Vec<Task>) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
-    let conversation = store
-        .create_conversation(dir.path().to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = store.test_conversation(dir.path()).id;
     let _message = store
         .add_message(&conversation, "user", "Deliver local behavior")
         .unwrap();
@@ -140,10 +137,9 @@ fn revision_commits_contracts_generations_events_and_receipt_together() {
     assert_eq!(store.revision_job(&request).unwrap()["state"], "applied");
     let versions: i64 = store
         .db()
-        .query_row(
+        .query_value(
             "SELECT count(*) FROM task_contracts WHERE task_id=?1",
             [&baseline[0].id],
-            |r| r.get(0),
         )
         .unwrap();
     assert_eq!(versions, 2);

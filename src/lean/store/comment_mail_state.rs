@@ -29,14 +29,12 @@ impl Store {
     /// A selective comment claim survives deferred options/requirements planning,
     /// but never a published plan or a subsequent user message.
     pub fn pending_plan_comment_ids(&self, conversation: &str) -> Result<Option<Vec<u64>>> {
-        let encoded: Option<String> = self.db().query_row(
-            "SELECT json_extract(e.payload,'$.ids') FROM events e
+        let encoded: Option<String> = self.db().query_value("SELECT json_extract(e.payload,'$.ids') FROM events e
              WHERE e.conversation_id=?1 AND e.kind='plan_comments_addressed'
              AND NOT EXISTS(SELECT 1 FROM events p WHERE p.conversation_id=?1 AND p.kind='plan_proposed' AND p.seq>e.seq)
              AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=?1 AND m.author='user' AND m.seq>json_extract(e.payload,'$.upto_message'))
              ORDER BY e.seq DESC LIMIT 1",
-            params![conversation], |row| row.get(0),
-        ).optional()?;
+            params![conversation]).optional()?;
         encoded
             .map(|text| serde_json::from_str(&text).map_err(Error::from))
             .transpose()
@@ -97,7 +95,7 @@ impl Store {
                    AND json_extract(payload,'$.id')=?3)
              ORDER BY seq DESC LIMIT 1",
                 params![conversation, plan, comment as i64],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.try_into(),
             )
             .optional()?)
     }
@@ -113,7 +111,7 @@ impl Store {
             return Ok(Vec::new());
         }
         let db = self.db();
-        let claims = query_rows(&db, "SELECT c.id,c.message FROM comments c JOIN turns t ON t.id=?2 AND t.conversation_id=c.conversation_id
+        let claims = db.query_rows("SELECT c.id,c.message FROM comments c JOIN turns t ON t.id=?2 AND t.conversation_id=c.conversation_id
              WHERE c.conversation_id=?1 AND c.status='open' AND c.message>0 AND c.message<=t.upto_message
                AND c.id IN (SELECT value FROM json_each(?3))
                AND c.target NOT LIKE 'diff:%'
@@ -149,19 +147,14 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         let claims = references.comments;
-        if references.audit.is_some() && tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='audit_findings_forwarded'
+        if references.audit.is_some() && tx.query_value::<bool>("SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='audit_findings_forwarded'
                  AND json_extract(payload,'$.basis')=?2)",
-            params![conversation, basis], |row| row.get::<_,bool>(0),
-        )? {
+            params![conversation, basis])? {
             return Ok(true);
         }
-        if !claims.is_empty() && tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='comment_forwarded'
+        if !claims.is_empty() && tx.query_value::<bool>("SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='comment_forwarded'
                   AND json_extract(payload,'$.basis')=?2 AND json_extract(payload,'$.message')>?3)",
-            params![conversation, basis, answered as i64],
-            |row| row.get::<_, bool>(0),
-        )? {
+            params![conversation, basis, answered as i64])? {
             return Ok(true);
         }
         let fresh = tx.execute(
@@ -245,18 +238,15 @@ impl Store {
 
     /// The rendered plan document is runtime context, never repository contents.
     pub fn plan_document(&self, conversation: &str, plan: &str) -> Result<Option<String>> {
-        let document = self.db().query_row(
-            "SELECT json_extract(payload,'$.document') FROM events WHERE conversation_id=?1 AND plan_id=?2 AND kind='plan_proposed' ORDER BY seq DESC LIMIT 1",
-            params![conversation, plan], |row| row.get::<_, Option<String>>(0),
-        ).optional()?.flatten();
+        let document = self.db().query_value::<Option<String>>("SELECT json_extract(payload,'$.document') FROM events WHERE conversation_id=?1 AND plan_id=?2 AND kind='plan_proposed' ORDER BY seq DESC LIMIT 1",
+            params![conversation, plan]).optional()?.flatten();
         if document.is_some() {
             return Ok(document);
         }
         // A rejected candidate has task rows but no published document yet.
         // Both orchestration sessions need its specs when revising it.
         let db = self.db();
-        let specs = query_column::<String>(
-            &db,
+        let specs = db.query_column::<String>(
             "SELECT spec FROM tasks WHERE conversation_id=?1 AND plan_id=?2 ORDER BY position",
             params![conversation, plan],
         )?;
@@ -288,8 +278,7 @@ impl Store {
         filter: &str,
         values: impl rusqlite::Params,
     ) -> Result<Vec<Comment>> {
-        query_rows(
-            db,
+        db.query_rows(
             &format!(
                 "SELECT id,plan_id,target,label,text,status,message FROM comments
              WHERE {filter} ORDER BY id"
@@ -311,8 +300,7 @@ impl Store {
 
     /// Messages for `role` not yet delivered, oldest first.
     pub fn pending_mail(&self, conversation: &str, role: &str) -> Result<Vec<Mail>> {
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             "SELECT id,sender,recipient,kind,text,created_ms,NULL,NULL FROM mail
              WHERE conversation_id=?1 AND recipient=?2 AND delivered_turn IS NULL ORDER BY id",
             params![conversation, role],
@@ -327,8 +315,7 @@ impl Store {
         role: &str,
         origin: &str,
     ) -> Result<Vec<Mail>> {
-        query_rows(
-            &self.db(),
+        self.db().query_rows(
             "SELECT id,sender,recipient,kind,text,created_ms,NULL,NULL FROM mail
              WHERE conversation_id=?1 AND recipient=?2 AND delivered_turn=?3
                AND EXISTS(SELECT 1 FROM turns WHERE id=?3 AND status<>'done') ORDER BY id",
@@ -358,15 +345,13 @@ impl Store {
     }
 
     pub fn pending_mail_conversations(&self) -> Result<Vec<String>> {
-        query_column(
-            &self.db(),
-            "SELECT DISTINCT conversation_id FROM mail WHERE delivered_turn IS NULL AND kind!='copy'",
+        self.db().query_column("SELECT DISTINCT conversation_id FROM mail WHERE delivered_turn IS NULL AND kind!='copy'",
             [],
         )
     }
 
     pub fn pending_mail_targets(&self, conversation: &str) -> Result<Vec<MailTarget>> {
-        query_rows(&self.db(), "SELECT m.recipient,MAX(m.id),t.id,t.plan_id FROM mail m LEFT JOIN tasks t
+        self.db().query_rows("SELECT m.recipient,MAX(m.id),t.id,t.plan_id FROM mail m LEFT JOIN tasks t
              ON t.conversation_id=m.conversation_id AND m.recipient IN ('worker:' || t.id,'reviewer:' || t.id,'code-review:' || t.id)
              WHERE m.conversation_id=?1 AND m.delivered_turn IS NULL AND m.kind!='copy'
              GROUP BY m.recipient ORDER BY MIN(m.id)", [conversation], |row| {

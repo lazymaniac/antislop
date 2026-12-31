@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn conflicting_pi_result_identity_fails_the_turn_without_rebinding_history() {
-        let (directory, core, conversation) = crate::lean::agent_tools::tests::core();
+        let (directory, core, conversation) = Core::example_session();
         let turn = core
             .store
             .start_turn(&conversation, PLAN_REVIEWER, "pi", 0, None)

@@ -231,7 +231,7 @@ fn write_merge_result(
 /// land under the fixed integration subject.
 fn integration_message(project: &Path, change: &str) -> Result<String> {
     Ok(own_subject(project, change)?
-        .unwrap_or_else(|| commit_subject(CommitPurpose::Integration).to_owned()))
+        .unwrap_or_else(|| CommitPurpose::Integration.subject().to_owned()))
 }
 
 /// Rebuild a repaired result on the current project snapshot, carrying only

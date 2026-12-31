@@ -97,16 +97,12 @@ fn hydrate_verdict(
     if task["verdict"].get("session_content").is_none() {
         return Ok(());
     }
-    let owner = super::super::super::store::ContentOwner::Round {
-        task: uuid.into(),
-        round: round as u32,
-        field: "verdict".into(),
-    };
-    let mut text = String::new();
-    read_content(client, conversation, &owner, &mut |chunk| {
-        text.push_str(chunk);
-        Ok(())
-    })?;
+    let text = ContentSource::Round {
+        task: uuid,
+        round,
+        field: "verdict",
+    }
+    .text(client, conversation)?;
     task["verdict"] = serde_json::from_str(&text)?;
     Ok(())
 }
@@ -233,63 +229,24 @@ fn append_round_fields(
     round: u64,
     task: &Value,
 ) -> Result<()> {
-    if task["report"].is_null() {
+    let report = &task["report"];
+    if report.is_null() {
         return Ok(());
     }
-    let owner = super::super::super::store::ContentOwner::Round {
-        task: uuid.into(),
-        round: round as u32,
-        field: "report".into(),
-    };
     result.append("\nWorker report\n\n", |sink| {
-        append_field_content(client, conversation, &owner, &task["report"], sink)
-    })
-}
-
-fn append_field_content(
-    client: &Client,
-    conversation: &str,
-    owner: &super::super::super::store::ContentOwner,
-    value: &Value,
-    sink: &mut dyn FnMut(&str) -> Result<()>,
-) -> Result<()> {
-    use super::super::result_text::{ReportStream, worker_report};
-    if value.get("session_content").is_some() {
-        let mut formatter = ReportStream::default();
-        read_content(client, conversation, owner, &mut |chunk| {
-            formatter.push(chunk, sink)
-        })?;
-        formatter.finish(sink)
-    } else if let Some(report) = value.as_str() {
-        sink(&worker_report(report))
-    } else {
-        sink(&worker_report(&value.to_string()))
-    }
-}
-
-fn read_content(
-    client: &Client,
-    conversation: &str,
-    owner: &super::super::super::store::ContentOwner,
-    sink: &mut dyn FnMut(&str) -> Result<()>,
-) -> Result<()> {
-    let mut offset = 0;
-    loop {
-        let chunk = client.call(&Request::History(
-            crate::lean::daemon::HistoryRequest::HistoryContent {
-                conversation: conversation.into(),
-                owner: owner.clone(),
-                offset,
-            },
-        ))?;
-        sink(chunk["text"].as_str().unwrap_or_default())?;
-        if chunk["done"] == true {
-            return Ok(());
+        if report.get("session_content").is_some() {
+            ContentSource::Round {
+                task: uuid,
+                round,
+                field: "report",
+            }
+            .report(client, conversation, sink)
+        } else if let Some(text) = report.as_str() {
+            sink(&result_text::worker_report(text))
+        } else {
+            sink(&result_text::worker_report(&report.to_string()))
         }
-        let next = chunk["next_offset"].as_u64().unwrap_or(0);
-        crate::require(next > offset, "history content cursor did not advance")?;
-        offset = next;
-    }
+    })
 }
 
 #[cfg(test)]

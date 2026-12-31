@@ -199,6 +199,11 @@ impl Parent {
         };
         syscall(result)
     }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    pub(super) fn restore(&self, from: &str, to: &Self, name: &str) -> Result<()> {
+        self.link(from, to, name)
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) fn restore(&self, from: &str, to: &Self, name: &str) -> Result<()> {
         let (from, name) = (cstring(from)?, cstring(name)?);
         #[cfg(target_os = "macos")]
@@ -221,17 +226,6 @@ impl Parent {
                 to.directory.as_raw_fd(),
                 name.as_ptr(),
                 libc::RENAME_NOREPLACE,
-            )
-        };
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        // SAFETY: valid fds/names; linkat does not replace an existing destination.
-        let result = unsafe {
-            libc::linkat(
-                self.directory.as_raw_fd(),
-                from.as_ptr(),
-                to.directory.as_raw_fd(),
-                name.as_ptr(),
-                0,
             )
         };
         syscall(result)

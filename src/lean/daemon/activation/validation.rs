@@ -241,18 +241,11 @@ pub(super) fn run(core: Arc<Core>, mut operation: Activation, cancel: Arc<Atomic
 }
 
 pub(super) fn recover_processes(core: &Core) -> Result<()> {
-    let recorded = {
-        let db = core.store.db();
-        db.prepare("SELECT pid,started_ms,executable FROM runtime_validation_processes")?
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, u32>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?
-    };
+    let recorded = core.store.db().query_rows(
+        "SELECT pid,started_ms,executable FROM runtime_validation_processes",
+        [],
+        |r| <(u32, i64, String)>::try_from(r),
+    )?;
     for (pid, started, executable) in recorded {
         crate::lean::agent::terminate_validator(pid, started, &executable);
     }

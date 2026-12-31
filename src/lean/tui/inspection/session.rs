@@ -11,31 +11,38 @@ pub(super) fn append_answers(
     builder: &mut document::Builder,
 ) -> Result<bool> {
     let mut found = false;
-    let mut after = 0;
-    loop {
-        let page = session_page(client, conversation, turn, after)?;
-        found |= page["events"]
-            .as_array()
-            .is_some_and(|events| events.iter().any(|event| event["kind"] == "agent_final"));
-        append_final_events(builder, client, conversation, &page)?;
-        if page["has_more"] != true {
-            break;
-        }
-        after = next_event_cursor(&page, after)?;
-    }
+    session_pages(client, conversation, turn, |page, _| {
+        found |= append_final_events(builder, client, conversation, page)?;
+        Ok(())
+    })?;
     Ok(found)
 }
 
-fn session_page(client: &Client, conversation: &str, turn: &str, after: u64) -> Result<Value> {
-    client.call(&Request::Session(
-        crate::lean::daemon::SessionRequest::SessionEvents {
-            conversation: conversation.into(),
-            turn: turn.into(),
-            after,
-            limit: Some(100),
-            include_messages: Some(false),
-        },
-    ))
+fn session_pages(
+    client: &Client,
+    conversation: &str,
+    turn: &str,
+    mut visit: impl FnMut(&Value, u64) -> Result<()>,
+) -> Result<()> {
+    let mut after = 0;
+    loop {
+        let page = client.call(&Request::Session(
+            crate::lean::daemon::SessionRequest::SessionEvents {
+                conversation: conversation.into(),
+                turn: turn.into(),
+                after,
+                limit: Some(100),
+                include_messages: Some(false),
+            },
+        ))?;
+        visit(&page, after)?;
+        if page["has_more"] != true {
+            return Ok(());
+        }
+        let next = page["next_after"].as_u64().unwrap_or(0);
+        crate::require(next > after, "session event cursor did not advance")?;
+        after = next;
+    }
 }
 
 /// Fetch the selected role's recorded prompts, never reconstruct them from a
@@ -58,9 +65,7 @@ pub(in crate::lean::tui) fn load_prompts(
         let Some(turn) = run["turn_id"].as_str() else {
             continue;
         };
-        let mut after = 0;
-        loop {
-            let page = session_page(client, conversation, turn, after)?;
+        session_pages(client, conversation, turn, |page, after| {
             for event in page["events"].as_array().into_iter().flatten() {
                 if event["kind"] != "agent" || event["payload"]["type"] != "prompt" {
                     continue;
@@ -68,17 +73,8 @@ pub(in crate::lean::tui) fn load_prompts(
                 let text = if let Some(text) = event["payload"]["text"].as_str() {
                     text.to_owned()
                 } else {
-                    let mut text = String::new();
-                    read_session_text(
-                        client,
-                        conversation,
-                        event["seq"].as_u64().unwrap_or(0),
-                        &mut |chunk| {
-                            text.push_str(chunk);
-                            Ok(())
-                        },
-                    )?;
-                    text
+                    ContentSource::Event(event["seq"].as_u64().unwrap_or(0))
+                        .text(client, conversation)?
                 };
                 prompts.push(serde_json::json!({
                     "id": format!("prompt:{turn}:{}", event["seq"]),
@@ -115,11 +111,8 @@ pub(in crate::lean::tui) fn load_prompts(
                     }
                 }
             }
-            if page["has_more"] != true {
-                break;
-            }
-            after = next_event_cursor(&page, after)?;
-        }
+            Ok(())
+        })?;
     }
     task["_conversation_prompts"] = Value::Array(prompts);
     Ok(())
@@ -130,81 +123,29 @@ fn append_final_events(
     client: &Client,
     conversation: &str,
     page: &Value,
-) -> Result<()> {
-    for event in page["events"].as_array().cloned().unwrap_or_default() {
-        if event["kind"] == "agent_final" {
-            append_final_event(builder, client, conversation, &event)?;
+) -> Result<bool> {
+    let mut found = false;
+    for event in page["events"].as_array().into_iter().flatten() {
+        if event["kind"] != "agent_final" {
+            continue;
         }
+        found = true;
+        let text = &event["payload"]["text"];
+        builder.append("Submitted result\n\n", |sink| {
+            if text.get("session_content").is_some() {
+                ContentSource::Event(event["seq"].as_u64().unwrap_or(0)).report(
+                    client,
+                    conversation,
+                    sink,
+                )
+            } else {
+                sink(&result_text::agent_result(
+                    text.as_str().unwrap_or_default(),
+                ))
+            }
+        })?;
     }
-    Ok(())
-}
-
-fn append_final_event(
-    builder: &mut document::Builder,
-    client: &Client,
-    conversation: &str,
-    event: &Value,
-) -> Result<()> {
-    let payload = &event["payload"];
-    builder.append("Submitted result\n\n", |sink| {
-        if payload["text"].get("session_content").is_some() {
-            append_session_content(
-                client,
-                conversation,
-                event["seq"].as_u64().unwrap_or(0),
-                sink,
-            )
-        } else {
-            sink(&super::super::result_text::agent_result(
-                payload["text"].as_str().unwrap_or_default(),
-            ))
-        }
-    })
-}
-
-fn append_session_content(
-    client: &Client,
-    conversation: &str,
-    event: u64,
-    sink: &mut dyn FnMut(&str) -> Result<()>,
-) -> Result<()> {
-    let mut formatter = super::super::result_text::ReportStream::default();
-    read_session_text(client, conversation, event, &mut |chunk| {
-        formatter.push(chunk, sink)
-    })?;
-    formatter.finish_with(super::super::result_text::agent_result, sink)
-}
-
-fn read_session_text(
-    client: &Client,
-    conversation: &str,
-    event: u64,
-    sink: &mut dyn FnMut(&str) -> Result<()>,
-) -> Result<()> {
-    let mut offset = 0;
-    loop {
-        let chunk = client.call(&Request::Session(
-            crate::lean::daemon::SessionRequest::SessionContent {
-                conversation: conversation.into(),
-                event,
-                field: "text".into(),
-                offset,
-            },
-        ))?;
-        sink(chunk["text"].as_str().unwrap_or_default())?;
-        if chunk["done"] == true {
-            return Ok(());
-        }
-        let next = chunk["next_offset"].as_u64().unwrap_or(0);
-        crate::require(next > offset, "session content cursor did not advance")?;
-        offset = next;
-    }
-}
-
-fn next_event_cursor(page: &Value, after: u64) -> Result<u64> {
-    let next = page["next_after"].as_u64().unwrap_or(0);
-    crate::require(next > after, "session event cursor did not advance")?;
-    Ok(next)
+    Ok(found)
 }
 
 pub(in crate::lean::tui) fn run_snapshot(
@@ -231,17 +172,15 @@ fn session_runs(client: &Client, conversation: &str, role: &str) -> Result<Vec<V
             conversation: conversation.into(),
         },
     ))?;
-    Ok(sessions
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|run| {
-            run["role"]
-                .as_str()
-                .is_some_and(|stored| view::role_belongs_to(stored, role))
-        })
-        .cloned()
-        .collect())
+    let Value::Array(mut runs) = sessions else {
+        return Ok(Vec::new());
+    };
+    runs.retain(|run| {
+        run["role"]
+            .as_str()
+            .is_some_and(|stored| view::role_belongs_to(stored, role))
+    });
+    Ok(runs)
 }
 
 fn selected_run_index(runs: &[Value], selected: Option<u64>) -> usize {

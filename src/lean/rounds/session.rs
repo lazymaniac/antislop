@@ -105,7 +105,7 @@ impl Core {
             .store
             .db()
             .query_row(query, params![conversation, role, task, round], |row| {
-                Ok((row.get(0)?, row.get(1)?))
+                row.try_into()
             })
             .optional()?)
     }
@@ -145,7 +145,7 @@ impl Core {
                  AND json_extract(r.result,'$.verdict.approved')=1)
              ORDER BY t.rowid DESC LIMIT 1",
                 params![conversation, role, task, round],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.try_into(),
             )
             .optional()?)
     }
@@ -262,23 +262,13 @@ impl Core {
         if other_plan {
             return Ok(Some("the plan changed".into()));
         }
-        let recorded = {
-            let db = self.store.db();
-            let mut query = db.prepare(
-                "SELECT owner_kind,owner_id,request_key FROM turn_assignments WHERE turn_id=?1
+        let recorded = self.store.db().query_rows(
+            "SELECT owner_kind,owner_id,request_key FROM turn_assignments WHERE turn_id=?1
                  UNION SELECT owner_kind,owner_id,request_key FROM interruption_claims
                  WHERE origin_turn_id=?1 AND owner_kind<>'turn'",
-            )?;
-            query
-                .query_map([origin], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                    ))
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?
-        };
+            [origin],
+            |row| <(String, String, Option<String>)>::try_from(row),
+        )?;
         let matches = match scope.assignment {
             Some(current) => recorded.iter().any(|(kind, id, key)| {
                 *kind == current.owner_kind
@@ -303,7 +293,7 @@ impl Core {
                  LEFT JOIN turn_inputs i ON i.turn_id=s.turn_id
                  WHERE s.turn_id=?1 AND s.task_id IS NOT NULL",
                 [origin],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| row.try_into(),
             )
             .optional()?;
         let target = match scope.policy {
@@ -364,24 +354,20 @@ impl Core {
         Ok(self
             .store
             .db()
-            .query_row(
+            .query_value(
                 "SELECT json_extract(e.payload,'$.execution_signature') FROM events e
              JOIN turns t ON t.id=e.turn_id
              WHERE t.conversation_id=?1 AND t.role=?2 AND t.session_id=?3
                AND e.kind='turn_started'
              ORDER BY e.seq DESC LIMIT 1",
                 params![conversation, role, session],
-                |row| row.get(0),
             )
             .optional()?)
     }
 
     fn execution_signature(&self, conversation: &str, turn: &str) -> Result<Option<String>> {
-        Ok(self.store.db().query_row(
-            "SELECT json_extract(payload,'$.execution_signature') FROM events
+        Ok(self.store.db().query_value("SELECT json_extract(payload,'$.execution_signature') FROM events
              WHERE conversation_id=?1 AND turn_id=?2 AND kind='turn_started' ORDER BY seq DESC LIMIT 1",
-            params![conversation, turn],
-            |row| row.get(0),
-        ).optional()?.flatten())
+            params![conversation, turn]).optional()?.flatten())
     }
 }

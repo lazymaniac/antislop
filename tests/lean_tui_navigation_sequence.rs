@@ -3,26 +3,26 @@ mod common;
 mod support;
 
 use antislop::lean::{
-    daemon::{
-        Client, ControlRequest, ConversationRequest, HistoryRequest, Request, SessionRequest,
-    },
+    daemon::{ControlRequest, ConversationRequest, HistoryRequest, Request, SessionRequest},
     tui::{App, Command, Focus, Screen, WorkbenchTarget, update_channel},
 };
+use common::tui::{key_ctrl, key_press};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
-#[cfg(target_os = "macos")]
-use std::io::{IsTerminal, Write};
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    process::{Command as ProcessCommand, Stdio},
     time::{Duration, Instant},
+};
+#[cfg(target_os = "macos")]
+use std::{
+    io::{IsTerminal, Write},
+    process::{Command as ProcessCommand, Stdio},
 };
 
 struct NavigationFixture {
-    child: common::ChildGuard,
-    client: Client,
+    daemon: common::Daemon,
     project: PathBuf,
     #[cfg_attr(
         not(target_os = "macos"),
@@ -56,34 +56,12 @@ impl NavigationFixture {
         let content = common::fixture_config_toml(&fixture, None);
         fs::write(&config, content).unwrap();
         let state = root.join("s");
-        fs::create_dir_all(&state).unwrap();
-        #[cfg(unix)]
-        {
-            fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
-        }
-        let child = ProcessCommand::new(env!("CARGO_BIN_EXE_antislop"))
-            .args(["__core"])
-            .arg(&project)
-            .arg(&config)
-            .arg(&state)
-            .env("ANTISLOP_CONFIG_DIR", root.join("g"))
+        let mut command = common::daemon_command(&project, &config, &state, Some(&root.join("g")));
+        command
             .env("ANTISLOP_STATE_ROOT", root.join("runtime"))
-            .env("ANTISLOP_SKIP_AGY_BRIDGE_CHECK", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map(common::ChildGuard::new)
-            .unwrap();
-        let client = Client::at(&state);
-        wait_for("fixture daemon identity", || {
-            client
-                .call(&Request::Control(ControlRequest::Identity))
-                .is_ok()
-        });
+            .env("ANTISLOP_SKIP_AGY_BRIDGE_CHECK", "1");
         Self {
-            child,
-            client,
+            daemon: common::Daemon::launch(command, &state, None),
             project,
             state,
             cli: fixture,
@@ -98,18 +76,10 @@ impl NavigationFixture {
         fs::create_dir_all(&project).unwrap();
         common::initialize_git_project(&project);
         fs::write(project.join("navigation-artifact.txt"), "baseline\n").unwrap();
-        let baseline = ProcessCommand::new("git")
-            .args(["add", "navigation-artifact.txt"])
-            .current_dir(&project)
-            .output()
-            .unwrap();
-        assert!(
-            baseline.status.success(),
-            "git add failed: {}",
-            String::from_utf8_lossy(&baseline.stderr)
-        );
-        let baseline = ProcessCommand::new("git")
-            .args([
+        common::git_output(&project, &["add", "navigation-artifact.txt"]);
+        common::git_output(
+            &project,
+            &[
                 "-c",
                 "user.name=Antislop Test",
                 "-c",
@@ -118,14 +88,7 @@ impl NavigationFixture {
                 "--quiet",
                 "-m",
                 "seed navigation artifact",
-            ])
-            .current_dir(&project)
-            .output()
-            .unwrap();
-        assert!(
-            baseline.status.success(),
-            "baseline commit failed: {}",
-            String::from_utf8_lossy(&baseline.stderr)
+            ],
         );
         let codex = root.join("codex");
         fs::write(&codex, r##"#!/usr/bin/env python3
@@ -180,44 +143,19 @@ print(json.dumps({"event":"result","result":{"conversation_id":"navigation-worke
         let content = common::fixture_config_toml(&codex, Some(&agy));
         fs::write(&config, content).unwrap();
         let state = root.join("state");
-        fs::create_dir_all(&state).unwrap();
-        fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
-        let child = ProcessCommand::new(env!("CARGO_BIN_EXE_antislop"))
-            .args(["__core"])
-            .arg(&project)
-            .arg(&config)
-            .arg(&state)
-            .env("ANTISLOP_CONFIG_DIR", root.join("global"))
+        let mut command =
+            common::daemon_command(&project, &config, &state, Some(&root.join("global")));
+        command
             .env("ANTISLOP_STATE_ROOT", root.join("runtime"))
             .env("ANTISLOP_NAV_CAPTURE_DIR", capture_dir)
-            .env("ANTISLOP_SKIP_AGY_BRIDGE_CHECK", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map(common::ChildGuard::new)
-            .unwrap();
-        let client = Client::at(&state);
-        wait_for("delivery daemon identity", || {
-            client
-                .call(&Request::Control(ControlRequest::Identity))
-                .is_ok()
-        });
+            .env("ANTISLOP_SKIP_AGY_BRIDGE_CHECK", "1");
         Self {
-            child,
-            client,
+            daemon: common::Daemon::launch(command, &state, None),
             project,
             state,
             cli: agy,
             _root: root_guard,
         }
-    }
-}
-
-impl Drop for NavigationFixture {
-    fn drop(&mut self) {
-        common::stop_daemon(&self.client);
-        self.child.stop();
     }
 }
 
@@ -294,10 +232,10 @@ fn instrument_local_native_key_reader(cli: &std::path::Path) {
 }
 
 fn select_graph_reviewer(app: &mut App, task_id: &str) {
-    app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('/')));
     assert!(app.picker.is_some(), "graph agent picker must open by key");
     for character in task_id.chars() {
-        app.key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char(character)));
     }
     let reviewer = format!("reviewer:{task_id}");
     let index = app
@@ -312,9 +250,9 @@ fn select_graph_reviewer(app: &mut App, task_id: &str) {
         })
         .expect("the task reviewer is in the filtered picker");
     for _ in 0..index {
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Down));
     }
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
 }
 
 fn open_reviewer_workbench(
@@ -325,7 +263,7 @@ fn open_reviewer_workbench(
     expected_rounds: &[u64],
 ) -> (App, antislop::lean::tui::UpdateReceiver) {
     let (updates, rx) = update_channel(512);
-    let mut app = App::test_app_with_client_and_updates(fixture.client.clone(), updates);
+    let mut app = App::test_app_with_client_and_updates(fixture.daemon.client.clone(), updates);
     app.project = fixture.project.to_string_lossy().into_owned();
     app.open(conversation.to_owned());
     pump_until(
@@ -336,9 +274,9 @@ fn open_reviewer_workbench(
     );
     draw(&mut app);
     for _ in 0..3 {
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Esc));
     }
-    app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Tab));
     assert_eq!(app.navigation.background_focus, Focus::Graph);
     select_graph_reviewer(&mut app, task_id);
     let graph_agent = format!("reviewer:{task_id}");
@@ -354,7 +292,7 @@ fn open_reviewer_workbench(
             .0,
         graph_agent
     );
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     assert_eq!(app.navigation.screen, Screen::Workbench);
     assert_eq!(
         app.navigation.target,
@@ -387,13 +325,13 @@ fn open_reviewer_workbench(
         "real task diff loaded before selecting PTY",
     );
     assert!(draw(&mut app).contains("navigation-artifact.txt"));
-    app.key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('P')));
     assert!(app.navigation.presentation().pinned);
     assert_eq!(
         app.navigation.presentation().terminal_owner.as_deref(),
         Some(owner)
     );
-    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('t')));
     assert_eq!(
         app.navigation.presentation().tab,
         antislop::lean::tui::WorkbenchTab::Pty
@@ -448,16 +386,16 @@ fn draw(app: &mut App) -> String {
 #[test]
 fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     let fixture = NavigationFixture::start();
-    let (mut app, updates) = App::test_app_with_client(fixture.client.clone());
+    let (mut app, updates) = App::test_app_with_client(fixture.daemon.client.clone());
     app.project = fixture.project.to_string_lossy().into_owned();
     app.run_workflow(Command::NewConversation);
     next_update(&mut app, &updates);
     let conversation_a = app.conversation.clone();
     assert!(!conversation_a.is_empty());
 
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     app.input.insert_str("first conversation draft");
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     pump_until(
         &mut app,
         &updates,
@@ -483,7 +421,7 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
                 .is_empty(),
             "fixture interview must offer an answer selectable through App::key"
         );
-        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Enter));
         pump_until(
             &mut app,
             &updates,
@@ -493,11 +431,11 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
         assert!(app.interview_forms[&conversation_a_key].sent);
     }
     for _ in 0..3 {
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Esc));
     }
-    app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Tab));
     assert_eq!(app.navigation.background_focus, Focus::Graph);
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     assert_eq!(app.navigation.screen, Screen::Workbench);
     assert_eq!(
         app.navigation.target,
@@ -516,7 +454,7 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     draw(&mut app);
     assert!(app.navigation.presentation().zoomed);
     assert_eq!(app.details.as_ref().unwrap().selected_round, None);
-    app.key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('P')));
     pump_until(
         &mut app,
         &updates,
@@ -531,7 +469,7 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     assert!(!app.navigation.presentation().split);
 
     // Attach the real fixture PTY after the app has rendered its actual panel.
-    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('t')));
     assert_eq!(
         app.navigation.presentation().tab,
         antislop::lean::tui::WorkbenchTab::Pty
@@ -546,7 +484,7 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
         // A turn that starts now takes the keyboard back from the CLI, so the
         // user has to focus the terminal again.
         if !app.navigation.presentation().native_input {
-            app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+            app.key(key_press(KeyCode::Char('t')));
         }
         if app.navigation.presentation().native_input
             && app
@@ -562,7 +500,7 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
             Instant::now() < until,
             "PTY fixture marker absent; details={:#?}; sessions={:?}",
             app.details,
-            fixture.client.call(&Request::Session(
+            fixture.daemon.client.call(&Request::Session(
                 antislop::lean::daemon::SessionRequest::Sessions {
                     conversation: conversation_a.clone()
                 }
@@ -579,20 +517,20 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     );
     assert!(app.navigation.presentation().native_input);
     let before = app.input.text.clone();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('k')));
     let key_log = fixture.cli.with_extension("keys");
     wait_for("fixture CLI key log", || {
         // The file exists before the key is written to it.
         fs::read(&key_log).is_ok_and(|keys| !keys.is_empty())
     });
     assert_eq!(fs::read(&key_log).unwrap(), b"k");
-    app.key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL));
+    app.key(key_ctrl(']'));
     assert!(!app.navigation.presentation().native_input);
     assert_eq!(
         app.input.text, before,
         "native keys must not enter the frontend draft"
     );
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     assert!(!app.navigation.presentation().zoomed);
     assert!(!app.navigation.presentation().split);
     pump_until(
@@ -616,8 +554,8 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     );
     assert!(app.details.as_ref().unwrap().available_rounds.contains(&0));
 
-    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL));
+    app.key(key_press(KeyCode::Char('t')));
+    app.key(key_ctrl(']'));
     // Preserve a fresh draft in A, then create B through the app's live request handler.
     app.input.insert_str("alpha unsent draft");
     app.run_workflow(Command::NewConversation);
@@ -630,8 +568,8 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     let conversation_b = app.conversation.clone();
     assert_ne!(conversation_a, conversation_b);
     app.input.insert_str("beta draft");
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
+    app.key(key_press(KeyCode::Char('o')));
     wait_for("conversation picker", || app.picker.is_some());
     let limit = app.picker.as_ref().unwrap().conversations.len();
     let mut selected_a = false;
@@ -645,13 +583,13 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
             selected_a = true;
             break;
         }
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Down));
     }
     assert!(
         selected_a,
         "conversation A must be reachable with picker navigation"
     );
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     wait_for("return to conversation A", || {
         app.conversation == conversation_a
     });
@@ -693,8 +631,8 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
         capture_dir.display()
     );
     let fixture = NavigationFixture::start_delivery(&capture_dir);
-    let conversation = fixture
-        .client
+    let client = &fixture.daemon.client;
+    let conversation = client
         .call(&Request::Control(ControlRequest::Start))
         .unwrap()["id"]
         .as_str()
@@ -702,15 +640,13 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
         .to_owned();
     // This fixture owns one contained writer; the whole pipeline is exercised
     // by lean_tui_agent_choice.
-    fixture
-        .client
+    client
         .call(&Request::Conversation(ConversationRequest::ChooseAgents {
             conversation: conversation.clone(),
             agents: support::contained_change(),
         }))
         .unwrap();
-    fixture
-        .client
+    client
         .call(&Request::Conversation(ConversationRequest::Send {
             conversation: conversation.clone(),
             operation_id: None,
@@ -728,8 +664,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
             Instant::now() < deadline,
             "real plan proposal did not arrive"
         );
-        let event_reply = fixture
-            .client
+        let event_reply = client
             .call(&Request::History(HistoryRequest::Events {
                 conversation: conversation.clone(),
                 after: 0,
@@ -744,8 +679,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
                 .find(|event| event["kind"] == "scope_confirmation_requested")
                 .and_then(|event| event["payload"]["question"]["id"].as_str())
         {
-            fixture
-                .client
+            client
                 .call(&Request::Conversation(ConversationRequest::Send {
                     conversation: conversation.clone(),
                     operation_id: None,
@@ -756,8 +690,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
                 .unwrap();
             confirmed = true;
         }
-        let plans = fixture
-            .client
+        let plans = client
             .call(&Request::Conversation(ConversationRequest::Plans {
                 conversation: conversation.clone(),
                 offset: None,
@@ -776,8 +709,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
             Instant::now() < deadline,
             "real reviewer did not approve the plan"
         );
-        accepted = fixture
-            .client
+        accepted = client
             .call(&Request::Conversation(ConversationRequest::Resume {
                 conversation: conversation.clone(),
                 operation_id: None,
@@ -789,13 +721,11 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
             std::thread::sleep(Duration::from_millis(25));
         }
     }
-    let diff = fixture
-        .client
-        .call(&Request::Conversation(ConversationRequest::Diff {
-            conversation: conversation.clone(),
-            plan: plan_id.clone(),
-            id: "t1".into(),
-        }));
+    let diff = client.call(&Request::Conversation(ConversationRequest::Diff {
+        conversation: conversation.clone(),
+        plan: plan_id.clone(),
+        id: "t1".into(),
+    }));
     let mut diff = diff.ok();
     while diff
         .as_ref()
@@ -806,8 +736,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
             "worker did not produce the expected live diff: {diff:?}"
         );
         std::thread::sleep(Duration::from_millis(50));
-        diff = fixture
-            .client
+        diff = client
             .call(&Request::Conversation(ConversationRequest::Diff {
                 conversation: conversation.clone(),
                 plan: plan_id.clone(),
@@ -822,8 +751,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
         "real daemon Diff must contain the written worker output: {diff}"
     );
     wait_for("task reviewer to own the live PTY", || {
-        fixture
-            .client
+        client
             .call(&Request::Conversation(ConversationRequest::Task {
                 conversation: Some(conversation.clone()),
                 plan: plan_id.clone(),
@@ -833,7 +761,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
     });
 
     let (updates, rx) = update_channel(512);
-    let mut app = App::test_app_with_client_and_updates(fixture.client.clone(), updates);
+    let mut app = App::test_app_with_client_and_updates(client.clone(), updates);
     app.project = fixture.project.to_string_lossy().into_owned();
     app.open(conversation.clone());
     pump_until(
@@ -847,16 +775,16 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
     );
     draw(&mut app);
     for _ in 0..3 {
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Esc));
     }
-    app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Tab));
     assert_eq!(app.navigation.background_focus, Focus::Graph);
     select_graph_reviewer(&mut app, "t1");
     assert_eq!(
         app.selected, "worker:t1",
         "key-filtered graph picker must select the delivered task"
     );
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     assert_eq!(app.navigation.screen, Screen::Workbench);
     assert_eq!(
         app.navigation.target,
@@ -898,7 +826,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
         "real task diff loaded before selecting PTY",
     );
     assert!(draw(&mut app).contains("navigation-artifact.txt"));
-    app.key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('P')));
     assert!(app.navigation.presentation().pinned);
     let owner = app
         .navigation
@@ -910,7 +838,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
         owner.starts_with("reviewer:"),
         "unexpected PTY owner {owner}"
     );
-    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('t')));
     assert_eq!(
         app.navigation.presentation().tab,
         antislop::lean::tui::WorkbenchTab::Pty
@@ -966,7 +894,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
     assert!(app.details.as_ref().unwrap().native[&owner].error.is_none());
     let capture_marker = PathBuf::from(format!("{}.capture_native_keys", fixture.cli.display()));
     fs::write(&capture_marker, "baseline k").unwrap();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('k')));
     wait_for("raw PTY capture of ordinary native key", || {
         fs::metadata(&raw_log).is_ok_and(|metadata| metadata.len() > 0)
     });
@@ -974,8 +902,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
     assert_eq!(fs::read(&raw_log).unwrap(), b"k");
     drop(app);
 
-    let sessions = fixture
-        .client
+    let sessions = client
         .call(&Request::Session(SessionRequest::Sessions {
             conversation: conversation.clone(),
         }))
@@ -991,53 +918,20 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
         .expect("reviewer PTY has a durable turn identity")
         .to_owned();
     let keys = [
-        (
-            "u",
-            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE),
-            false,
-        ),
-        (
-            "space",
-            KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
-            false,
-        ),
-        (
-            ":",
-            KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE),
-            false,
-        ),
-        (
-            "X",
-            KeyEvent::new(KeyCode::Char('X'), KeyModifiers::NONE),
-            false,
-        ),
-        (
-            "t",
-            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE),
-            false,
-        ),
-        (
-            "i",
-            KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE),
-            false,
-        ),
-        (
-            "Ctrl+5",
-            KeyEvent::new(KeyCode::Char('5'), KeyModifiers::CONTROL),
-            false,
-        ),
-        (
-            "Ctrl+]",
-            KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL),
-            true,
-        ),
+        ("u", key_press(KeyCode::Char('u')), false),
+        ("space", key_press(KeyCode::Char(' ')), false),
+        (":", key_press(KeyCode::Char(':')), false),
+        ("X", key_press(KeyCode::Char('X')), false),
+        ("t", key_press(KeyCode::Char('t')), false),
+        ("i", key_press(KeyCode::Char('i')), false),
+        ("Ctrl+5", key_ctrl('5'), false),
+        ("Ctrl+]", key_ctrl(']'), true),
     ];
     let mut failures = Vec::new();
     for (name, key, exits_native) in keys {
         let (mut case_app, _case_updates) =
             open_reviewer_workbench(&fixture, &conversation, "t1", &owner, &rounds);
-        let session_now = fixture
-            .client
+        let session_now = client
             .call(&Request::Session(SessionRequest::Sessions {
                 conversation: conversation.clone(),
             }))
@@ -1134,7 +1028,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
     .unwrap();
     let (mut release_app, _release_updates) =
         open_reviewer_workbench(&fixture, &conversation, "t1", &owner, &rounds);
-    release_app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+    release_app.key(key_press(KeyCode::Char('k')));
     assert!(release_app.navigation.presentation().native_input);
     fs::remove_file(fixture.cli.with_extension("dialog.after_work")).unwrap();
 
@@ -1143,8 +1037,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
             Instant::now() < deadline,
             "worker task was not reviewed and integrated"
         );
-        let task = fixture
-            .client
+        let task = client
             .call(&Request::Conversation(ConversationRequest::Task {
                 conversation: Some(conversation.clone()),
                 plan: plan_id.clone(),
@@ -1156,8 +1049,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let sessions = fixture
-        .client
+    let sessions = client
         .call(&Request::Session(SessionRequest::Sessions {
             conversation: conversation.clone(),
         }))
@@ -1200,15 +1092,14 @@ fn host_clipboard_roundtrip_through_tui_copy_and_paste_handlers() {
         let before = macos_clipboard("snapshot", None);
         let mut restore = ClipboardRestore(Some(before.clone()));
         let fixture = NavigationFixture::start();
-        let conversation = fixture
-            .client
+        let client = &fixture.daemon.client;
+        let conversation = client
             .call(&Request::Control(ControlRequest::Start))
             .unwrap()["id"]
             .as_str()
             .unwrap()
             .to_owned();
-        fixture
-            .client
+        client
             .call(&Request::Conversation(ConversationRequest::Send {
                 conversation: conversation.clone(),
                 operation_id: None,
@@ -1217,8 +1108,7 @@ fn host_clipboard_roundtrip_through_tui_copy_and_paste_handlers() {
                 images: vec![],
             }))
             .unwrap();
-        let events = fixture
-            .client
+        let events = client
             .call(&Request::History(HistoryRequest::Events {
                 conversation: conversation.clone(),
                 after: 0,
@@ -1231,8 +1121,7 @@ fn host_clipboard_roundtrip_through_tui_copy_and_paste_handlers() {
             .and_then(|event| event["seq"].as_u64())
             .expect("fixture conversation has no sequenced events yet");
         wait_for("clipboard fixture response", || {
-            fixture
-                .client
+            client
                 .call(&Request::History(HistoryRequest::Events {
                     conversation: conversation.clone(),
                     after: 0,
@@ -1284,8 +1173,7 @@ fn host_clipboard_roundtrip_through_tui_copy_and_paste_handlers() {
             {
                 panic!("foreground chat exited before the daemon received the pasted marker");
             }
-            let received = fixture
-                .client
+            let received = client
                 .call(&Request::History(HistoryRequest::Events {
                     conversation: conversation.clone(),
                     after,

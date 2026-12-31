@@ -92,9 +92,7 @@ impl Store {
     }
 
     fn option_task_ids(&self, plan: &str, task_id: &str) -> Result<Vec<String>> {
-        query_column(
-            &self.db(),
-            "SELECT id FROM tasks WHERE plan_id=?1 AND json_extract(spec,'$.options_for')=?2 AND status<>'superseded'",
+        self.db().query_column("SELECT id FROM tasks WHERE plan_id=?1 AND json_extract(spec,'$.options_for')=?2 AND status<>'superseded'",
             params![plan, task_id],
         )
     }

@@ -21,9 +21,7 @@ fn declared_text_outputs_survive_reopen_and_remain_distinct() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("core.db");
     let store = Store::open(&database).unwrap();
-    let conversation = store
-        .create_conversation(directory.path().to_str().unwrap())
-        .unwrap();
+    let conversation = store.test_conversation(directory.path());
     let task = store
         .add_plan(
             &conversation.id,
@@ -167,9 +165,7 @@ fn declared_text_outputs_survive_reopen_and_remain_distinct() {
 fn undeclared_report_paths_cannot_become_result_documents() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(&directory.path().join("core.db")).unwrap();
-    let conversation = store
-        .create_conversation(directory.path().to_str().unwrap())
-        .unwrap();
+    let conversation = store.test_conversation(directory.path());
     let task = store
         .add_plan(
             &conversation.id,
@@ -205,9 +201,7 @@ fn publication_racing_session_delete_never_resurrects_or_leaks_content() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("core.db");
     let store = std::sync::Arc::new(Store::open(&database).unwrap());
-    let conversation = store
-        .create_conversation(directory.path().to_str().unwrap())
-        .unwrap();
+    let conversation = store.test_conversation(directory.path());
     let task = store
         .add_plan(
             &conversation.id,
@@ -268,9 +262,7 @@ fn paused_directory_sync_does_not_block_an_independent_publication() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("core.db");
     let store = std::sync::Arc::new(Store::open(&database).unwrap());
-    let conversation = store
-        .create_conversation(directory.path().to_str().unwrap())
-        .unwrap();
+    let conversation = store.test_conversation(directory.path());
     let tasks = store
         .add_plan(
             &conversation.id,
@@ -360,9 +352,7 @@ fn deletion_during_directory_sync_keeps_lease_then_collects_orphan_without_resur
     let database = directory.path().join("core.db");
     let content_directory = database.with_file_name("session-content");
     let store = std::sync::Arc::new(Store::open(&database).unwrap());
-    let conversation = store
-        .create_conversation(directory.path().to_str().unwrap())
-        .unwrap();
+    let conversation = store.test_conversation(directory.path());
     let task = store
         .add_plan(
             &conversation.id,
@@ -409,10 +399,9 @@ fn deletion_during_directory_sync_keeps_lease_then_collects_orphan_without_resur
     let reopened = Store::open(&database).unwrap();
     let exists: bool = reopened
         .db()
-        .query_row(
+        .query_value(
             "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1)",
             [&conversation.id],
-            |row| row.get(0),
         )
         .unwrap();
     assert!(!exists, "reopen must not recreate the deleted session");
@@ -432,9 +421,7 @@ fn directory_sync_failure_is_reported_and_published_orphan_is_collected() {
     let database = directory.path().join("core.db");
     let content_directory = database.with_file_name("session-content");
     let store = Store::open(&database).unwrap();
-    let conversation = store
-        .create_conversation(directory.path().to_str().unwrap())
-        .unwrap();
+    let conversation = store.test_conversation(directory.path());
     let task = store
         .add_plan(
             &conversation.id,
@@ -469,9 +456,7 @@ fn idempotency_read_failure_after_directory_sync_collects_published_orphan() {
     let database = directory.path().join("core.db");
     let content_directory = database.with_file_name("session-content");
     let store = std::sync::Arc::new(Store::open(&database).unwrap());
-    let conversation = store
-        .create_conversation(directory.path().to_str().unwrap())
-        .unwrap();
+    let conversation = store.test_conversation(directory.path());
     let task = store
         .add_plan(
             &conversation.id,

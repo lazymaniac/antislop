@@ -25,19 +25,6 @@ fn append_gateway_config(command: &mut CommandBuilder, gateway: &Gateway) {
     command.args(["--mcp-config", &config.to_string(), "--strict-mcp-config"]);
 }
 
-fn append_provider_options(command: &mut CommandBuilder, spec: &Spec) {
-    for dir in &spec.add_dirs {
-        command.arg("--add-dir");
-        command.arg(dir);
-    }
-    if let Some(model) = &spec.model {
-        command.args(["--model", model]);
-    }
-    if let Some(effort) = &spec.effort {
-        command.args(["--effort", effort]);
-    }
-}
-
 fn append_session_id(command: &mut CommandBuilder, spec: &Spec) -> String {
     match &spec.resume {
         Some(id) => {

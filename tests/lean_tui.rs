@@ -15,13 +15,14 @@ use antislop::lean::{
         },
         in_ascii, sanitize,
         view::{
-            MIN_TERM_HEIGHT, MIN_TERM_WIDTH, PanelFocus, draw_min_term_guard, main_footer_hint,
-            target_name,
+            MIN_TERM_HEIGHT, MIN_TERM_WIDTH, PanelFocus, TaskRow, draw_min_term_guard,
+            main_footer_hint, target_name,
         },
         without_color,
         workspace::ProjectConn,
     },
 };
+use common::tui::{key_ctrl, key_press, left_press, mouse_event, terminal_text};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Terminal,
@@ -38,8 +39,16 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-fn test_tempdir() -> common::TestDir {
-    common::tempdir()
+use common::tempdir as test_tempdir;
+
+fn graph_task(id: &str, title: &str, status: &str, depends_on: &[&str]) -> TaskRow {
+    TaskRow {
+        id: id.into(),
+        title: title.into(),
+        status: status.into(),
+        depends_on: depends_on.iter().map(|id| id.to_string()).collect(),
+        ..TaskRow::default()
+    }
 }
 
 fn test_socket(state: &std::path::Path) -> std::path::PathBuf {
@@ -131,10 +140,10 @@ fn plan_comments_show_queue_current_id_and_raw_failure_inside_the_plan() {
     assert!(text.contains("already has an active writer"));
     assert!(text.contains("r resolve/reopen"));
     assert_eq!(
-        app.plan_view.as_mut().unwrap().key(
-            KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
-            &app.view
-        ),
+        app.plan_view
+            .as_mut()
+            .unwrap()
+            .key(key_press(KeyCode::Char('r')), &app.view),
         antislop::lean::tui::PlanAction::ToggleResolveComment {
             id: 1,
             next_status: "resolved".into()
@@ -158,7 +167,7 @@ fn plan_comments_show_queue_current_id_and_raw_failure_inside_the_plan() {
 fn graph_cards_show_semantic_summaries_and_preserve_full_details() {
     use antislop::lean::tui::{
         graph::{Canvas, Graph, HEIGHT, WIDTH},
-        view::{Agent, TaskRow, View},
+        view::{Agent, View},
     };
     let mut view = View::default();
     view.tasks.push(TaskRow {
@@ -237,10 +246,7 @@ fn graph_cards_show_semantic_summaries_and_preserve_full_details() {
 
 #[test]
 fn graph_scrolls_through_many_short_cards() {
-    use antislop::lean::tui::{
-        graph::{Graph, HEIGHT},
-        view::TaskRow,
-    };
+    use antislop::lean::tui::graph::{Graph, HEIGHT};
     let mut app = App::test_app();
     app.view.tasks = (0..12)
         .map(|i| TaskRow {
@@ -256,11 +262,11 @@ fn graph_scrolls_through_many_short_cards() {
     let mut terminal = Terminal::new(TestBackend::new(180, 32)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let start = app.offset.1;
-    assert!(app.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE)));
+    assert!(app.key(key_press(KeyCode::PageDown)));
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert!(app.offset.1 > start);
     for _ in 0..30 {
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Down));
     }
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert!(app.offset.1 > start);
@@ -297,7 +303,7 @@ fn graph_scrolls_through_many_short_cards() {
             .filter(|node| node.key.contains(':'))
             .all(|node| node.height <= HEIGHT)
     );
-    assert!(app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+    assert!(app.key(key_press(KeyCode::Esc)));
     assert_eq!(app.navigation.background_focus, Focus::Graph);
 }
 
@@ -306,35 +312,35 @@ fn escape_never_quits_and_q_quits_views_while_editors_keep_text() {
     for focus in [Focus::Chat, Focus::Graph] {
         let mut app = App::test_app();
         app.set_focus(focus);
-        assert!(app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
-        assert!(!app.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
+        assert!(app.key(key_press(KeyCode::Esc)));
+        assert!(!app.key(key_press(KeyCode::Char('q'))));
     }
     let mut app = App::test_app();
     app.plan_view = Some(antislop::lean::tui::PlanView::new("p1".into()));
-    assert!(app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+    assert!(app.key(key_press(KeyCode::Esc)));
     assert!(app.plan_view.is_none());
     app.open_details("orchestrator".into());
-    assert!(!app.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
+    assert!(!app.key(key_press(KeyCode::Char('q'))));
     app.details = None;
     app.editor = Some(Editor::new("plan:p1", InputBuffer::new()));
-    assert!(app.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
+    assert!(app.key(key_press(KeyCode::Char('q'))));
     assert_eq!(app.editor.as_ref().unwrap().input.text, "q");
-    assert!(!app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+    assert!(!app.key(key_ctrl('c')));
 }
 
 #[test]
 fn large_multiline_paste_keeps_the_cursor_and_last_line_visible() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     app.paste(&"\n".repeat(LARGE_PASTE_BYTES));
     app.paste("finish");
     let (col, row) = app.input.visual_cursor(58);
     assert_eq!(col, 6);
     assert_eq!(row, LARGE_PASTE_BYTES);
 
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Up));
     assert_eq!(app.input.visual_cursor(58).1, LARGE_PASTE_BYTES - 1);
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Down));
     assert_eq!(app.input.visual_cursor(58).1, LARGE_PASTE_BYTES);
     app.input.move_buffer_end();
 
@@ -360,7 +366,7 @@ fn full_width_drafts_show_the_cursor_after_the_last_character() {
     let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
     for text in ["a".repeat(58), "漢".repeat(29)] {
         let mut app = App::test_app();
-        app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char('i')));
         app.input = InputBuffer::with_text(&text);
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let cursor = terminal.get_cursor_position().unwrap();
@@ -410,7 +416,7 @@ fn long_activity_labels_fit_the_grouped_canvas_card() {
     app.view.activity = Some("a".repeat(LARGE_PASTE_BYTES - 1));
     let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    let rendered: String = crate::common::tui::terminal_text(&terminal);
+    let rendered: String = terminal_text(&terminal);
     assert!(!rendered.contains(" now "));
     assert!(rendered.contains(&"a".repeat(20)));
     let header: String = terminal.backend().buffer().content[..120]
@@ -587,13 +593,13 @@ fn tui_terminal_guard_and_footer_hints() {
 #[test]
 fn app_interaction_sequences_editing_and_paste() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     let backend = TestBackend::new(80, 24);
     let mut terminal = Terminal::new(backend).unwrap();
 
     // 1. Synthetic character entry with Unicode letter test vectors
     for ch in "abąćęł cńódź efżó".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char(ch)));
     }
     assert_eq!(app.input.text, "abąćęł cńódź efżó");
     assert_eq!(app.input.cursor, "abąćęł cńódź efżó".len());
@@ -602,30 +608,30 @@ fn app_interaction_sequences_editing_and_paste() {
     app.key(KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL));
     assert_eq!(app.input.cursor, "abąćęł cńódź ".len());
 
-    app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+    app.key(key_ctrl('w'));
     assert_eq!(app.input.text, "abąćęł efżó");
 
     // 3. Clear line to start and end
-    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    app.key(key_ctrl('u'));
     assert_eq!(app.input.text, "efżó");
     assert_eq!(app.input.cursor, 0);
 
-    app.key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL));
+    app.key(key_ctrl('e'));
     assert_eq!(app.input.cursor, "efżó".len());
 
     // 4. Multiline editing via Alt+Enter and Ctrl+J
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
     for ch in "second line".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char(ch)));
     }
-    app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+    app.key(key_ctrl('j'));
     for ch in "third line".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char(ch)));
     }
     assert_eq!(app.input.text, "efżó\nsecond line\nthird line");
 
     // Multiline vertical cursor navigation
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Up));
     let (_, row) = app.input.visual_cursor(app.input_width.max(1));
     assert_eq!(row, 1, "Cursor should move up to line 1");
 
@@ -649,7 +655,7 @@ fn app_interaction_sequences_editing_and_paste() {
             app.draw(f);
         })
         .unwrap();
-    let text: String = crate::common::tui::terminal_text(&terminal);
+    let text: String = terminal_text(&terminal);
     assert!(
         text.contains("aaaa"),
         "the full paste remains visible in the input"
@@ -696,12 +702,12 @@ fn help_key_follows_the_active_view_and_preserves_navigation() {
         if owner_types_question_mark {
             app.help = Some(help);
         } else {
-            assert!(app.key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE)));
+            assert!(app.key(key_press(KeyCode::Char('?'))));
         }
         assert_eq!(app.help, Some(help));
         terminal.draw(|frame| app.draw(frame)).unwrap();
         assert!(!terminal.backend().cursor_visible());
-        assert!(app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+        assert!(app.key(key_press(KeyCode::Esc)));
         assert!(app.help.is_none());
         assert_eq!(app.input.text, "chat draft?");
         assert_eq!(
@@ -729,15 +735,15 @@ fn help_blocks_typing_and_action_shortcuts_until_explicitly_dismissed() {
     let mut app = App::test_app();
     app.input = InputBuffer::with_text("draft");
     for dismiss in [KeyCode::Esc, KeyCode::Char('?'), KeyCode::Char('?')] {
-        app.key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char('?')));
         for ch in "accidentally typed text".chars() {
-            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+            app.key(key_press(KeyCode::Char(ch)));
         }
         for ch in ['a', 'r', 'x', 'n', 'p', 'f', 'u'] {
-            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL));
+            app.key(key_ctrl(ch));
         }
         for code in [KeyCode::Enter, KeyCode::Tab, KeyCode::Backspace] {
-            app.key(KeyEvent::new(code, KeyModifiers::NONE));
+            app.key(key_press(code));
         }
         app.paste("pasted text");
         assert_eq!(app.help, Some(Help::Graph));
@@ -745,22 +751,22 @@ fn help_blocks_typing_and_action_shortcuts_until_explicitly_dismissed() {
         assert_eq!(app.navigation.background_focus, Focus::Graph);
         assert!(app.picker.is_none());
 
-        app.key(KeyEvent::new(dismiss, KeyModifiers::NONE));
+        app.key(key_press(dismiss));
         assert!(app.help.is_none());
         assert_eq!(app.help_scroll, 0);
-        app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
-        app.key(KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char('i')));
+        app.key(key_press(KeyCode::Char('!')));
         assert_eq!(app.input.text, "draft!");
         app.input.backspace();
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Esc));
     }
 }
 
 #[test]
 fn question_marks_remain_text_in_chat_comments_and_search() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
-    let question_mark = KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE);
+    app.key(key_press(KeyCode::Char('i')));
+    let question_mark = key_press(KeyCode::Char('?'));
     app.key(question_mark);
     assert_eq!(app.input.text, "?");
     assert!(app.help.is_none());
@@ -777,7 +783,7 @@ fn question_marks_remain_text_in_chat_comments_and_search() {
     let printable = "q7:/@ 👩\u{200d}💻";
     let type_all = |app: &mut App| {
         for ch in printable.chars() {
-            assert!(app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)));
+            assert!(app.key(key_press(KeyCode::Char(ch))));
         }
     };
     type_all(&mut app);
@@ -813,7 +819,7 @@ fn help_hides_the_picker_cursor_until_dismissed() {
     );
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert!(!terminal.backend().cursor_visible());
-    assert!(app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+    assert!(app.key(key_press(KeyCode::Esc)));
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert!(terminal.backend().cursor_visible());
     assert_eq!(app.picker.as_ref().unwrap().query, "saved query?");
@@ -831,7 +837,7 @@ fn app_modal_ownership_and_isolation() {
 
     // Typing inside help does NOT alter chat draft
     for ch in "typing in help".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char(ch)));
         assert_eq!(app.help, Some(Help::Chat));
     }
     assert_eq!(app.input.text, "draft to preserve");
@@ -842,17 +848,17 @@ fn app_modal_ownership_and_isolation() {
     assert!(max_scroll > 0);
 
     // End clamps to max_scroll
-    app.key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::End));
     assert_eq!(app.help_scroll, max_scroll);
 
     // Down and PageDown at bottom stay clamped without overflow
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Down));
     assert_eq!(app.help_scroll, max_scroll);
-    app.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::PageDown));
     assert_eq!(app.help_scroll, max_scroll);
 
     // Up immediately moves up
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Up));
     assert_eq!(app.help_scroll, max_scroll - 1);
 
     // Paste in help is ignored
@@ -860,17 +866,17 @@ fn app_modal_ownership_and_isolation() {
     assert_eq!(app.input.text, "draft to preserve");
 
     // Esc closes help and preserves draft
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     assert!(app.help.is_none());
     assert_eq!(app.input.text, "draft to preserve");
 
     // 2. Command picker modal ownership
-    app.key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char(':')));
     assert!(app.picker.is_some());
 
     // Typing routes to picker query, draft untouched
-    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('p')));
+    app.key(key_press(KeyCode::Char('l')));
     assert_eq!(app.picker.as_ref().unwrap().query, "pl");
     assert_eq!(app.input.text, "draft to preserve");
 
@@ -880,7 +886,7 @@ fn app_modal_ownership_and_isolation() {
     assert_eq!(app.input.text, "draft to preserve");
 
     // Esc dismisses picker
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     assert!(app.picker.is_none());
     assert_eq!(app.input.text, "draft to preserve");
 
@@ -888,12 +894,12 @@ fn app_modal_ownership_and_isolation() {
     app.editor = Some(Editor::new("worker:t1", InputBuffer::new()));
     assert!(app.editor.is_some());
 
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('k')));
+    app.key(key_press(KeyCode::Char('o')));
     assert_eq!(app.editor.as_ref().unwrap().input.text, "ko");
     assert_eq!(app.input.text, "draft to preserve");
 
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     assert!(app.editor.is_none());
     assert_eq!(app.input.text, "draft to preserve");
 }
@@ -901,18 +907,18 @@ fn app_modal_ownership_and_isolation() {
 #[test]
 fn modal_round_trip_preserves_unicode_draft_and_grapheme_editing() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     let draft = "draft 👩‍💻e\u{0301}";
     app.input = InputBuffer::with_text(draft);
     let cursor = app.input.cursor;
 
     app.show_help(Help::Chat);
-    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('x')));
+    app.key(key_press(KeyCode::Esc));
 
     assert_eq!(app.input.text, draft);
     assert_eq!(app.input.cursor, cursor);
-    app.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Backspace));
     assert_eq!(app.input.text, "draft 👩‍💻");
     assert_eq!(app.input.cursor, app.input.text.len());
 }
@@ -942,7 +948,7 @@ fn app_fake_request_capture_through_app() {
 
     let client = Client::at(dir.path());
     let (mut app, rx_updates) = App::test_app_with_client(client);
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     let pump_until = |app: &mut App, predicate: fn(&antislop::lean::tui::Update) -> bool| {
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(5) {
@@ -959,7 +965,7 @@ fn app_fake_request_capture_through_app() {
 
     // 1. Chat Send request via Enter key
     app.input = InputBuffer::with_text("message to the orchestrator");
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "send");
     assert_eq!(req["conversation"], "test-conv");
@@ -983,7 +989,7 @@ fn app_fake_request_capture_through_app() {
 
     // 4. Cancel
     app.run_workflow(Command::Cancel);
-    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('y')));
     let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "cancel");
     assert_eq!(req["conversation"], "test-conv");
@@ -1025,12 +1031,12 @@ fn app_fake_request_capture_through_app() {
     assert_eq!(req["plan"], "plan-xyz");
 
     // 7. Comment target from Graph
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     app.navigation.screen = antislop::lean::tui::Screen::Graph;
     app.details = None;
     app.set_focus(Focus::Graph);
     app.selected = "worker:t1".into();
-    app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('c')));
     assert!(app.editor.is_some());
     assert_eq!(app.editor.as_ref().unwrap().target, "worker:t1");
 
@@ -1039,7 +1045,7 @@ fn app_fake_request_capture_through_app() {
         .unwrap()
         .input
         .insert_str("Comment on t1");
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "comment");
     assert_eq!(req["conversation"], "test-conv");
@@ -1052,7 +1058,7 @@ fn app_fake_request_capture_through_app() {
 
     // 8. Comment target from Details
     app.details = Some(Details::new("worker:t2".into()));
-    app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('c')));
     assert!(app.editor.is_some());
     assert_eq!(app.editor.as_ref().unwrap().target, "worker:t2");
 
@@ -1061,7 +1067,7 @@ fn app_fake_request_capture_through_app() {
         .unwrap()
         .input
         .insert_str("Comment in t2 details");
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "comment");
     assert_eq!(req["conversation"], "test-conv");
@@ -1097,7 +1103,7 @@ fn chat_composer_sends_attached_images_with_text_and_confirms_success() {
     });
 
     let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     app.input = InputBuffer::with_text("review this image");
     app.paste(&image.to_string_lossy());
     app.submit();
@@ -1187,7 +1193,7 @@ fn agent_composer_sends_each_delivery_mode_to_the_selected_session() {
             composer.input = InputBuffer::with_text(&text);
             composer.mode = mode;
         }
-        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Enter));
         let request = rx.recv_timeout(Duration::from_secs(120)).unwrap();
         assert_eq!(request["op"], "send_to_agent");
         assert_eq!(request["message"]["conversation"], "agent-conversation");
@@ -1236,7 +1242,7 @@ fn app_graph_details_diff_navigation_and_search() {
     }));
 
     assert_eq!(app.navigation.background_focus, Focus::Graph);
-    app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Tab));
     assert_eq!(app.navigation.background_focus, Focus::Graph);
     assert!(
         app.navigation
@@ -1249,13 +1255,13 @@ fn app_graph_details_diff_navigation_and_search() {
 
     // Relations switch on and off one at a time; f opens the filter menu.
     assert_eq!(app.relations, Relations::default());
-    app.key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('4')));
     assert_eq!(app.relations, Relations::all());
-    app.key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('1')));
     assert!(!app.relations.depends && app.relations.supervises);
-    app.key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('f')));
+    app.key(key_press(KeyCode::Char('r')));
+    app.key(key_press(KeyCode::Esc));
     assert_eq!(app.relations, Relations::default());
     assert_eq!(
         app.navigation.background_focus,
@@ -1264,29 +1270,29 @@ fn app_graph_details_diff_navigation_and_search() {
     );
 
     // Arrow navigation in Graph
-    app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Right));
+    app.key(key_press(KeyCode::Down));
 
     // Enter routes the selected role to Workbench; graph detail rendering is
     // still covered explicitly here for its retained scroll and diff paths.
     app.selected = "worker:t1".into();
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     assert_eq!(app.navigation.screen, Screen::Workbench);
     app.navigation.screen = Screen::Graph;
     app.graph_expanded = Some("worker:t1".into());
-    app.key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('3')));
     assert_eq!(app.graph_tab, 2);
 
     // d keeps the established diff review and comment path.
-    app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('d')));
     assert!(app.diff.is_some());
     assert_eq!(app.diff.as_ref().unwrap().task, "t1");
 
     // Diff tab navigation
-    app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Tab));
 
     // Esc from Diff returns to the expanded graph card.
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     assert!(app.diff.is_none());
     assert!(app.details.is_some());
     assert_eq!(app.navigation.background_focus, Focus::Graph);
@@ -1304,15 +1310,15 @@ fn app_graph_details_diff_navigation_and_search() {
             "text": "Wykryto problem ze schematem"
         }
     }));
-    app.key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('F')));
     assert!(app.picker.is_some());
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::History);
 
     // Type query and enter
-    app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('s')));
+    app.key(key_press(KeyCode::Char('c')));
+    app.key(key_press(KeyCode::Char('h')));
+    app.key(key_press(KeyCode::Enter));
 
     assert!(app.picker.is_none());
     assert_eq!(app.navigation.background_focus, Focus::Chat);
@@ -1322,14 +1328,8 @@ fn app_graph_details_diff_navigation_and_search() {
 
 #[test]
 fn enter_opens_workbench_and_graph_detail_state_remains_renderable() {
-    use antislop::lean::tui::view::TaskRow;
-
     let mut app = App::test_app();
-    app.view.tasks = vec![TaskRow {
-        id: "t1".into(),
-        title: "Alpha card content".into(),
-        ..TaskRow::default()
-    }];
+    app.view.tasks = vec![graph_task("t1", "Alpha card content", "", &[])];
     app.view.agents.insert(
         "orchestrator".into(),
         antislop::lean::tui::view::Agent {
@@ -1341,12 +1341,12 @@ fn enter_opens_workbench_and_graph_detail_state_remains_renderable() {
     app.selected = "worker:t1".into();
     let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
 
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     assert_eq!(app.navigation.screen, Screen::Workbench);
     app.navigation.screen = Screen::Graph;
     app.graph_expanded = Some("worker:t1".into());
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    let initial_text: String = crate::common::tui::terminal_text(&terminal);
+    let initial_text: String = terminal_text(&terminal);
     assert!(
         initial_text.contains("Alpha card content"),
         "{initial_text}"
@@ -1354,9 +1354,9 @@ fn enter_opens_workbench_and_graph_detail_state_remains_renderable() {
 
     // The arrows act inside the expanded card: ←/→ switch its tabs and the
     // selection stays on it.
-    app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Right));
     assert_eq!(app.graph_tab, 1);
-    app.key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Left));
     assert_eq!(app.graph_tab, 0);
     assert_eq!(app.selected, "worker:t1");
     assert_eq!(app.graph_expanded.as_deref(), Some("worker:t1"));
@@ -1373,7 +1373,6 @@ fn enter_opens_workbench_and_graph_detail_state_remains_renderable() {
 #[test]
 fn expanded_graph_event_sequence_reflows_rendered_cards_and_edges() {
     use antislop::lean::tui::graph::Graph;
-    use antislop::lean::tui::view::TaskRow;
 
     let mut app = App::test_app();
     app.view.tasks = vec![
@@ -1383,29 +1382,10 @@ fn expanded_graph_event_sequence_reflows_rendered_cards_and_edges() {
             summary: Some("Combining e\u{301} and a joined glyph 👩‍💻".into()),
             ..TaskRow::default()
         },
-        TaskRow {
-            id: "t2".into(),
-            title: "Second root".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t3".into(),
-            title: "First child".into(),
-            depends_on: vec!["t1".into()],
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t4".into(),
-            title: "Second child".into(),
-            depends_on: vec!["t2".into()],
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t5".into(),
-            title: "Joined child".into(),
-            depends_on: vec!["t3".into(), "t4".into()],
-            ..TaskRow::default()
-        },
+        graph_task("t2", "Second root", "", &[]),
+        graph_task("t3", "First child", "", &["t1"]),
+        graph_task("t4", "Second child", "", &["t2"]),
+        graph_task("t5", "Joined child", "", &["t3", "t4"]),
     ];
     app.set_focus(Focus::Graph);
     app.selected = "worker:t1".into();
@@ -1479,7 +1459,7 @@ fn expanded_graph_event_sequence_reflows_rendered_cards_and_edges() {
     );
 
     // The arrows stay inside the expanded card; Enter closes it first.
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Down));
     assert_eq!(app.selected, "worker:t1");
     app.graph_expanded = None;
     terminal.draw(|frame| app.draw(frame)).unwrap();
@@ -1498,7 +1478,7 @@ fn expanded_graph_event_sequence_reflows_rendered_cards_and_edges() {
             .map(|_| key)
     })
     .expect("second root remains reachable by graph navigation");
-    app.key(KeyEvent::new(next, KeyModifiers::NONE));
+    app.key(key_press(next));
     assert_eq!(app.selected, "worker:t2");
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert_geometry(&graph(&app), (160, 50));
@@ -1530,27 +1510,13 @@ fn expanded_graph_event_sequence_reflows_rendered_cards_and_edges() {
 
 #[test]
 fn expanded_card_resize_redraws_same_app_with_margins_and_clipping() {
-    use antislop::lean::tui::{graph, view::TaskRow};
+    use antislop::lean::tui::graph;
 
     let mut app = App::test_app();
     app.view.tasks = vec![
-        TaskRow {
-            id: "t1".into(),
-            title: "Root".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t2".into(),
-            title: "Sibling".into(),
-            depends_on: vec!["t1".into()],
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t3".into(),
-            title: "Expanded child".into(),
-            depends_on: vec!["t1".into()],
-            ..TaskRow::default()
-        },
+        graph_task("t1", "Root", "", &[]),
+        graph_task("t2", "Sibling", "", &["t1"]),
+        graph_task("t3", "Expanded child", "", &["t1"]),
     ];
     app.set_focus(Focus::Graph);
     app.selected = "worker:t3".into();
@@ -1702,7 +1668,6 @@ fn expanded_card_resize_redraws_same_app_with_margins_and_clipping() {
 #[test]
 fn graph_position_markers_follow_offscreen_nodes_and_resize() {
     use antislop::lean::tui::graph::Graph;
-    use antislop::lean::tui::view::TaskRow;
 
     let mut app = App::test_app();
     app.view.tasks = (1..=24)
@@ -1777,15 +1742,11 @@ fn graph_position_markers_follow_offscreen_nodes_and_resize() {
 
 #[test]
 fn expanded_card_content_measurements_cover_compact_near_full_and_wide_terminals() {
-    use antislop::lean::tui::{graph::Graph, view::TaskRow};
+    use antislop::lean::tui::graph::Graph;
 
     for (terminal_width, terminal_height) in [(80, 24), (120, 30), (160, 50)] {
         let mut app = App::test_app();
-        app.view.tasks = vec![TaskRow {
-            id: "t1".into(),
-            title: "Measured card".into(),
-            ..TaskRow::default()
-        }];
+        app.view.tasks = vec![graph_task("t1", "Measured card", "", &[])];
         app.set_focus(Focus::Graph);
         app.selected = "worker:t1".into();
         app.graph_inspector_visible = false;
@@ -1859,7 +1820,7 @@ fn app_incoming_updates_and_rendering() {
             app.draw(f);
         })
         .unwrap();
-    let text1: String = crate::common::tui::terminal_text(&terminal);
+    let text1: String = terminal_text(&terminal);
     assert!(text1.contains("No messages in this conversation."));
 
     // 2. Incoming updates: message, task, notice
@@ -1878,7 +1839,7 @@ fn app_incoming_updates_and_rendering() {
             app.draw(f);
         })
         .unwrap();
-    let text2: String = crate::common::tui::terminal_text(&terminal);
+    let text2: String = terminal_text(&terminal);
     assert!(text2.contains("Welcome to the test project"));
     assert!(text2.contains("Step 1 completed successfully"));
 }
@@ -1916,7 +1877,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
         return;
     }
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
 
     // 1. Resizing across breakpoints
     // 120x30 (wide side-by-side)
@@ -1926,7 +1887,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
             app.draw(f);
         })
         .unwrap();
-    let text_wide: String = crate::common::tui::terminal_text(&term_wide);
+    let text_wide: String = terminal_text(&term_wide);
     assert!(text_wide.contains("esc back"));
 
     // 80x24 (compact stacked)
@@ -1936,7 +1897,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
             app.draw(f);
         })
         .unwrap();
-    let text_compact: String = crate::common::tui::terminal_text(&term_compact);
+    let text_compact: String = terminal_text(&term_compact);
     assert!(text_compact.contains("enter send"));
 
     // 11x4 (below minimum 12x5)
@@ -1946,7 +1907,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
             app.draw(f);
         })
         .unwrap();
-    let text_tiny: String = crate::common::tui::terminal_text(&term_tiny);
+    let text_tiny: String = terminal_text(&term_tiny);
     let text_tiny_norm = text_tiny.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(text_tiny_norm.contains("Terminal too small (min. 12x5 required)"));
 
@@ -2020,7 +1981,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
     app.picker = None;
 
     // 4. Work and its activity remain visible before tasks run.
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     app.view.activity = Some("compiling tests".into());
     let mut term_overlay = Terminal::new(TestBackend::new(100, 30)).unwrap();
     term_overlay
@@ -2028,7 +1989,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
             app.draw(f);
         })
         .unwrap();
-    let text_overlay: String = crate::common::tui::terminal_text(&term_overlay);
+    let text_overlay: String = terminal_text(&term_overlay);
     assert!(!text_overlay.contains("See the whole plan."));
     assert!(!text_overlay.contains("Dependencies on the left"));
     assert!(!text_overlay.contains(" now "));
@@ -2236,7 +2197,7 @@ fn tui_grapheme_cluster_editing_and_wrapping_parity() {
 #[test]
 fn tui_sent_message_history_ring_and_draft_stashing() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     assert!(app.history.is_empty());
 
     // Record 3 distinct messages into history
@@ -2255,48 +2216,48 @@ fn tui_sent_message_history_ring_and_draft_stashing() {
     assert_eq!(app.history_index, None);
 
     // Press Up on first row -> stashes draft and recalls newest message (index 2)
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Up));
     assert_eq!(app.history_index, Some(2));
     assert_eq!(app.input.text, "third message");
     assert_eq!(app.history_draft, "my draft in progress");
 
     // Press Up -> recalls index 1
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Up));
     assert_eq!(app.history_index, Some(1));
     assert_eq!(app.input.text, "second message");
 
     // Press Up -> recalls index 0
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Up));
     assert_eq!(app.history_index, Some(0));
     assert_eq!(app.input.text, "first message");
 
     // Press Up at oldest -> stays at index 0 without overflow
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Up));
     assert_eq!(app.history_index, Some(0));
     assert_eq!(app.input.text, "first message");
 
     // Press Down -> recalls index 1
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Down));
     assert_eq!(app.history_index, Some(1));
     assert_eq!(app.input.text, "second message");
 
     // Press Down -> recalls index 2
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Down));
     assert_eq!(app.history_index, Some(2));
     assert_eq!(app.input.text, "third message");
 
     // Press Down past newest entry -> restores stashed draft!
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Down));
     assert_eq!(app.history_index, None);
     assert_eq!(app.input.text, "my draft in progress");
 
     // Now test Esc while browsing history
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Up));
     assert_eq!(app.history_index, Some(2));
     assert_eq!(app.input.text, "third message");
 
     // Esc immediately cancels history recall and restores draft
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     assert_eq!(app.history_index, None);
     assert_eq!(app.input.text, "my draft in progress");
 }
@@ -2304,32 +2265,32 @@ fn tui_sent_message_history_ring_and_draft_stashing() {
 #[test]
 fn test_esc_behavior_and_cleared_draft_counterexample() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     app.history = vec!["previous message".into()];
 
     // 1. Esc during history recall cancels history and restores draft
     app.input = InputBuffer::with_text("draft in progress");
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Up));
     assert_eq!(app.history_index, Some(0));
     assert_eq!(app.input.text, "previous message");
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     assert_eq!(app.history_index, None);
     assert_eq!(app.input.text, "draft in progress");
 
     // Esc dismisses the composer without discarding the draft.
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     assert_eq!(app.input.text, "draft in progress");
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
+    app.key(key_press(KeyCode::Up));
     assert_eq!(app.history_index, Some(0));
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Down));
     assert_eq!(app.history_index, None);
     assert_eq!(app.input.text, "draft in progress");
     // Esc on an empty draft stays in the app. Explicit quit keys detach.
-    assert!(app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
-    assert!(app.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
-    assert!(!app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE)));
-    assert!(!app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+    assert!(app.key(key_press(KeyCode::Esc)));
+    assert!(app.key(key_press(KeyCode::Char('q'))));
+    assert!(!app.key(key_press(KeyCode::Char('y'))));
+    assert!(!app.key(key_ctrl('c')));
 }
 
 #[test]
@@ -2496,7 +2457,7 @@ fn tui_duplicate_send_blocking_for_chat_and_comments() {
     assert_eq!(app.input.text, "second attempt");
 
     // Also review Ctrl+S is blocked
-    app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    app.key(key_ctrl('s'));
     assert_eq!(
         app.notice.as_deref(),
         Some("Sending in progress; draft preserved.")
@@ -2560,10 +2521,10 @@ fn tui_conversation_switching_preserves_isolated_drafts() {
     );
 
     app.input.cursor = 5;
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     app.open("conv-1".into());
     app.open("conv-2".into());
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     assert_eq!(
         app.navigation.focus,
         NavigationFocus::Graph,
@@ -2576,18 +2537,18 @@ fn tui_conversation_switching_preserves_isolated_drafts() {
 #[test]
 fn tui_established_keymap_ctrl_s_and_newlines() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
 
     // 1. Chat: Alt+Enter and Ctrl+J insert newlines
     app.input = InputBuffer::with_text("line1");
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
     app.input.insert_str("line2");
-    app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+    app.key(key_ctrl('j'));
     app.input.insert_str("line3");
     assert_eq!(app.input.text, "line1\nline2\nline3");
 
     for ch in ['m', 'x', 'p', 'o', 'f', 'n'] {
-        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL));
+        app.key(key_ctrl(ch));
     }
     assert_eq!(app.input.text, "line1\nline2\nline3");
     assert!(
@@ -2597,7 +2558,7 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
     assert_eq!(app.navigation.focus, NavigationFocus::Composer);
 
     // 2. Chat: Ctrl+S triggers submit
-    app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    app.key(key_ctrl('s'));
     assert!(app.sending);
     assert_eq!(app.pending_send.as_deref(), Some("line1\nline2\nline3"));
     assert!(app.input.is_empty());
@@ -2614,7 +2575,7 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
         .unwrap()
         .input
         .insert_str("comment line2");
-    app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+    app.key(key_ctrl('j'));
     app.editor
         .as_mut()
         .unwrap()
@@ -2626,7 +2587,7 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
     );
 
     // 4. Comment: Ctrl+S triggers submit_comment
-    app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    app.key(key_ctrl('s'));
     assert!(app.sending_comment);
     assert_eq!(
         app.pending_comment.as_ref().unwrap().input.text,
@@ -2692,7 +2653,7 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
     queued.pending_send = None;
     queued.sending = false;
     queued.input = InputBuffer::with_text("enter sends the draft");
-    assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    assert!(queued.key(key_press(KeyCode::Enter)));
     assert_eq!(
         queued.pending_send.as_deref(),
         Some("enter sends the draft"),
@@ -2721,7 +2682,7 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
     quiet.set_focus(Focus::Chat);
     quiet.navigation.focus = NavigationFocus::Composer;
     quiet.input = InputBuffer::with_text("enter sends here");
-    assert!(quiet.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    assert!(quiet.key(key_press(KeyCode::Enter)));
     assert_eq!(quiet.pending_send.as_deref(), Some("enter sends here"));
 }
 
@@ -3284,7 +3245,7 @@ fn tui_comments_with_same_target_in_different_conversations_and_plans() {
 #[test]
 fn tui_history_recall_with_cursor_restoration() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
 
     app.record_history("first command");
     app.record_history("second command");
@@ -3295,31 +3256,31 @@ fn tui_history_recall_with_cursor_restoration() {
     app.input.preferred_col = Some(7);
 
     // Up arrow navigates into history
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Up));
     assert_eq!(app.history_index, Some(1));
     assert_eq!(app.input.text, "second command");
 
     // Up arrow again to older history
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Up));
     assert_eq!(app.history_index, Some(0));
     assert_eq!(app.input.text, "first command");
 
     // Down arrow navigates back down
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Down));
     assert_eq!(app.history_index, Some(1));
     assert_eq!(app.input.text, "second command");
 
     // Down arrow returns to draft with exact cursor and preferred_col restored!
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Down));
     assert_eq!(app.history_index, None);
     assert_eq!(app.input.text, "draft with the cursor in the middle");
     assert_eq!(app.input.cursor, 7);
     assert_eq!(app.input.preferred_col, Some(7));
 
     // Also test Esc cancels history browsing and restores the draft:
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Up));
     assert_eq!(app.history_index, Some(1));
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     assert_eq!(app.history_index, None);
     assert_eq!(app.input.text, "draft with the cursor in the middle");
     assert_eq!(app.input.cursor, 7);
@@ -3473,7 +3434,7 @@ fn tui_cards_structural_entries_and_actual_delivery_states() {
     // 4. Render on a terminal and review buffer symbols
     let mut term = Terminal::new(TestBackend::new(140, 30)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
-    let text: String = crate::common::tui::terminal_text(&term);
+    let text: String = terminal_text(&term);
     assert!(text.contains("You"));
     assert!(text.contains("orchestrator"));
     assert!(text.contains("delivered"));
@@ -3511,17 +3472,17 @@ fn tui_compact_minimal_terminals_from_12x5_to_84_and_split_at_85() {
         }
         assert!(app.graph_area.is_some());
         assert_eq!(mode_badge(terminal.backend().buffer()), "NAV");
-        app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char('i')));
         terminal.draw(|frame| app.draw(frame)).unwrap();
         assert_eq!(mode_badge(terminal.backend().buffer()), "TXT");
         let cursor = terminal.get_cursor_position().unwrap();
         assert!(cursor.x < width && cursor.y < height);
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Esc));
         assert_eq!(app.input.text, "test command");
         assert_eq!(app.navigation.background_focus, Focus::Graph);
         app.open_details("conversation".into());
         terminal.draw(|frame| app.draw(frame)).unwrap();
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Esc));
     }
 }
 
@@ -3620,7 +3581,7 @@ fn tui_malicious_output_sanitization_on_buffer() {
 
     let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
-    let text: String = crate::common::tui::terminal_text(&term);
+    let text: String = terminal_text(&term);
     assert!(!text.contains('\x1b'));
     assert!(!text.contains("c3RlYWw="));
     assert!(!text.contains('\u{202e}'));
@@ -3630,7 +3591,7 @@ fn tui_malicious_output_sanitization_on_buffer() {
 #[test]
 fn test_spatial_graph_stable_positions_large_and_cyclic_plans() {
     use antislop::lean::tui::graph::{Graph, GroupingMode};
-    use antislop::lean::tui::view::{AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, TaskRow, View};
+    use antislop::lean::tui::view::{AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, View};
 
     // 1. Stable, deterministic positions based on dependency topology
     let mut view = View::default();
@@ -3638,34 +3599,10 @@ fn test_spatial_graph_stable_positions_large_and_cyclic_plans() {
         view.agents.insert(role.into(), Default::default());
     }
     view.tasks = vec![
-        TaskRow {
-            id: "t1".into(),
-            title: "Task 1".into(),
-            depends_on: vec![],
-            status: "proposed".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t2".into(),
-            title: "Task 2".into(),
-            depends_on: vec!["t1".into()],
-            status: "proposed".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t3".into(),
-            title: "Task 3".into(),
-            depends_on: vec!["t1".into()],
-            status: "proposed".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t4".into(),
-            title: "Task 4".into(),
-            depends_on: vec!["t2".into(), "t3".into()],
-            status: "proposed".into(),
-            ..TaskRow::default()
-        },
+        graph_task("t1", "Task 1", "proposed", &[]),
+        graph_task("t2", "Task 2", "proposed", &["t1"]),
+        graph_task("t3", "Task 3", "proposed", &["t1"]),
+        graph_task("t4", "Task 4", "proposed", &["t2", "t3"]),
     ];
 
     let g1 = Graph::new(&view);
@@ -3726,34 +3663,10 @@ fn test_spatial_graph_stable_positions_large_and_cyclic_plans() {
 
     // 3. Pathological cyclic dependencies: c1 -> c2 -> c3 -> c1
     let cyclic_tasks = vec![
-        TaskRow {
-            id: "c1".into(),
-            title: "Cyclic 1".into(),
-            depends_on: vec!["c2".into()],
-            status: "proposed".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "c2".into(),
-            title: "Cyclic 2".into(),
-            depends_on: vec!["c3".into()],
-            status: "proposed".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "c3".into(),
-            title: "Cyclic 3".into(),
-            depends_on: vec!["c1".into()],
-            status: "proposed".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "leaf".into(),
-            title: "Leaf Task".into(),
-            depends_on: vec!["c3".into()],
-            status: "proposed".into(),
-            ..TaskRow::default()
-        },
+        graph_task("c1", "Cyclic 1", "proposed", &["c2"]),
+        graph_task("c2", "Cyclic 2", "proposed", &["c3"]),
+        graph_task("c3", "Cyclic 3", "proposed", &["c1"]),
+        graph_task("leaf", "Leaf Task", "proposed", &["c3"]),
     ];
     let mut cyclic_view = View::default();
     cyclic_view.tasks = cyclic_tasks;
@@ -3766,27 +3679,9 @@ fn test_spatial_graph_stable_positions_large_and_cyclic_plans() {
     // 4. Grouping modes (Dependency vs Status)
     let mut status_view = View::default();
     status_view.tasks = vec![
-        TaskRow {
-            id: "s1".into(),
-            title: "Task S1".into(),
-            depends_on: vec![],
-            status: "proposed".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "s2".into(),
-            title: "Task S2".into(),
-            depends_on: vec![],
-            status: "working".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "s3".into(),
-            title: "Task S3".into(),
-            depends_on: vec![],
-            status: "approved".into(),
-            ..TaskRow::default()
-        },
+        graph_task("s1", "Task S1", "proposed", &[]),
+        graph_task("s2", "Task S2", "working", &[]),
+        graph_task("s3", "Task S3", "approved", &[]),
     ];
     let dep_graph = Graph::new_with_options(
         &status_view,
@@ -3813,24 +3708,12 @@ fn test_spatial_graph_stable_positions_large_and_cyclic_plans() {
 #[test]
 fn test_spatial_graph_rdm_relation_markers_and_visible_only_navigation() {
     use antislop::lean::tui::graph::{Canvas, Graph, GroupingMode};
-    use antislop::lean::tui::view::{Link, TaskRow, View};
+    use antislop::lean::tui::view::{Link, View};
 
     let mut view = View::default();
     view.tasks = vec![
-        TaskRow {
-            id: "t1".into(),
-            title: "First task".into(),
-            depends_on: vec![],
-            status: "working".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t2".into(),
-            title: "Second task".into(),
-            depends_on: vec!["t1".into()],
-            status: "proposed".into(),
-            ..TaskRow::default()
-        },
+        graph_task("t1", "First task", "working", &[]),
+        graph_task("t2", "Second task", "proposed", &["t1"]),
     ];
     view.links.insert(
         ("worker:t1".into(), "worker:t2".into()),
@@ -3871,20 +3754,8 @@ fn test_spatial_graph_rdm_relation_markers_and_visible_only_navigation() {
     // 3. Text query filtering
     let mut app = App::test_app();
     app.view.tasks = vec![
-        TaskRow {
-            id: "t1".into(),
-            title: "First task".into(),
-            depends_on: vec![],
-            status: "working".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t2".into(),
-            title: "Second task".into(),
-            depends_on: vec!["t1".into()],
-            status: "proposed".into(),
-            ..TaskRow::default()
-        },
+        graph_task("t1", "First task", "working", &[]),
+        graph_task("t2", "Second task", "proposed", &["t1"]),
     ];
     app.set_focus(Focus::Graph);
     app.selected = "worker:t1".into();
@@ -3912,9 +3783,9 @@ fn test_spatial_graph_rdm_relation_markers_and_visible_only_navigation() {
     app.set_graph_filter(None);
     app.selected = "worker:t1".into();
     assert!(!app.graph_collapsed.contains("t1"));
-    app.key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('z')));
     assert!(app.graph_collapsed.contains("t1"));
-    app.key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('z')));
     assert!(!app.graph_collapsed.contains("t1"));
 }
 
@@ -3991,7 +3862,7 @@ fn test_searchable_conversation_switcher_with_project_filtering_and_draft_retent
     app.input.cursor = 5;
 
     // 2. Open switcher via `o`
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('o')));
     let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "conversations");
     load_list(&mut app);
@@ -4008,17 +3879,17 @@ fn test_searchable_conversation_switcher_with_project_filtering_and_draft_retent
     assert!(picker.conversations.iter().any(|c| c.id == "c-initial"));
 
     // 3. Search filtering
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('b')));
+    app.key(key_press(KeyCode::Char('e')));
+    app.key(key_press(KeyCode::Char('t')));
+    app.key(key_press(KeyCode::Char('a')));
 
     let items = app.picker.as_ref().unwrap().items(&app.view);
     assert_eq!(items.len(), 1);
     assert!(items[0].0.contains("c-beta"));
 
     // 4. Press Enter to switch to c-beta
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     assert!(app.picker.is_none());
     assert_eq!(app.conversation, "c-beta");
 
@@ -4028,14 +3899,14 @@ fn test_searchable_conversation_switcher_with_project_filtering_and_draft_retent
     app.input.cursor = 10;
 
     // 5. Open switcher again and switch back to c-initial
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('o')));
     let _ = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     load_list(&mut app);
 
     for ch in "initial".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char(ch)));
     }
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     assert_eq!(app.conversation, "c-initial");
 
     // Draft and cursor in c-initial are fully preserved
@@ -4175,14 +4046,14 @@ fn new_conversation_does_not_inherit_closed_details_search_or_scroll() {
         if legacy {
             app.details.as_mut().unwrap().switch_tab(0);
         }
-        app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char('/')));
         for ch in "query only in A".chars() {
-            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+            app.key(key_press(KeyCode::Char(ch)));
         }
-        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Enter));
         assert_eq!(app.details.as_ref().unwrap().query, "query only in A");
         app.details.as_mut().unwrap().scroll = 42;
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Esc));
         assert!(app.details.is_none());
 
         app.open("conv-B".into());
@@ -4195,7 +4066,7 @@ fn new_conversation_does_not_inherit_closed_details_search_or_scroll() {
         assert_eq!(details.scroll, 0, "new conversation, legacy={legacy}");
         app.details.as_mut().unwrap().query = "only B".into();
         app.details.as_mut().unwrap().scroll = 7;
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Esc));
 
         app.open("conv-A".into());
         app.open_details("orchestrator".into());
@@ -4319,15 +4190,15 @@ fn test_recipient_selection_and_broadcast() {
     app.view = view;
     // Selecting @all on empty draft
     app.picker = Some(picker);
-    let _ = app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)); // select 'all'
-    let _ = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let _ = app.key(key_press(KeyCode::Down)); // select 'all'
+    let _ = app.key(key_press(KeyCode::Enter));
     assert_eq!(app.input.text, "@all ");
 
     app.input.clear();
-    app.key(KeyEvent::new(KeyCode::Char('@'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('@')));
     assert!(app.picker.is_none());
     assert_eq!(app.input.text, "@");
-    app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    app.key(key_ctrl('r'));
     assert!(app.picker.is_some());
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Recipients);
 }
@@ -4395,14 +4266,14 @@ fn test_precise_comment_targets_and_labels() {
     app.details = Some(details);
     app.plan_view = Some(antislop::lean::tui::PlanView::new("p1".into()));
 
-    app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('c')));
     assert_eq!(
         app.editor.as_ref().map(|e| e.target.as_str()),
         Some("plan:p1:line:1")
     );
     app.paste("Plan comment text");
     assert_eq!(app.editor.as_ref().unwrap().input.text, "Plan comment text");
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "comment");
     assert_eq!(req["plan"], "p1");
@@ -4456,7 +4327,7 @@ fn count_whole_cards(
 #[test]
 fn test_adaptive_graph_screen_utilization_and_compaction_matrix() {
     use antislop::lean::tui::graph::{Graph, GroupingMode};
-    use antislop::lean::tui::view::{TaskRow, View};
+    use antislop::lean::tui::view::View;
 
     // Terminal dimensions and inner graph panel interiors
     // 80x24 (compact): inner 78x20
@@ -4472,26 +4343,10 @@ fn test_adaptive_graph_screen_utilization_and_compaction_matrix() {
 
     // 1. Parallel tasks (4 independent tasks)
     let parallel_tasks = vec![
-        TaskRow {
-            id: "p1".into(),
-            title: "P1".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "p2".into(),
-            title: "P2".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "p3".into(),
-            title: "P3".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "p4".into(),
-            title: "P4".into(),
-            ..TaskRow::default()
-        },
+        graph_task("p1", "P1", "", &[]),
+        graph_task("p2", "P2", "", &[]),
+        graph_task("p3", "P3", "", &[]),
+        graph_task("p4", "P4", "", &[]),
     ];
     let mut par_view = View::default();
     par_view.tasks = parallel_tasks;
@@ -4522,30 +4377,10 @@ fn test_adaptive_graph_screen_utilization_and_compaction_matrix() {
 
     // 2. Long chain (4 tasks sequential)
     let chain_tasks = vec![
-        TaskRow {
-            id: "c1".into(),
-            title: "C1".into(),
-            depends_on: vec![],
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "c2".into(),
-            title: "C2".into(),
-            depends_on: vec!["c1".into()],
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "c3".into(),
-            title: "C3".into(),
-            depends_on: vec!["c2".into()],
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "c4".into(),
-            title: "C4".into(),
-            depends_on: vec!["c3".into()],
-            ..TaskRow::default()
-        },
+        graph_task("c1", "C1", "", &[]),
+        graph_task("c2", "C2", "", &["c1"]),
+        graph_task("c3", "C3", "", &["c2"]),
+        graph_task("c4", "C4", "", &["c3"]),
     ];
     let mut chain_view = View::default();
     chain_view.tasks = chain_tasks;
@@ -4565,30 +4400,10 @@ fn test_adaptive_graph_screen_utilization_and_compaction_matrix() {
 
     // 3. Branching (1 root branching to 3 parallel tasks)
     let branch_tasks = vec![
-        TaskRow {
-            id: "b1".into(),
-            title: "B1".into(),
-            depends_on: vec![],
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "b2".into(),
-            title: "B2".into(),
-            depends_on: vec!["b1".into()],
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "b3".into(),
-            title: "B3".into(),
-            depends_on: vec!["b1".into()],
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "b4".into(),
-            title: "B4".into(),
-            depends_on: vec!["b1".into()],
-            ..TaskRow::default()
-        },
+        graph_task("b1", "B1", "", &[]),
+        graph_task("b2", "B2", "", &["b1"]),
+        graph_task("b3", "B3", "", &["b1"]),
+        graph_task("b4", "B4", "", &["b1"]),
     ];
     let mut branch_view = View::default();
     branch_view.tasks = branch_tasks;
@@ -4603,18 +4418,8 @@ fn test_adaptive_graph_screen_utilization_and_compaction_matrix() {
 
     // 4. Cycles
     let cycle_tasks = vec![
-        TaskRow {
-            id: "cy1".into(),
-            title: "CY1".into(),
-            depends_on: vec!["cy2".into()],
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "cy2".into(),
-            title: "CY2".into(),
-            depends_on: vec!["cy1".into()],
-            ..TaskRow::default()
-        },
+        graph_task("cy1", "CY1", "", &["cy2"]),
+        graph_task("cy2", "CY2", "", &["cy1"]),
     ];
     let mut cycle_view = View::default();
     cycle_view.tasks = cycle_tasks;
@@ -4657,33 +4462,13 @@ fn test_adaptive_graph_screen_utilization_and_compaction_matrix() {
 #[test]
 fn test_adaptive_graph_collision_and_routing_safety() {
     use antislop::lean::tui::graph::{Canvas, Graph, GroupingMode};
-    use antislop::lean::tui::view::{Link, TaskRow, View};
+    use antislop::lean::tui::view::{Link, View};
 
     let tasks = vec![
-        TaskRow {
-            id: "t1".into(),
-            title: "T1".into(),
-            depends_on: vec![],
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t2".into(),
-            title: "T2".into(),
-            depends_on: vec!["t1".into()],
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t3".into(),
-            title: "T3".into(),
-            depends_on: vec!["t1".into()],
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t4".into(),
-            title: "T4".into(),
-            depends_on: vec!["t2".into(), "t3".into()],
-            ..TaskRow::default()
-        },
+        graph_task("t1", "T1", "", &[]),
+        graph_task("t2", "T2", "", &["t1"]),
+        graph_task("t3", "T3", "", &["t1"]),
+        graph_task("t4", "T4", "", &["t2", "t3"]),
     ];
     let mut view = View::default();
     view.tasks = tasks;
@@ -4752,7 +4537,7 @@ fn test_adaptive_graph_collision_and_routing_safety() {
 
 #[test]
 fn task_card_mouse_selection_selects_the_agent_and_folds_its_whole_task() {
-    use antislop::lean::tui::{graph::Graph, view::TaskRow};
+    use antislop::lean::tui::graph::Graph;
     let mut app = App::test_app();
     app.view.tasks = vec![
         TaskRow {
@@ -4779,7 +4564,7 @@ fn task_card_mouse_selection_selects_the_agent_and_folds_its_whole_task() {
         app.graph_viewport,
     );
     let node = graph.node("reviewer:t2").unwrap();
-    app.mouse(crate::common::tui::left_press(
+    app.mouse(left_press(
         inner.x + node.x + 3 - app.offset.0,
         inner.y + node.y + 2 - app.offset.1,
     ));
@@ -4796,7 +4581,7 @@ fn task_card_mouse_selection_selects_the_agent_and_folds_its_whole_task() {
     );
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert!(app.graph_collapsed.contains("t2"));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     assert_eq!(app.navigation.screen, Screen::Workbench);
     assert_eq!(
         app.navigation.target,
@@ -4813,25 +4598,12 @@ fn task_card_mouse_selection_selects_the_agent_and_folds_its_whole_task() {
 #[test]
 fn test_adaptive_graph_navigation_and_resize_stability() {
     use antislop::lean::tui::graph::Graph;
-    use antislop::lean::tui::view::TaskRow;
 
     let (mut app, _rx) = App::test_app_with_client(Client::at(std::path::Path::new("/dev/null")));
     app.view.tasks = vec![
-        TaskRow {
-            id: "t1".into(),
-            title: "T1".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t2".into(),
-            title: "T2".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t3".into(),
-            title: "T3".into(),
-            ..TaskRow::default()
-        },
+        graph_task("t1", "T1", "", &[]),
+        graph_task("t2", "T2", "", &[]),
+        graph_task("t3", "T3", "", &[]),
     ];
     for task in &mut app.view.tasks {
         task.status = "working".into();
@@ -4899,7 +4671,7 @@ fn test_adaptive_graph_navigation_and_resize_stability() {
     );
 
     // 3. Arrow navigation
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Down));
     assert_eq!(app.selected, "worker:t3");
 
     // 4. Resize terminal to 160x50: viewport dynamically adapts
@@ -4919,7 +4691,6 @@ fn test_adaptive_graph_navigation_and_resize_stability() {
 #[test]
 fn test_canvas_memory_bounded_for_large_graphs() {
     use antislop::lean::tui::graph::{Canvas, Graph, GroupingMode};
-    use antislop::lean::tui::view::TaskRow;
 
     // Generate a 500-task graph
     let mut tasks = Vec::with_capacity(500);
@@ -4962,30 +4733,12 @@ fn test_canvas_memory_bounded_for_large_graphs() {
 #[test]
 fn test_adaptive_graph_admin_and_task_compaction_and_column_selection() {
     use antislop::lean::tui::graph::{Graph, GroupingMode};
-    use antislop::lean::tui::view::{AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, TaskRow, View};
+    use antislop::lean::tui::view::{AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, View};
 
     let tasks = vec![
-        TaskRow {
-            id: "t1".into(),
-            title: "Task 1".into(),
-            depends_on: vec![],
-            status: "proposed".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t2".into(),
-            title: "Task 2".into(),
-            depends_on: vec!["t1".into()],
-            status: "approved".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "t3".into(),
-            title: "Task 3".into(),
-            depends_on: vec!["t2".into()],
-            status: "approved".into(),
-            ..TaskRow::default()
-        },
+        graph_task("t1", "Task 1", "proposed", &[]),
+        graph_task("t2", "Task 2", "approved", &["t1"]),
+        graph_task("t3", "Task 3", "approved", &["t2"]),
     ];
     let mut view = View::default();
     view.tasks = tasks;
@@ -5058,43 +4811,16 @@ fn test_adaptive_graph_admin_and_task_compaction_and_column_selection() {
 #[test]
 fn test_adaptive_graph_height_utilization_and_scroll_limitation() {
     use antislop::lean::tui::graph::{Graph, GroupingMode};
-    use antislop::lean::tui::view::{TaskRow, View};
+    use antislop::lean::tui::view::View;
 
     // 6 tasks in two stages
     let tasks = vec![
-        TaskRow {
-            id: "a1".into(),
-            title: "A1".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "a2".into(),
-            title: "A2".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "a3".into(),
-            title: "A3".into(),
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "b1".into(),
-            title: "B1".into(),
-            depends_on: vec!["a1".into()],
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "b2".into(),
-            title: "B2".into(),
-            depends_on: vec!["a2".into()],
-            ..TaskRow::default()
-        },
-        TaskRow {
-            id: "b3".into(),
-            title: "B3".into(),
-            depends_on: vec!["a3".into()],
-            ..TaskRow::default()
-        },
+        graph_task("a1", "A1", "", &[]),
+        graph_task("a2", "A2", "", &[]),
+        graph_task("a3", "A3", "", &[]),
+        graph_task("b1", "B1", "", &["a1"]),
+        graph_task("b2", "B2", "", &["a2"]),
+        graph_task("b3", "B3", "", &["a3"]),
     ];
     let mut view = View::default();
     view.tasks = tasks;
@@ -5148,7 +4874,6 @@ fn test_adaptive_graph_height_utilization_and_scroll_limitation() {
 #[test]
 fn test_adaptive_graph_app_comprehensive_matrix_across_all_terminals() {
     use antislop::lean::tui::graph::{Graph, Relations};
-    use antislop::lean::tui::view::TaskRow;
 
     // Terminal sizes and canvas viewports after the header, padding and progress rows.
     let terminal_configs = [
@@ -5165,30 +4890,10 @@ fn test_adaptive_graph_app_comprehensive_matrix_across_all_terminals() {
 
         // 1. Long chain: c1 -> c2 -> c3 -> c4
         app.view.tasks = vec![
-            TaskRow {
-                id: "c1".into(),
-                title: "Chain 1".into(),
-                depends_on: vec![],
-                ..TaskRow::default()
-            },
-            TaskRow {
-                id: "c2".into(),
-                title: "Chain 2".into(),
-                depends_on: vec!["c1".into()],
-                ..TaskRow::default()
-            },
-            TaskRow {
-                id: "c3".into(),
-                title: "Chain 3".into(),
-                depends_on: vec!["c2".into()],
-                ..TaskRow::default()
-            },
-            TaskRow {
-                id: "c4".into(),
-                title: "Chain 4".into(),
-                depends_on: vec!["c3".into()],
-                ..TaskRow::default()
-            },
+            graph_task("c1", "Chain 1", "", &[]),
+            graph_task("c2", "Chain 2", "", &["c1"]),
+            graph_task("c3", "Chain 3", "", &["c2"]),
+            graph_task("c4", "Chain 4", "", &["c3"]),
         ];
         app.selected = "worker:c1".into();
 
@@ -5230,30 +4935,10 @@ fn test_adaptive_graph_app_comprehensive_matrix_across_all_terminals() {
 
         // 2. Branching: b1 root branching to b2, b3, b4
         app.view.tasks = vec![
-            TaskRow {
-                id: "b1".into(),
-                title: "Branch root".into(),
-                depends_on: vec![],
-                ..TaskRow::default()
-            },
-            TaskRow {
-                id: "b2".into(),
-                title: "Branch child 1".into(),
-                depends_on: vec!["b1".into()],
-                ..TaskRow::default()
-            },
-            TaskRow {
-                id: "b3".into(),
-                title: "Branch child 2".into(),
-                depends_on: vec!["b1".into()],
-                ..TaskRow::default()
-            },
-            TaskRow {
-                id: "b4".into(),
-                title: "Branch child 3".into(),
-                depends_on: vec!["b1".into()],
-                ..TaskRow::default()
-            },
+            graph_task("b1", "Branch root", "", &[]),
+            graph_task("b2", "Branch child 1", "", &["b1"]),
+            graph_task("b3", "Branch child 2", "", &["b1"]),
+            graph_task("b4", "Branch child 3", "", &["b1"]),
         ];
         term.draw(|f| app.draw(f)).unwrap();
         let g_branch = Graph::new_with_viewport(
@@ -5284,18 +4969,8 @@ fn test_adaptive_graph_app_comprehensive_matrix_across_all_terminals() {
 
         // 3. Cycles: cy1 <-> cy2
         app.view.tasks = vec![
-            TaskRow {
-                id: "cy1".into(),
-                title: "Cycle 1".into(),
-                depends_on: vec!["cy2".into()],
-                ..TaskRow::default()
-            },
-            TaskRow {
-                id: "cy2".into(),
-                title: "Cycle 2".into(),
-                depends_on: vec!["cy1".into()],
-                ..TaskRow::default()
-            },
+            graph_task("cy1", "Cycle 1", "", &["cy2"]),
+            graph_task("cy2", "Cycle 2", "", &["cy1"]),
         ];
         term.draw(|f| app.draw(f)).unwrap();
         let g_cycle = Graph::new_with_viewport(
@@ -5739,7 +5414,7 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
     // Manual plans now open for review; dismiss that input owner before
     // exercising Workbench keys and the task-fetch lifecycle.
     assert!(app.plan_view.is_some());
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     assert!(app.plan_view.is_none());
     app.open_details("reviewer:t1".into());
     let issued = app.task_request_id;
@@ -5917,7 +5592,7 @@ fn sent_history_survives_restart_and_recall_restores_the_draft() {
     let last = "abąćęł 👩‍💻\ne\u{301} second line";
     {
         let mut app = App::test_app();
-        app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char('i')));
         app.load_history(state.path());
         app.record_history(first);
         app.input = InputBuffer::with_text(last);
@@ -5925,15 +5600,15 @@ fn sent_history_survives_restart_and_recall_restores_the_draft() {
         assert!(app.input.text.is_empty());
     }
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     app.load_history(state.path());
     assert_eq!(app.history, [first, last]);
     app.record_history(last); // Consecutive duplicates stay suppressed after restart.
     app.input = InputBuffer::with_text("my draft 👩‍💻");
     let draft = app.input.clone();
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Up));
     assert_eq!(app.input.text, last);
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Down));
     assert_eq!(app.input, draft);
     drop(app);
     let mut reopened = App::test_app();
@@ -6050,7 +5725,7 @@ fn configuration_modal_preserves_chat_and_failed_draft_and_handles_tiny_terminal
         app.config_editor.as_ref().unwrap().status,
         "daemon disconnected"
     );
-    app.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Backspace));
     assert!(
         !app.config_editor.as_ref().unwrap().fields[selected]
             .input
@@ -6062,7 +5737,7 @@ fn configuration_modal_preserves_chat_and_failed_draft_and_handles_tiny_terminal
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
     }
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     assert!(!app.config_editor.as_ref().unwrap().visible);
     app.run_workflow(antislop::lean::tui::Command::Config);
     assert!(app.config_editor.as_ref().unwrap().visible);
@@ -6084,10 +5759,10 @@ fn configuration_shortcut_is_removed_from_palette_and_profile_actions_work() {
     )
     .unwrap();
     let count = editor.fields.len();
-    editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+    editor.key(key_ctrl('n'));
     assert!(editor.fields.len() > count);
     assert!(editor.source().is_some());
-    editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    editor.key(key_ctrl('d'));
     assert_eq!(editor.fields.len(), count);
 }
 
@@ -6156,7 +5831,7 @@ fn configuration_save_shortcut_keeps_draft_after_transport_failure() {
     editor.fields[index].input = InputBuffer::with_text("false");
     let before = editor.inputs();
     let base = editor.base_source.clone();
-    app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    app.key(key_ctrl('s'));
     assert!(app.config_editor.as_ref().unwrap().pending);
     let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     assert!(matches!(
@@ -6237,7 +5912,7 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
         // against a session that has just completed.
         app.view.cards.push(card(index as u64 + 3));
         for _ in 0..index {
-            app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+            app.key(key_press(KeyCode::Down));
         }
         // The queue head owns the arrows of an empty draft, so they raise the action shown at that
         // position instead of posting it: the raise is visible on the card, and
@@ -6257,7 +5932,7 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
             matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)),
             "a raise sent a request the user had not confirmed"
         );
-        assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+        assert!(app.key(key_press(KeyCode::Enter)));
         assert_eq!(
             requests.recv_timeout(Duration::from_secs(120)).unwrap(),
             json!({
@@ -6325,7 +6000,7 @@ fn configuration_load_and_save_use_live_daemon_requests() {
         .find(|f| f.path == ["policy", "local_commits"])
         .unwrap();
     parallel.input = InputBuffer::with_text("false");
-    app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    app.key(key_ctrl('s'));
     assert_eq!(
         requests.recv_timeout(Duration::from_secs(120)).unwrap()["op"],
         "get_config"
@@ -6350,56 +6025,12 @@ fn configuration_load_and_save_use_live_daemon_requests() {
 mod config_editor_acceptance {
     use super::*;
     use antislop::{config::Config, lean::tui::config::ConfigEditor};
-    use std::{
-        collections::BTreeSet,
-        path::Path,
-        process::{Command, Stdio},
-        time::Instant,
-    };
+    use std::{collections::BTreeSet, path::Path, process::Command, time::Instant};
 
     const SOURCE: &str = include_str!("fixtures/every-route.toml");
 
-    struct Daemon {
-        child: common::ChildGuard,
-        client: Client,
-    }
-    impl Daemon {
-        fn start(project: &Path, config: &Path, state: &Path, registry: &Path) -> Self {
-            test_socket(state);
-            antislop::lean::daemon::private_directory(state).unwrap();
-            let child = Command::new(env!("CARGO_BIN_EXE_antislop"))
-                .args(["__core"])
-                .arg(project)
-                .arg(config)
-                .arg(state)
-                .env("ANTISLOP_CONFIG_DIR", registry)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::inherit())
-                .spawn()
-                .map(common::ChildGuard::new)
-                .unwrap();
-            let daemon = Self {
-                child,
-                client: Client::at(state),
-            };
-            wait(|| {
-                daemon
-                    .client
-                    .call(&Request::Control(
-                        antislop::lean::daemon::ControlRequest::Identity,
-                    ))
-                    .is_ok()
-            });
-            daemon
-        }
-    }
-    impl Drop for Daemon {
-        fn drop(&mut self) {
-            common::stop_daemon(&self.client);
-            self.child.stop();
-        }
-    }
+    use common::Daemon;
+
     fn wait(mut done: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(120);
         while !done() {
@@ -6417,26 +6048,26 @@ mod config_editor_acceptance {
                 if editor.fields[index].input.text == text {
                     return;
                 }
-                editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                editor.key(key_press(KeyCode::Enter));
             }
             panic!(
                 "could not cycle {} to {text}",
                 editor.fields[index].path.join(".")
             );
         }
-        editor.key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Home));
         while !editor.fields[index].input.is_empty() {
-            editor.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+            editor.key(key_press(KeyCode::Delete));
         }
         for ch in text.chars() {
-            editor.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+            editor.key(key_press(KeyCode::Char(ch)));
         }
         assert_eq!(editor.fields[index].input.text, text);
     }
 
     fn edit_fallback(editor: &mut ConfigEditor, index: usize, wanted: &[String]) {
         let press = |editor: &mut ConfigEditor, code| {
-            editor.key(KeyEvent::new(code, KeyModifiers::NONE));
+            editor.key(key_press(code));
         };
         editor.selected = index;
         let owner = editor.fields[index].path[1].clone();
@@ -6658,7 +6289,7 @@ mod config_editor_acceptance {
                 (&local, &global)
             };
             let state = dir.path().join("project/.antislop");
-            let daemon = Daemon::start(&project, target, &state, &registry);
+            let daemon = Daemon::start(&project, target, &state, Some(&registry));
             let (mut app, updates) = App::test_app_with_client(daemon.client.clone());
             app.run_workflow(antislop::lean::tui::Command::Config);
             pump(&mut app, &updates);
@@ -6710,7 +6341,7 @@ mod config_editor_acceptance {
                 }
                 expected_values.push((path, new));
             }
-            app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+            app.key(key_ctrl('s'));
             pump(&mut app, &updates);
             assert_eq!(
                 app.config_editor.as_ref().unwrap().status,
@@ -6750,7 +6381,7 @@ mod config_editor_acceptance {
                     edit(editor, index, "", false);
                 }
             }
-            app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+            app.key(key_ctrl('s'));
             pump(&mut app, &updates);
             assert_eq!(
                 app.config_editor.as_ref().unwrap().status,
@@ -6776,7 +6407,7 @@ mod config_editor_acceptance {
                 .iter()
                 .position(|f| f.path[0] == "profiles")
                 .unwrap();
-            app.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+            app.key(key_ctrl('n'));
             let name = app
                 .config_editor
                 .as_ref()
@@ -6786,11 +6417,11 @@ mod config_editor_acceptance {
                 .unwrap()
                 .path[1]
                 .clone();
-            app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+            app.key(key_ctrl('s'));
             pump(&mut app, &updates);
             assert!(Config::load(target).unwrap().profiles.contains_key(&name));
-            app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
-            app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+            app.key(key_ctrl('d'));
+            app.key(key_ctrl('s'));
             pump(&mut app, &updates);
             assert!(!Config::load(target).unwrap().profiles.contains_key(&name));
             assert_eq!(std::fs::read_to_string(untouched).unwrap(), source);
@@ -6878,7 +6509,7 @@ mod config_editor_acceptance {
         let path = project.join("antislop.toml");
         std::fs::write(&path, SOURCE).unwrap();
         let state = dir.path().join("project/.antislop");
-        let daemon = Daemon::start(&project, &path, &state, &dir.path().join("registry"));
+        let daemon = Daemon::start(&project, &path, &state, Some(&dir.path().join("registry")));
         let (mut app, updates) = App::test_app_with_client(daemon.client.clone());
         app.run_workflow(antislop::lean::tui::Command::Config);
         pump(&mut app, &updates);
@@ -6891,7 +6522,7 @@ mod config_editor_acceptance {
             .position(|f| f.path == ["policy", "local_commits"])
             .unwrap();
         edit(app.config_editor.as_mut().unwrap(), index, "false", false);
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Esc));
         let external = SOURCE.replace("local_commits = true", "local_commits = false");
         std::fs::write(&path, &external).unwrap();
         app.run_workflow(antislop::lean::tui::Command::Config);
@@ -6901,9 +6532,9 @@ mod config_editor_acceptance {
             app.config_editor.as_ref().unwrap().fields[index].input.text,
             "false"
         );
-        app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        app.key(key_ctrl('s'));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), external);
-        app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+        app.key(key_ctrl('r'));
         pump(&mut app, &updates);
         assert_eq!(
             app.config_editor.as_ref().unwrap().fields[index].input.text,
@@ -6916,7 +6547,7 @@ mod config_editor_acceptance {
             "local_commits = false # external update",
         );
         std::fs::write(&path, &newer).unwrap();
-        app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        app.key(key_ctrl('s'));
         pump(&mut app, &updates);
         assert!(
             app.config_editor
@@ -6932,7 +6563,7 @@ mod config_editor_acceptance {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
         // A failed reload must retain the draft too.
         std::fs::write(&path, "broken = [").unwrap();
-        app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+        app.key(key_ctrl('r'));
         pump(&mut app, &updates);
         assert_eq!(
             app.config_editor.as_ref().unwrap().fields[index].input.text,
@@ -6983,7 +6614,7 @@ mod config_editor_acceptance {
             "false"
         );
         editor.fields.retain(|f| f.path[0] != "providers");
-        editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        editor.key(key_ctrl('n'));
         assert!(editor.status.starts_with("Add providers: agy"));
     }
 
@@ -7049,7 +6680,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         }
         std::fs::write(&path, initial.source().unwrap()).unwrap();
         let state = dir.path().join("project/.antislop");
-        let daemon = Daemon::start(&project, &path, &state, &dir.path().join("registry"));
+        let daemon = Daemon::start(&project, &path, &state, Some(&dir.path().join("registry")));
         let conversation = daemon
             .client
             .call(&Request::Control(
@@ -7103,7 +6734,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
             .position(|f| f.path == ["profiles", "agent", "effort"])
             .unwrap();
         edit(editor, index, "low", true);
-        app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        app.key(key_ctrl('s'));
         pump(&mut app, &updates);
         assert_eq!(
             app.config_editor.as_ref().unwrap().status,
@@ -7225,7 +6856,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         let before = editor.inputs();
         let base = editor.base_source.clone();
 
-        app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        app.key(key_ctrl('s'));
         assert!(
             request_rx.recv_timeout(Duration::from_millis(300)).is_err(),
             "invalid Ctrl+S must not issue GetConfig or SetConfig"
@@ -7243,7 +6874,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         edit(editor, boolean, "true", false);
         edit(editor, args, "[\"--repaired\"]", false);
         edit(editor, route, "agent", false);
-        app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        app.key(key_ctrl('s'));
         assert_eq!(
             request_rx.recv_timeout(Duration::from_secs(120)).unwrap()["op"],
             "get_config"
@@ -7274,14 +6905,14 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         let before = editor.inputs();
         let base = editor.base_source.clone();
         app.config_editor = Some(editor);
-        app.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        app.key(key_ctrl('n'));
         assert_eq!(
             app.config_editor.as_ref().unwrap().status,
             "Cannot add a profile: no provider is configured."
         );
         assert_eq!(app.config_editor.as_ref().unwrap().inputs(), before);
         assert_eq!(app.config_editor.as_ref().unwrap().base_source, base);
-        app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        app.key(key_ctrl('s'));
         assert!(
             updates.try_recv().is_err(),
             "the guarded draft must not write"
@@ -7304,14 +6935,14 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         let before = editor.inputs();
         let base = editor.base_source.clone();
         app.config_editor = Some(editor);
-        app.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        app.key(key_ctrl('n'));
         assert_eq!(
             app.config_editor.as_ref().unwrap().status,
             "Cannot add a route: no profile is configured."
         );
         assert_eq!(app.config_editor.as_ref().unwrap().inputs(), before);
         assert_eq!(app.config_editor.as_ref().unwrap().base_source, base);
-        app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        app.key(key_ctrl('s'));
         assert!(
             updates.try_recv().is_err(),
             "the guarded draft must not write"
@@ -7335,15 +6966,15 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
                 .iter()
                 .position(|field| field.path[0] == "providers")
                 .unwrap();
-            editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+            editor.key(key_ctrl('d'));
         }
-        editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        editor.key(key_ctrl('n'));
         assert!(
             editor.status.starts_with("Add providers:"),
             "{}",
             editor.status
         );
-        editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Enter));
         assert!(
             editor
                 .fields
@@ -7364,9 +6995,9 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
                 .iter()
                 .position(|field| field.path[0] == "profiles")
                 .unwrap();
-            editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+            editor.key(key_ctrl('d'));
         }
-        editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        editor.key(key_ctrl('n'));
         assert!(
             editor
                 .fields
@@ -7389,15 +7020,15 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
                 .iter()
                 .position(|field| field.path[0] == "routing")
                 .unwrap();
-            editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+            editor.key(key_ctrl('d'));
         }
-        editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        editor.key(key_ctrl('n'));
         assert!(
             editor.status.starts_with("Add routing:"),
             "{}",
             editor.status
         );
-        editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Enter));
         assert!(
             editor
                 .fields
@@ -7406,24 +7037,29 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         );
     }
 
-    #[test]
-    fn escape_while_pending_preserves_draft_through_reload_reply() {
-        let dir = test_tempdir();
-        let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
-        let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
+    fn dirty_editor(path: String) -> ConfigEditor {
+        let mut editor = ConfigEditor::new(SOURCE, path).unwrap();
         let index = editor
             .fields
             .iter()
             .position(|field| field.path == ["policy", "local_commits"])
             .unwrap();
         edit(&mut editor, index, "false", false);
+        editor
+    }
+
+    #[test]
+    fn escape_while_pending_preserves_draft_through_reload_reply() {
+        let dir = test_tempdir();
+        let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
+        let mut editor = dirty_editor("antislop.toml".into());
         editor.pending = true;
         editor.reload_requested = true;
         let before = editor.inputs();
         let base = editor.base_source.clone();
         app.config_editor = Some(editor);
 
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Esc));
         assert!(!app.config_editor.as_ref().unwrap().visible);
         let fresh_source = SOURCE.to_owned();
         let project = app.client.state_dir().to_string_lossy().into_owned();
@@ -7449,13 +7085,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
     fn malformed_save_reply_preserves_dirty_draft_and_raw_error() {
         let dir = test_tempdir();
         let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
-        let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
-        let index = editor
-            .fields
-            .iter()
-            .position(|field| field.path == ["policy", "local_commits"])
-            .unwrap();
-        edit(&mut editor, index, "false", false);
+        let mut editor = dirty_editor("antislop.toml".into());
         editor.pending = true;
         let before = editor.inputs();
         let base = editor.base_source.clone();
@@ -7509,13 +7139,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         ] {
             let dir = test_tempdir();
             let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
-            let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
-            let index = editor
-                .fields
-                .iter()
-                .position(|field| field.path == ["policy", "local_commits"])
-                .unwrap();
-            edit(&mut editor, index, "false", false);
+            let mut editor = dirty_editor("antislop.toml".into());
             let saved = editor.source().unwrap();
             let before = editor.inputs();
             let base = editor.base_source.clone();
@@ -7569,13 +7193,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         for (mismatched, warnings) in [(true, json!([])), (false, json!("not-an-array"))] {
             let dir = test_tempdir();
             let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
-            let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
-            let index = editor
-                .fields
-                .iter()
-                .position(|field| field.path == ["policy", "local_commits"])
-                .unwrap();
-            edit(&mut editor, index, "false", false);
+            let mut editor = dirty_editor("antislop.toml".into());
             let saved = editor.source().unwrap();
             let before = editor.inputs();
             let base = editor.base_source.clone();
@@ -7617,13 +7235,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
     fn failed_get_config_reply_preserves_draft_and_raw_error() {
         let dir = test_tempdir();
         let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
-        let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
-        let index = editor
-            .fields
-            .iter()
-            .position(|field| field.path == ["policy", "local_commits"])
-            .unwrap();
-        edit(&mut editor, index, "false", false);
+        let editor = dirty_editor("antislop.toml".into());
         let before = editor.inputs();
         let base = editor.base_source.clone();
         app.config_editor = Some(editor);
@@ -7658,13 +7270,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         ] {
             let dir = test_tempdir();
             let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
-            let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
-            let index = editor
-                .fields
-                .iter()
-                .position(|field| field.path == ["policy", "local_commits"])
-                .unwrap();
-            edit(&mut editor, index, "false", false);
+            let mut editor = dirty_editor("antislop.toml".into());
             editor.pending = true;
             editor.reload_requested = true;
             let before = editor.inputs();
@@ -7707,7 +7313,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
                 .iter()
                 .position(|field| field.path.first().map(String::as_str) == Some("providers"))
                 .unwrap();
-            editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+            editor.key(key_ctrl('d'));
         }
         assert!(editor.source().is_none());
         editor.pending = true;
@@ -7720,7 +7326,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         });
         let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
-        let text: String = crate::common::tui::terminal_text(&terminal);
+        let text: String = terminal_text(&terminal);
         assert!(text.contains("reload exploded"), "{text}");
         assert!(text.contains("providers is empty"), "{text}");
     }
@@ -7753,17 +7359,11 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
             .unwrap();
         });
         let (mut app, updates) = App::test_app_with_client(Client::at(&state));
-        let mut editor = ConfigEditor::new(SOURCE, path).unwrap();
-        let index = editor
-            .fields
-            .iter()
-            .position(|field| field.path == ["policy", "local_commits"])
-            .unwrap();
-        edit(&mut editor, index, "false", false);
+        let editor = dirty_editor(path);
         let before = editor.inputs();
         let base = editor.base_source.clone();
         app.config_editor = Some(editor);
-        app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        app.key(key_ctrl('s'));
         app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
         server.join().unwrap();
         let editor = app.config_editor.as_ref().unwrap();
@@ -7864,10 +7464,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
 mod text_selection_acceptance {
     use super::*;
     use antislop::lean::tui::{
-        PlanView,
-        clipboard::clipboard_sequence,
-        selection::TextSelection,
-        view::{Entry, TaskRow},
+        PlanView, clipboard::clipboard_sequence, selection::TextSelection, view::Entry,
     };
     use crossterm::event::{MouseButton, MouseEventKind};
 
@@ -7882,7 +7479,7 @@ mod text_selection_acceptance {
         };
         let mut buffer = render();
         selection.draw_scrolled(&mut buffer, Some(area), "details:0".into(), 0);
-        let mouse = |kind, column| crate::common::tui::mouse_event(kind, column, 3);
+        let mouse = |kind, column| mouse_event(kind, column, 3);
         selection.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 2));
         selection.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 5));
         selection.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 5));
@@ -7916,13 +7513,11 @@ mod text_selection_acceptance {
                     });
                 }
                 1 => {
-                    app.view.tasks.push(TaskRow {
-                        id: "t1".into(),
-                        title: "Selection in the session card".into(),
-                        ..Default::default()
-                    });
+                    app.view
+                        .tasks
+                        .push(graph_task("t1", "Selection in the session card", "", &[]));
                     app.open_details("worker:t1".into());
-                    app.key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
+                    app.key(key_press(KeyCode::Char('3')));
                     let details = app.details.as_mut().unwrap();
                     details.task = Some(json!({"report": "sample café 👩‍👩‍👧‍👦"}));
                     details.switch_tab(antislop::lean::tui::details::CONVERSATION);
@@ -7947,7 +7542,7 @@ mod text_selection_acceptance {
             let (x, y) = hit.unwrap_or_else(|| {
                 panic!("selection text must be visible in mode {mode}: {buffer:?}")
             });
-            let mouse = |kind| crate::common::tui::mouse_event(kind, x + 2, y);
+            let mouse = |kind| mouse_event(kind, x + 2, y);
             app.mouse(mouse(MouseEventKind::Down(MouseButton::Left)));
             app.mouse(mouse(MouseEventKind::Up(MouseButton::Left)));
             app.mouse(mouse(MouseEventKind::Down(MouseButton::Left)));
@@ -8011,7 +7606,7 @@ mod text_selection_acceptance {
             buffer
         };
         selection.draw_scrolled(&mut render("one", "café"), Some(area), "chat".into(), 10);
-        let mouse = |kind, column| crate::common::tui::mouse_event(kind, column, 1);
+        let mouse = |kind, column| mouse_event(kind, column, 1);
         selection.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 0));
         selection.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 3));
         selection.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 3));
@@ -8320,7 +7915,7 @@ fn selection_at_minimum_terminal_with_real_ascii_and_no_color_environment() {
     for _ in 0..2 {
         let mut buffer = render();
         selection.draw_scrolled(&mut buffer, Some(area), "wrapped".into(), 0);
-        let mouse = |kind, column, row| crate::common::tui::mouse_event(kind, column, row);
+        let mouse = |kind, column, row| mouse_event(kind, column, row);
         selection.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 11, 0));
         selection.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 3, 1));
         selection.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 3, 1));
@@ -8394,10 +7989,10 @@ fn vim_details_navigation_isolated_from_search_and_other_commands() {
     let mut app = App::test_app();
     app.details = Some(Details::new("worker:t1".into()));
     app.details.as_mut().unwrap().scroll = 50;
-    app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('g')));
     assert_eq!(app.details.as_ref().unwrap().scroll, 50);
-    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('x')));
+    app.key(key_press(KeyCode::Char('g')));
     assert_eq!(
         app.details.as_ref().unwrap().scroll,
         50,
@@ -8408,28 +8003,28 @@ fn vim_details_navigation_isolated_from_search_and_other_commands() {
         .as_mut()
         .unwrap()
         .switch_tab(antislop::lean::tui::details::CONVERSATION);
-    app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('/')));
     for c in ['g', 'g', 'G'] {
-        app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char(c)));
     }
     assert_eq!(app.details.as_ref().unwrap().query, "ggG");
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
+    app.key(key_press(KeyCode::Char('g')));
     assert!(app.details.as_ref().unwrap().scroll == 0);
     app.details.as_mut().unwrap().scroll = 50;
-    app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Right));
     app.details.as_mut().unwrap().scroll = 20;
-    app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('g')));
     assert_eq!(
         app.details.as_ref().unwrap().scroll,
         20,
         "tab change clears the prefix"
     );
-    app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('g')));
     assert_eq!(app.details.as_ref().unwrap().scroll, 0);
-    app.key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('G')));
     assert_eq!(app.details.as_ref().unwrap().scroll, usize::MAX);
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)); // no overflow before redraw
+    app.key(key_press(KeyCode::Down)); // no overflow before redraw
 }
 
 #[test]
@@ -8459,9 +8054,9 @@ fn configuration_provider_and_route_structural_edits_round_trip() {
             .iter()
             .position(|f| f.path[0] == section)
             .unwrap();
-        editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        editor.key(key_ctrl('n'));
         assert!(editor.status.contains(name));
-        editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Enter));
         assert_eq!(editor.fields[editor.selected].path[1], name);
         let saved = editor.source().unwrap();
         let config = antislop::config::Config::from_toml(&saved).unwrap();
@@ -8481,7 +8076,7 @@ fn configuration_provider_and_route_structural_edits_round_trip() {
             .iter()
             .position(|f| f.path[0] == section && f.path[1] == name)
             .unwrap();
-        loaded.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        loaded.key(key_ctrl('d'));
         let saved = loaded.source().unwrap();
         let loaded = ConfigEditor::new(&saved, "antislop.toml".into()).unwrap();
         assert!(
@@ -8553,9 +8148,9 @@ fn configuration_sparse_routes_and_empty_providers_can_be_restored() {
         .iter()
         .position(|f| f.path[0] == "routing")
         .unwrap();
-    editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+    editor.key(key_ctrl('n'));
     assert!(editor.status.contains("orchestration"));
-    editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Enter));
     let restored = antislop::config::Config::from_toml(&editor.source().unwrap()).unwrap();
     let route = &restored.routing[&antislop::config::WorkKind::Orchestration];
     assert_eq!(route.executor, None, "the orchestrator's profile says it");
@@ -8565,9 +8160,9 @@ fn configuration_sparse_routes_and_empty_providers_can_be_restored() {
     );
     editor.fields.retain(|f| f.path[0] != "providers");
     editor.selected = 0;
-    editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+    editor.key(key_ctrl('n'));
     assert!(editor.status.contains("providers"));
-    editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Enter));
     assert!(editor.fields.iter().any(|f| f.path[0] == "providers"));
 }
 
@@ -8598,16 +8193,16 @@ fn configuration_kind_picker_includes_every_missing_kind() {
             .iter()
             .position(|f| f.path[0] == "providers")
             .unwrap();
-        editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        editor.key(key_ctrl('n'));
         for _ in 0..index {
-            editor.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+            editor.key(key_press(KeyCode::Tab));
         }
         assert!(
             editor
                 .status
                 .starts_with(&format!("Add providers: {name}  "))
         );
-        editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Enter));
         let config = Config::from_toml(&editor.source().unwrap()).unwrap();
         let kind: ProviderKind = serde_json::from_value(json!(name)).unwrap();
         let provider = &config.providers[&kind];
@@ -8638,7 +8233,7 @@ fn configuration_kind_picker_includes_every_missing_kind() {
         .iter()
         .position(|f| f.path[0] == "routing")
         .unwrap();
-    editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+    editor.key(key_ctrl('n'));
     let initial_status = editor.status.clone();
     let mut offered = BTreeSet::new();
     for _ in 0..expected.len() {
@@ -8650,14 +8245,14 @@ fn configuration_kind_picker_includes_every_missing_kind() {
             .next()
             .unwrap();
         assert!(offered.insert(name.to_owned()), "duplicate route: {name}");
-        editor.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        editor.key(key_press(KeyCode::Tab));
     }
     assert_eq!(offered, expected);
     assert_eq!(
         editor.status, initial_status,
         "cycle must contain exactly all kinds"
     );
-    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(key_press(KeyCode::Esc));
     assert!(
         !editor.is_dirty(),
         "browsing and cancelling must preserve the draft"
@@ -8666,7 +8261,6 @@ fn configuration_kind_picker_includes_every_missing_kind() {
 
 #[test]
 fn inspector_round_navigation_and_role_drafts_survive_reopening() {
-    use antislop::lean::tui::view::TaskRow;
     let mut app = App::test_app();
     app.view.plan = Some("plan".into());
     let uuid = uuid::Uuid::new_v4().to_string();
@@ -8683,11 +8277,11 @@ fn inspector_round_navigation_and_role_drafts_survive_reopening() {
         details.available_rounds = vec![1, 2];
         details.task = Some(json!({"round":2,"id":uuid}));
     }
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     app.paste("worker 👩‍💻e\u{301}");
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('W'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
+    app.key(key_press(KeyCode::Char('W')));
+    app.key(key_press(KeyCode::Char('i')));
     app.paste("reviewer draft");
     app.details.as_mut().unwrap().available_rounds = vec![1, 2];
     app.details.as_mut().unwrap().task = Some(json!({"round":2,"id":uuid}));
@@ -8705,11 +8299,11 @@ fn inspector_round_navigation_and_role_drafts_survive_reopening() {
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE));
     assert_eq!(app.details.as_ref().unwrap().selected_round, Some(1));
-    app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Tab));
     assert_eq!(app.details.as_ref().unwrap().selected_round, Some(1));
     app.key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE));
     assert_eq!(app.details.as_ref().unwrap().selected_round, Some(1));
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     app.open_details("worker:t1".into());
     let details = app.details.as_ref().unwrap();
     assert_eq!(details.selected_round, None);
@@ -9168,8 +8762,8 @@ fn domain_cockpit_flow_editor_linking_and_direct_execution_round_trip() {
     // 1. The user can choose the agents before the orchestrator suggested any.
     assert_eq!(app.view.agents_label(), "agents 7/8");
     app.run_workflow(Command::ChooseAgents);
-    app.key(KeyEvent::new(KeyCode::Char('0'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('0')));
+    app.key(key_press(KeyCode::Enter));
     let req1 = requests.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req1["op"], "choose_agents");
     assert_eq!(req1["agents"], json!([]));
@@ -9181,8 +8775,8 @@ fn domain_cockpit_flow_editor_linking_and_direct_execution_round_trip() {
     app.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
     assert_eq!(app.graph_link_source.as_deref(), Some("t1"));
     app.selected = "worker:t2".into();
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
+    app.key(key_press(KeyCode::Char('y')));
     assert!(app.graph_link_source.is_none());
 
     let req2 = requests.recv_timeout(Duration::from_secs(120)).unwrap();
@@ -9920,7 +9514,7 @@ fn attention_jump_cross_daemon_same_id_round_trip_and_submit() {
 
     let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    let rendered: String = crate::common::tui::terminal_text(&terminal);
+    let rendered: String = terminal_text(&terminal);
     assert!(
         rendered.contains("Daemon B later approval"),
         "must render B's selected later decision:\n{rendered}"
@@ -9928,7 +9522,7 @@ fn attention_jump_cross_daemon_same_id_round_trip_and_submit() {
     assert!(rendered.contains("2 of 2"));
 
     // Confirm with Enter -> submits ONLY req-b2 through B's client.
-    assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    assert!(app.key(key_press(KeyCode::Enter)));
     let rpc_b = rpc_b_rx
         .recv_timeout(Duration::from_secs(5))
         .expect("B client must receive answer_approval");
@@ -10300,7 +9894,7 @@ fn attention_jump_session_stop_and_task_stop_show_raw_reasons_without_fallback()
 
     let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    let rendered: String = crate::common::tui::terminal_text(&terminal);
+    let rendered: String = terminal_text(&terminal);
     assert!(
         rendered.contains("raw socket EOF from provider"),
         "session stop must present actual raw reason even with no tasks:\n{rendered}"
@@ -10310,7 +9904,6 @@ fn attention_jump_session_stop_and_task_stop_show_raw_reasons_without_fallback()
 #[test]
 fn attention_ui_f9_and_click_jump_to_background_decision_and_stopped_work() {
     use antislop::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
-    use crossterm::event;
 
     let state = test_tempdir();
     let proj = test_tempdir();
@@ -10425,7 +10018,7 @@ fn attention_ui_f9_and_click_jump_to_background_decision_and_stopped_work() {
     app.conversation = "active-conv".into();
 
     // Put user in Composer with an unsent draft.
-    app.key(event::KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     app.paste("unsent composer draft 👩‍💻");
 
     let decision_key = AttentionKey {
@@ -10451,29 +10044,29 @@ fn attention_ui_f9_and_click_jump_to_background_decision_and_stopped_work() {
     let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
     let render = |app: &mut App, terminal: &mut Terminal<TestBackend>| -> String {
         terminal.draw(|frame| app.draw(frame)).unwrap();
-        crate::common::tui::terminal_text(terminal)
+        terminal_text(terminal)
     };
     let screen = render(&mut app, &mut terminal);
     assert!(screen.contains("[F9 Attention: 2]"), "{screen}");
     assert_eq!(app.conversation, "active-conv");
 
     // F9 opens modal; Esc restores exact composer focus, preserves draft, and leaves items unresolved.
-    app.key(event::KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::F(9)));
     let modal = render(&mut app, &mut terminal);
     assert!(modal.contains("Approve billing rollout"), "{modal}");
     assert!(modal.contains("Need signoff for invoice worker"), "{modal}");
-    app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
     assert_eq!(app.conversation, "active-conv");
     assert_eq!(app.attention_queue().count(), 2);
-    app.key(event::KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('!')));
     assert_eq!(app.input.text, "unsent composer draft 👩‍💻!");
 
     // Reopen via F9, select second item (stopped session) with Down, press Enter to jump.
-    app.key(event::KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE));
-    app.key(event::KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::F(9)));
+    app.key(key_press(KeyCode::Down));
     let modal = render(&mut app, &mut terminal);
     assert!(modal.contains("raw provider HTTP 503 upstream"), "{modal}");
-    app.key(event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline && app.has_pending_attention_landing() {
         if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
@@ -10489,8 +10082,8 @@ fn attention_ui_f9_and_click_jump_to_background_decision_and_stopped_work() {
     );
 
     // Dismiss the landed recovery modal, then reopen Attention via F9 and click the first row (background decision).
-    app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    app.key(event::KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Esc));
+    app.key(key_press(KeyCode::F(9)));
     let _ = render(&mut app, &mut terminal);
     // Row 0 of the list sits inside the centered panel; find the row containing "Approve billing rollout".
     let buffer = terminal.backend().buffer();
@@ -10502,7 +10095,7 @@ fn attention_ui_f9_and_click_jump_to_background_decision_and_stopped_work() {
                 .contains("Approve billing rollout")
         })
         .expect("background decision row must be rendered");
-    app.mouse(crate::common::tui::left_press(30, row));
+    app.mouse(left_press(30, row));
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline && app.has_pending_attention_landing() {
         if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
@@ -10529,7 +10122,7 @@ fn parked_turns_keep_their_row_until_they_wake() {
     use antislop::lean::tui::{
         graph::{Health, health},
         taskinfo::{reviewer_activity, worker_activity},
-        view::{TaskRow, View},
+        view::View,
     };
     use jiff::{Timestamp, tz::TimeZone};
     let event = |seq: u64, kind: &str, payload: Value| json!({"seq":seq,"turn_id":"turn","kind":kind,"payload":payload,"created_ms":1_000 + seq});
@@ -10544,12 +10137,7 @@ fn parked_turns_keep_their_row_until_they_wake() {
         (None, "parked — reset time unknown — polling".to_owned()),
     ] {
         let mut view = View::default();
-        view.tasks = vec![TaskRow {
-            id: "t1".into(),
-            title: "First task".into(),
-            status: "working".into(),
-            ..TaskRow::default()
-        }];
+        view.tasks = vec![graph_task("t1", "First task", "working", &[])];
         let payload = json!({"role":"worker:t1","reset_at_ms":reset_at_ms});
         view.apply(&event(
             1,

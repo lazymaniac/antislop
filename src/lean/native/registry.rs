@@ -468,12 +468,11 @@ fn recorded_turn(
 fn recorded_round(core: &Core, conversation: &str, role: &str, round: u32) -> Result<String> {
     core.store
         .db()
-        .query_row(
+        .query_value(
             "SELECT t.id FROM turns t JOIN turn_scopes s ON s.turn_id=t.id
          WHERE t.conversation_id=?1 AND t.role=?2 AND s.round=?3 AND t.session_id IS NOT NULL
          ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",
             rusqlite::params![conversation, role, round],
-            |row| row.get(0),
         )
         .optional()?
         .ok_or_else(|| invalid("no session was recorded for that round"))
@@ -558,11 +557,10 @@ fn review_execution(
     let recorded: Option<String> = core
         .store
         .db()
-        .query_row(
+        .query_value(
             "SELECT json_extract(payload,'$.execution_signature') FROM events
          WHERE turn_id=?1 AND kind='turn_started' ORDER BY seq DESC LIMIT 1",
             [turn],
-            |row| row.get(0),
         )
         .optional()?
         .flatten();

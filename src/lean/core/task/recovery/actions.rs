@@ -2,7 +2,6 @@ use super::*;
 
 pub(super) fn keep_branch(core: &Core, work: &mut RecoveryWork) -> Result<()> {
     let branch = worktree_branch(&core.state, &work.task)?;
-    work.preserved_branch = Some(branch.clone());
     let notice = format!("change preserved on branch {branch}; working tree untouched");
     work.task.status = status::NEEDS_USER.into();
     land(
@@ -14,48 +13,52 @@ pub(super) fn keep_branch(core: &Core, work: &mut RecoveryWork) -> Result<()> {
         Some(&branch),
         &[],
     );
-    note(&mut work.task, notice.clone());
-    persist_simple(
-        core,
-        work,
-        &notice,
-        tasks::action::KEEP_ON_BRANCH,
-        Some(&branch),
-    )
-}
-
-pub(super) fn retry(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
-    if !core.activity.plan_running(&work.req.conversation) {
-        core.preflight_plan_start(&work.req.conversation, &work.req.plan)?;
-    }
-    queue_guidance(core, work)?;
-    work.task.status = status::QUEUED.into();
-    work.task.verdict = None;
-    let notice = "retrying task with guidance".to_string();
-    work.task.feedback = None;
+    note(&mut work.task, &notice);
     core.publish_task(&work.req.conversation, &work.task, None)?;
-    core.store.settle_task_interruptions(&work.task.id)?;
-    retry_event(core, work)?;
-    core.maybe_continue_plan(&work.req.conversation, &work.req.plan)?;
-    work.notice = Some(notice);
+    let mut payload = events::action_payload(work, tasks::action::KEEP_ON_BRANCH);
+    payload["detail"] = json!(tasks::bound(&notice, tasks::DETAIL_LIMIT));
+    payload["branch"] = json!(branch);
+    events::append(core, work, &payload)?;
+    work.preserved_branch = Some(branch);
+    work.notice = notice;
     Ok(())
 }
 
-pub(super) fn restart(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
+pub(super) fn requeue(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
     if !core.activity.plan_running(&work.req.conversation) {
         core.preflight_plan_start(&work.req.conversation, &work.req.plan)?;
     }
-    core.store.forget_task_sessions(&work.task.id)?;
+    let restart = work.req.action == RecoveryAction::RestartAgent;
+    let (action, notice) = if restart {
+        core.store.forget_task_sessions(&work.task.id)?;
+        (
+            tasks::action::RESTART_AGENT,
+            "restarting the task's agent in a fresh session",
+        )
+    } else {
+        (
+            tasks::action::RETRY_WITH_GUIDANCE,
+            "retrying task with guidance",
+        )
+    };
     queue_guidance(core, work)?;
     work.task.status = status::QUEUED.into();
     work.task.verdict = None;
     work.task.feedback = None;
-    let notice = "restarting the task's agent in a fresh session".to_string();
     core.publish_task(&work.req.conversation, &work.task, None)?;
     core.store.settle_task_interruptions(&work.task.id)?;
-    restart_event(core, work)?;
+    let mut payload = events::action_payload(work, action);
+    if !restart {
+        payload["message"] = json!(
+            work.req
+                .message
+                .as_deref()
+                .map(|m| tasks::bound(m, tasks::DETAIL_LIMIT))
+        );
+    }
+    events::append(core, work, &payload)?;
     core.maybe_continue_plan(&work.req.conversation, &work.req.plan)?;
-    work.notice = Some(notice);
+    work.notice = notice.into();
     Ok(())
 }
 
@@ -63,10 +66,10 @@ pub(super) fn cancel(core: &Core, work: &mut RecoveryWork) -> Result<()> {
     work.task.status = status::CANCELLED.into();
     work.task.verdict = None;
     let notice = "task cancelled; its outstanding requirements remain unsatisfied".to_string();
-    note(&mut work.task, notice.clone());
+    note(&mut work.task, &notice);
     core.publish_task(&work.req.conversation, &work.task, Some(&notice))?;
     core.store.settle_task_interruptions(&work.task.id)?;
-    work.notice = Some(notice);
+    work.notice = notice;
     Ok(())
 }
 
@@ -89,50 +92,4 @@ fn queue_guidance(core: &Core, work: &RecoveryWork) -> Result<()> {
     core.store
         .add_mail(&work.req.conversation, &role, &mail)
         .map(|_| ())
-}
-
-fn persist_simple(
-    core: &Core,
-    work: &mut RecoveryWork,
-    notice: &str,
-    action: &str,
-    branch: Option<&str>,
-) -> Result<()> {
-    core.publish_task(&work.req.conversation, &work.task, None)?;
-    let payload = recovery_payload(work, action, notice, branch);
-    events::append(core, work, &payload)?;
-    work.notice = Some(notice.into());
-    Ok(())
-}
-
-fn recovery_payload(
-    work: &RecoveryWork,
-    action: &str,
-    notice: &str,
-    branch: Option<&str>,
-) -> serde_json::Value {
-    let mut payload = json!({ "actor": work.actor, "task": work.task.id,
-        "action": action, "status": work.task.status,
-        "detail": tasks::bound(notice, tasks::DETAIL_LIMIT) });
-    if let Some(branch) = branch {
-        payload["branch"] = json!(branch);
-    }
-    payload
-}
-
-fn retry_event(core: &Core, work: &RecoveryWork) -> Result<()> {
-    let message = work
-        .req
-        .message
-        .as_deref()
-        .map(|m| tasks::bound(m, tasks::DETAIL_LIMIT));
-    let payload = json!({ "actor": work.actor, "task": work.task.id,
-        "action": tasks::action::RETRY_WITH_GUIDANCE, "status": work.task.status, "message": message });
-    events::append(core, work, &payload)
-}
-
-fn restart_event(core: &Core, work: &RecoveryWork) -> Result<()> {
-    let payload = json!({ "actor": work.actor, "task": work.task.id,
-        "action": tasks::action::RESTART_AGENT, "status": work.task.status });
-    events::append(core, work, &payload)
 }

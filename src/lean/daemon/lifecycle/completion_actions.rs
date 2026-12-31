@@ -35,12 +35,7 @@ fn completion_receipts_survive_a_stop_before_wake_and_concurrent_socket_retries(
     let (temp, runtime, listener) = super::tests::runtime();
     let directory = temp.path();
     let state = directory.join("state");
-    let conversation = runtime
-        .core
-        .store
-        .create_conversation(runtime.project.to_str().unwrap())
-        .unwrap()
-        .id;
+    let conversation = runtime.core.store.test_conversation(&runtime.project).id;
     drop(listener);
     drop(runtime);
     install_orchestrator_fixture(directory);

@@ -2185,19 +2185,11 @@ fn runtime_activation_checks_environment_drains_work_and_confirms_the_successor(
     )
     .unwrap();
     let state = dir.join("state");
-    common::runtime_environment(&project);
     common::assert_test_socket(std::path::Path::new("../state"), &project);
     let executable = std::path::Path::new(env!("CARGO_BIN_EXE_antislop"));
-    antislop::lean::daemon::private_directory(&state).unwrap();
-    let mut daemon = std::process::Command::new(executable)
-        .arg("__core")
-        .arg(&project)
-        .arg(&config)
-        .arg(&state)
+    let mut daemon = common::daemon_command(&project, &config, &state, None)
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .current_dir(&project)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
         .stderr(std::fs::File::create(dir.join("daemon-test.log")).unwrap())
         .spawn()
         .map(common::ChildGuard::new)
@@ -2857,28 +2849,20 @@ def reply(thread, answer):
     }
 
     fn start(&self) -> common::ChildGuard {
-        use antislop::lean::daemon::{Client, ControlRequest, Request};
-        use std::process::{Command, Stdio};
-
         let _ = std::fs::remove_file(self.state.join("stopped"));
         let project = self.root.join("project");
-        let mut command = Command::new(env!("CARGO_BIN_EXE_antislop"));
+        let mut command = common::daemon_command(
+            &project,
+            &self.root.join("antislop.toml"),
+            &self.state,
+            None,
+        );
         command
-            .arg("__core")
-            .arg(&project)
-            .arg(self.root.join("antislop.toml"))
-            .arg(&self.state)
             .current_dir(&project)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let guard = common::ChildGuard::new(command.spawn().unwrap());
-        let client = Client::at(&self.state);
-        common::wait_until("daemon did not become ready", || {
-            client
-                .call(&Request::Control(ControlRequest::Identity))
-                .is_ok()
-        });
+            .stderr(std::process::Stdio::null());
+        let mut guard = common::ChildGuard::new(command.spawn().unwrap());
+        let client = antislop::lean::daemon::Client::at(&self.state);
+        common::wait_for_daemon(&mut guard, &client, None);
         guard
     }
 

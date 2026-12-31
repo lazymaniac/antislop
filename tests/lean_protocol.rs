@@ -82,51 +82,7 @@ fn write_config(dir: &Path, codex: &Path, agy: &Path) -> PathBuf {
     config_path
 }
 
-struct DaemonGuard {
-    child: common::ChildGuard,
-    client: Client,
-    state: PathBuf,
-}
-
-impl DaemonGuard {
-    fn start(project: &Path, config: &Path, state: &Path) -> Self {
-        common::runtime_environment(project);
-        std::fs::create_dir_all(state).unwrap();
-        std::fs::set_permissions(state, std::os::unix::fs::PermissionsExt::from_mode(0o700))
-            .unwrap();
-        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
-            .arg("__core")
-            .arg(project)
-            .arg(config)
-            .arg(state)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::inherit())
-            .spawn()
-            .map(common::ChildGuard::new)
-            .unwrap();
-        let client = Client::at(state);
-        let deadline = Instant::now() + Duration::from_secs(120);
-        while Instant::now() < deadline {
-            if client
-                .call(&Request::Control(
-                    antislop::lean::daemon::ControlRequest::Identity,
-                ))
-                .is_ok()
-            {
-                return Self {
-                    child,
-                    client,
-                    state: state.to_path_buf(),
-                };
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-        panic!("daemon did not start within 10 seconds");
-    }
-
+impl common::Daemon {
     /// Accepts the latest proposed plan once its independent review approved
     /// it; a plan the user did not accept never starts.
     fn accept_active_plan(&self, conversation: &str) -> String {
@@ -198,7 +154,7 @@ impl DaemonGuard {
         client: Option<&str>,
         json_payload: &Value,
     ) -> std::result::Result<Value, String> {
-        let socket_path = antislop::lean::daemon::socket(&self.state);
+        let socket_path = antislop::lean::daemon::socket(self.client.state_dir());
         let mut stream = UnixStream::connect(&socket_path).unwrap();
         let mut bytes =
             serde_json::to_vec(&json!({"protocol":6,"request":json_payload,"client":client}))
@@ -217,15 +173,8 @@ impl DaemonGuard {
     }
 }
 
-impl Drop for DaemonGuard {
-    fn drop(&mut self) {
-        common::stop_daemon(&self.client);
-        self.child.stop();
-    }
-}
-
 /// Keep the test directory alive until the daemon has stopped.
-fn daemon_fixture() -> (common::TestDir, PathBuf, DaemonGuard) {
+fn daemon_fixture() -> (common::TestDir, PathBuf, common::Daemon) {
     let dir = common::tempdir();
     let dir_path = dir.path().canonicalize().unwrap();
     let project = dir_path.join("project");
@@ -236,7 +185,7 @@ fn daemon_fixture() -> (common::TestDir, PathBuf, DaemonGuard) {
     let config = write_config(&dir_path, &codex, &agy);
     let state = dir_path.join("state");
 
-    let daemon = DaemonGuard::start(&project, &config, &state);
+    let daemon = common::Daemon::start(&project, &config, &state, None);
     (dir, project, daemon)
 }
 
@@ -835,7 +784,7 @@ fn test_task_scoped_query_includes_freshness_token() {
     let config = write_config(&dir_path, &codex, &agy);
     let state = dir_path.join("state");
 
-    let daemon = DaemonGuard::start(&project, &config, &state);
+    let daemon = common::Daemon::start(&project, &config, &state, None);
     let started = daemon.call_raw(&json!({"op": "start"})).unwrap();
     let conv_id = started["id"].as_str().unwrap();
     std::fs::write(dir_path.join("hold-plan-review"), "").unwrap();
@@ -1111,7 +1060,7 @@ fn live_config_updates_are_validated_and_preserve_daemon_identity() {
     let agy = fake_agy(project);
     let config = write_config(project, &codex, &agy);
     let state = project.join(".antislop");
-    let daemon = DaemonGuard::start(project, &config, &state);
+    let daemon = common::Daemon::start(project, &config, &state, None);
     let before = daemon.call_raw(&json!({"op": "get_config"})).unwrap();
     assert_eq!(
         before["revision"],
@@ -1211,7 +1160,7 @@ fn chunked_transport_round_trips_sources_larger_than_four_megabytes() {
     std::fs::create_dir(&project).unwrap();
     common::initialize_git_project(&project);
     let config = write_config(dir.path(), &fake_codex(dir.path()), &fake_agy(dir.path()));
-    let daemon = DaemonGuard::start(&project, &config, &dir.path().join("state"));
+    let daemon = common::Daemon::start(&project, &config, &dir.path().join("state"), None);
     let conversation = daemon
         .client
         .call(&Request::Control(
@@ -1252,7 +1201,7 @@ fn history_reference_pages_stream_large_rounds_and_mail_without_hydrating_them()
     let state = dir.path().join("state");
     std::fs::create_dir(&project).unwrap();
     common::initialize_git_project(&project);
-    std::fs::create_dir(&state).unwrap();
+    antislop::lean::daemon::private_directory(&state).unwrap();
     let project = project.canonicalize().unwrap();
     let store = Store::open(&state.join("core.db")).unwrap();
     let conversation = store
@@ -1313,7 +1262,7 @@ fn history_reference_pages_stream_large_rounds_and_mail_without_hydrating_them()
     store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
     drop(store);
     let config = write_config(dir.path(), &fake_codex(dir.path()), &fake_agy(dir.path()));
-    let daemon = DaemonGuard::start(&project, &config, &state);
+    let daemon = common::Daemon::start(&project, &config, &state, None);
     let snapshot = daemon
         .client
         .call(&Request::History(

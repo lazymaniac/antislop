@@ -37,81 +37,45 @@ pub(crate) fn setup_ready(provider: ProviderKind) -> Result<()> {
 }
 
 pub(crate) fn command(spec: &Spec, gateway: &Gateway) -> Result<Launch> {
-    let mut command = base_command(spec);
-    let session = match spec.provider {
-        ProviderKind::Claude => configure_claude(&mut command, spec, gateway)?,
-        ProviderKind::Codex => configure_codex(&mut command, spec, gateway)?,
-        ProviderKind::Opencode => configure_opencode(&mut command, spec, gateway)?,
-        ProviderKind::Agy => configure_agy(&mut command, spec, gateway)?,
-        ProviderKind::Gemini => configure_gemini(&mut command, spec, gateway)?,
-        ProviderKind::Pi => {
-            let (session, pi) = pi::prepare(&mut command, spec, gateway)?;
-            return Ok(Launch {
-                command,
-                session: Some(session),
-                pi: Some(pi),
-            });
-        }
-    };
-    Ok(Launch {
-        command,
-        session,
-        pi: None,
-    })
-}
-
-fn base_command(spec: &Spec) -> CommandBuilder {
     let mut command = CommandBuilder::new(&spec.binary);
     command.cwd(&spec.cwd);
     command.env("TERM", "xterm-256color");
-    command
+    runtime_args(&mut command, spec);
+
+    let mut session = spec.resume.clone();
+    let mut pi = None;
+    match spec.provider {
+        ProviderKind::Claude => session = claude::claude(&mut command, spec, gateway),
+        ProviderKind::Codex => codex::codex(&mut command, spec, gateway),
+        ProviderKind::Opencode => opencode::opencode(&mut command, spec, gateway)?,
+        ProviderKind::Agy => agy::agy(&mut command, spec, gateway)?,
+        ProviderKind::Gemini => gemini::gemini(&mut command, spec, gateway)?,
+        ProviderKind::Pi => {
+            let (id, state) = pi::prepare(&mut command, spec, gateway)?;
+            session = Some(id);
+            pi = Some(state);
+        }
+    }
+    Ok(Launch {
+        command,
+        session,
+        pi,
+    })
 }
 
-fn configure_claude(
-    command: &mut CommandBuilder,
-    spec: &Spec,
-    gateway: &Gateway,
-) -> Result<Option<String>> {
-    command.args(runtime_args(&spec.args, spec.provider));
-    Ok(claude::claude(command, spec, gateway))
+fn append_directories(command: &mut CommandBuilder, spec: &Spec) {
+    for dir in &spec.add_dirs {
+        command.arg("--add-dir");
+        command.arg(dir);
+    }
 }
 
-fn configure_codex(
-    command: &mut CommandBuilder,
-    spec: &Spec,
-    gateway: &Gateway,
-) -> Result<Option<String>> {
-    command.args(runtime_args(&spec.args, spec.provider));
-    codex::codex(command, spec, gateway);
-    Ok(spec.resume.clone())
-}
-
-fn configure_opencode(
-    command: &mut CommandBuilder,
-    spec: &Spec,
-    gateway: &Gateway,
-) -> Result<Option<String>> {
-    command.args(runtime_args(&spec.args, spec.provider));
-    opencode::opencode(command, spec, gateway)?;
-    Ok(spec.resume.clone())
-}
-
-fn configure_agy(
-    command: &mut CommandBuilder,
-    spec: &Spec,
-    gateway: &Gateway,
-) -> Result<Option<String>> {
-    command.args(runtime_args(&spec.args, spec.provider));
-    agy::agy(command, spec, gateway)?;
-    Ok(spec.resume.clone())
-}
-
-fn configure_gemini(
-    command: &mut CommandBuilder,
-    spec: &Spec,
-    gateway: &Gateway,
-) -> Result<Option<String>> {
-    command.args(runtime_args(&spec.args, spec.provider));
-    gemini::gemini(command, spec, gateway)?;
-    Ok(spec.resume.clone())
+fn append_provider_options(command: &mut CommandBuilder, spec: &Spec) {
+    append_directories(command, spec);
+    if let Some(model) = &spec.model {
+        command.args(["--model", model]);
+    }
+    if let Some(effort) = &spec.effort {
+        command.args(["--effort", effort]);
+    }
 }

@@ -105,14 +105,11 @@ pub(super) fn refuse_switched_turn_tx(db: &Connection, turn: &str) -> Result<()>
 }
 
 fn has_switch_tx(db: &Connection, turn: &str, linked_by: &str) -> Result<bool> {
-    Ok(db.query_row(
-        &format!(
+    Ok(db.query_value(&format!(
             "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=(SELECT conversation_id FROM turns WHERE id=?1)
                AND kind='agent_switched' AND {linked_by})"
         ),
-        [turn],
-        |row| row.get(0),
-    )?)
+        [turn])?)
 }
 
 impl Store {
@@ -212,7 +209,7 @@ impl Store {
                 "SELECT cause,reason,blocked_ms,expires_ms FROM provider_blocks
                  WHERE signature=?1 AND expires_ms>?2",
                 params![signature, now_ms],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| row.try_into(),
             )
             .optional()?;
         row.map(|(cause, reason, blocked_ms, expires_ms)| {
@@ -258,9 +255,7 @@ impl Store {
         );
         let last: Option<(String, String)> = self
             .db()
-            .query_row(query, [conversation, role], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
+            .query_row(query, [conversation, role], |row| row.try_into())
             .optional()?;
         match last {
             Some((turn, status)) if status == TurnStatus::Interrupted.as_str() => {
@@ -271,11 +266,10 @@ impl Store {
     }
 
     pub(in crate::lean) fn fell_back(&self, conversation: &str, role: &str) -> Result<bool> {
-        Ok(self.db().query_row(
+        Ok(self.db().query_value(
             "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='agent_switched'
                AND json_extract(payload,'$.role')=?2)",
             [conversation, role],
-            |row| row.get(0),
         )?)
     }
 
@@ -286,10 +280,9 @@ impl Store {
         session: &str,
         profile: &str,
     ) -> Result<bool> {
-        Ok(self.db().query_row(
+        Ok(self.db().query_value(
             ANOTHER_PROFILE_RAN_SINCE,
             [conversation, role, session, profile],
-            |row| row.get(0),
         )?)
     }
 
@@ -310,10 +303,9 @@ impl Store {
                 None,
             );
         };
-        let reviewed_generation = tx.query_row(
+        let reviewed_generation = tx.query_value(
             "SELECT generation FROM turn_inputs WHERE turn_id=?1",
             [request.blocked_turn],
-            |row| row.get(0),
         )?;
         Self::register_review_turn_tx(
             tx,
@@ -345,11 +337,10 @@ fn hand_over_work_tx(tx: &Transaction<'_>, blocked: &str, successor: Turn) -> Re
          WHERE successor_turn_id=?1 AND disposition='successor'",
         [blocked, &successor.id],
     )?;
-    let recovery_origin = tx.query_row(
+    let recovery_origin = tx.query_value(
         "UPDATE turns SET recovery_origin=(SELECT recovery_origin FROM turns WHERE id=?1)
          WHERE id=?2 RETURNING recovery_origin",
         [blocked, &successor.id],
-        |row| row.get(0),
     )?;
     Ok(Turn {
         recovery_origin,

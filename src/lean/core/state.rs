@@ -427,13 +427,7 @@ mod scope_tests {
 
     #[test]
     fn a_reserved_operation_fences_deletion_and_accepts_manual_cancellation() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (dir, core, conversation) = Core::example_session();
         let operation = core.operation(&conversation).unwrap();
         assert!(core.busy());
         assert!(!core.is_idle(&conversation));
@@ -449,10 +443,7 @@ mod scope_tests {
         assert!(!core.busy());
         assert!(core.is_idle(&conversation));
         core.delete_session(&conversation, false).unwrap();
-        let retained = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap();
+        let retained = core.store.test_conversation(dir.path());
         std::fs::write(core.state.join("stopped"), []).unwrap();
         assert!(core.operation("new-operation").is_err());
         assert!(core.send(&retained.id, "retain my draft").is_err());
@@ -467,13 +458,7 @@ mod scope_tests {
 
     #[test]
     fn waiting_for_a_conversation_source_scope_holds_no_global_lock() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_example(&dir.path().join("state"));
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
+        let (dir, core, conversation) = Core::example_session();
         let task=core.store.add_plan(&conversation,&[json!({"id":"writer","title":"Writer","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Create result","change_kind":"code","kind":"implementation"})]).unwrap().remove(0);
         let spec: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
         let source = core.locks.source(&conversation);

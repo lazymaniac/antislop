@@ -81,7 +81,7 @@ src
     select +collapse_dots
     symbol Search(C)
    scope.rs Scope(E) ScopeFile(C)
-   security +security_checks,tools_text
+   security +security_checks,with_security
    size +measure_sizes,size_review
    topic Topic(E)
   code_size
@@ -139,13 +139,14 @@ src
    execution Execution(C)
    held +is_held_by_pause
    integration
-    conflicts/repair Repair,RepairContext(C)
-    conflicts.rs
+    conflicts/repair
+    conflicts.rs RepairContext(C) +conflict_basis
     land
      flow
-     landing +record
+     landing
     land.rs
     writer_base
+   integration.rs WriterIntegration(C)
    messages
    migration
     adopt
@@ -268,13 +269,13 @@ src
       worker.rs +is_recheck,writer_worktree
      task_execution.rs Execution(C) InterruptedRound(E)
     execution.rs
-    feedback_helpers +land,review_json
+    feedback_helpers +land_applied,review_json
     freshness
     inputs
     recovery
-     actions +restart,retry
+     actions +cancel,requeue
      admission +admit,signal
-     events +append
+     events +action_payload,append
      held_mail +end_review
      integrate +apply
      manual
@@ -285,10 +286,10 @@ src
      manual.rs
      manual_resume
      orchestrator_retry
-     prepare +interrupt_if_active,load
+     prepare +can_interrupt,load
      response +build,interrupted
      scope +both,hold
-    recovery.rs RecoveryWork(C)
+    recovery.rs
     runtime +directory,sources
     state
     unblock_dependents
@@ -582,7 +583,10 @@ src
     temporary Temporary(C) +shared
   terminal.rs
   tui
-   agent_choice/render
+   agent_choice
+    profiles
+    render
+    rows Row(E)
    agent_choice.rs AgentChoice(C)
    agent_menu Ink(C)
    app
@@ -590,13 +594,15 @@ src
     agent_choice
     attention_jump
     attention_jump_tests
-    commands/recovery
+    commands
+     proceed
+     recovery
     commands.rs
     compose
      reopening +reopened
      send CommentSend(C) +address
     compose.rs
-    confirm/destructive_keys_confirm
+    confirm/destructive_keys_confirm +daemon_app,one_sent
     confirm.rs +linked
     conversation/poller Poller(C)
     conversation.rs
@@ -633,13 +639,13 @@ src
    config
     app
     discovery
-    draft
+    draft +with_routing
     edit
     fallback
     model ConfigEditor,Field(C)
     render
     view FieldKey,Section(C)
-   config.rs +conflict_status,spawn_discovery_fetch
+   config.rs +{conflict,saved}_status
    consent RecoveryConsent(C)
    contracts Editor,NavigationState(C)
    dashboard
@@ -693,7 +699,9 @@ src
      actions.rs
     details.rs
     graph
-    keyboard/graph_keys
+    keyboard
+     graph_keys
+     workbench
     keyboard.rs
    flow_editor FlowEditor(C) +format_clock_mm_ss
    graph
@@ -709,11 +717,11 @@ src
      constructors
      edges +add_edges
      units
-      build +member_keys,shown_members
-      links +buses,links
+      build +layers,units
+      links +buses,spots
       model Bus,Lane(C)
       placement +admin_width,row_tops
-      render/link_render Wiring(C) +push_links
+      render/link_render +entry_columns,push_links
       render.rs +push_{admin,unit}
      units.rs +place
     layout.rs
@@ -859,7 +867,7 @@ src
     transcript_cache TranscriptLayoutEntry(C) +fingerprint
     transcript_cards +comment_status,tone_style
    result_text/agent
-   result_text.rs
+   result_text.rs +worker_report
    review
     coverage
      files Asked,Files(C)
@@ -872,7 +880,7 @@ src
     findings
      detail Detail(C)
      filter Filter(C)
-     index Index(C)
+     index Grouping(E) Index(C)
      keys +type_filter
      mark
      marks Marks(C)
@@ -919,23 +927,23 @@ src
    view
     check_words
     comments
-    conversation/progress +is_running,progress_line
+    conversation/progress +progress_line
     conversation.rs
-    goals +first_sentence,scope_goal
+    goals +scope_goal
     header/footer +main_footer_hint
-    model Agent,CommentProgress(C)
+    model Agent(C)
     news
-    presentation +clean_line,truncate
+    presentation +truncate
     projection
-     agents +on_{agent_final,turn_parked}
-     approvals +on_approval_{escalated,resolved}
+     agents +on_agent_final
+     approvals +on_approval_resolved
      check_tests
-     conversation +forget_agents,on_workflow
-     graph +on_graph_{task,updated}
-     mail +on_{comment,mail}
-     mod +apply,arrival_seq
-     plan +on_plan_review,update_contract
-     review_work +ends_with_its_turn,on_review_work
+     conversation +on_workflow
+     graph +on_graph_task
+     mail +on_mail
+     mod +arrival_seq
+     plan +update_contract
+     review_work +on_review_work
      reviews +on_audit
      tasks +on_task
     rounds Story(C)
@@ -962,6 +970,6 @@ src
   json
  transport.rs
 ‥ optional facts omitted — NEVER guess; read source before relying on them
-· 393,229 LOC · input 3,627,749 · output 5,986 tokens · state 8a72c2e41d26 · features constants,private · targets AGENTS.md · budget 6000 A9
+· 391,004 LOC · input 3,609,585 · output 5,986 tokens · state 93dc480eb289 · features constants,private · targets AGENTS.md · budget 6000 A9
 ```
 <!-- hologram:end -->

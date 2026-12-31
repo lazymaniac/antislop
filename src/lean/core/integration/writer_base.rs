@@ -363,7 +363,7 @@ mod tests {
         let registered: i64 = core
             .store
             .db()
-            .query_row("SELECT COUNT(*) FROM runtime_names", [], |row| row.get(0))
+            .query_value("SELECT COUNT(*) FROM runtime_names", [])
             .unwrap();
         assert_eq!(registered, 0);
     }

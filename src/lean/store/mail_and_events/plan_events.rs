@@ -32,7 +32,7 @@ impl Store {
         task: &Task,
         id: &str,
     ) -> Result<bool> {
-        Ok(self.db().query_row(
+        Ok(self.db().query_value(
             LANDING_REPORTED,
             params![
                 conversation,
@@ -41,14 +41,13 @@ impl Store {
                 status::APPROVED,
                 task.result
             ],
-            |row| row.get(0),
         )?)
     }
 
     pub(in crate::lean) fn plan_published(&self, conversation: &str, plan: &str) -> Result<bool> {
         Ok(self
             .db()
-            .query_row(PLAN_PUBLISHED, [conversation, plan], |row| row.get(0))?)
+            .query_value(PLAN_PUBLISHED, [conversation, plan])?)
     }
 
     pub(in crate::lean) fn latest_audit_event(&self, conversation: &str) -> Result<Option<Event>> {

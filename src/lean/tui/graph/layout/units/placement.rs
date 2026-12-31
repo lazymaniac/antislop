@@ -94,7 +94,7 @@ pub(super) fn admin_height(builder: &Builder<'_>, key: &str) -> u16 {
         false => 8,
     };
     if builder.size.expanded_key.as_deref() == Some(key) {
-        compact.max(builder.size.layout_height(key, true))
+        compact.max(builder.size.expanded_h)
     } else {
         compact
     }

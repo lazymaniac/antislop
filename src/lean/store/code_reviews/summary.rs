@@ -20,10 +20,9 @@ pub struct FailingPlace {
 impl Store {
     /// The id of the review a session holds, without reading the review.
     pub fn code_review_id(&self, conversation: &str) -> Result<Option<String>> {
-        let id = self.db().query_row(
+        let id = self.db().query_value(
             "SELECT id FROM code_reviews WHERE conversation_id=?1",
             [conversation],
-            |row| row.get(0),
         );
         Ok(id.optional()?)
     }
@@ -78,10 +77,9 @@ impl Store {
 
     /// How many findings of the review are marked, whatever their state.
     pub fn code_review_marked_count(&self, review: &str) -> Result<u64> {
-        let count = self.db().query_row(
+        let count = self.db().query_value::<i64>(
             "SELECT COUNT(*) FROM code_review_findings WHERE review=?1 AND marked=1",
             [review],
-            |row| row.get::<_, i64>(0),
         )?;
         Ok(count as u64)
     }
@@ -91,7 +89,7 @@ impl Store {
         let counts = self.db().query_row(
             "SELECT COUNT(*),COALESCE(SUM(unreadable),0) FROM code_review_skipped WHERE review=?1",
             [review],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            |row| <(i64, i64)>::try_from(row),
         )?;
         Ok((counts.0 as u64, counts.1 as u64))
     }

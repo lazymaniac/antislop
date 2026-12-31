@@ -16,10 +16,9 @@ pub(super) fn restore_view_directory(core: &Core, context: &store::RunContext) -
         core.store.plan_conversation(&owner.plan_id)? == context.conversation,
         "the view belongs to another conversation",
     )?;
-    let generation: i64 = core.store.db().query_row(
+    let generation: i64 = core.store.db().query_value(
         "SELECT generation FROM turn_inputs WHERE turn_id=?1",
         [&context.turn_id],
-        |row| row.get(0),
     )?;
     let name = context
         .cwd
@@ -128,10 +127,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let (commit, core) = repository(&root);
-        let conversation = core
-            .store
-            .create_conversation(root.to_str().unwrap())
-            .unwrap();
+        let conversation = core.store.test_conversation(&root);
         let mut task = core
             .store
             .add_plan(
@@ -181,10 +177,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let (commit, core) = repository(&root);
-        let conversation = core
-            .store
-            .create_conversation(root.to_str().unwrap())
-            .unwrap();
+        let conversation = core.store.test_conversation(&root);
         let mut tasks = core
             .store
             .add_plan(

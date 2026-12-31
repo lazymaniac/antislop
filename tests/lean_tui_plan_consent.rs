@@ -1,12 +1,12 @@
 mod common;
 mod support;
 
-use crate::common::{git_output as git, tui::key_press as key, wait_until};
+use crate::common::{Daemon, tui::key_press as key, wait_until};
 use antislop::{
     config::Config,
     lean::{
         Core,
-        daemon::{Client, ControlRequest, HistoryRequest, Request},
+        daemon::{Client, HistoryRequest, Request},
         tui::{
             App, Focus, NavigationFocus, PlanAction, Screen, Update, UpdateReceiver, WorkbenchTab,
             palette::Command, planview::BottomButton,
@@ -18,126 +18,59 @@ use ratatui::{Terminal, backend::TestBackend};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
-    process::{Command as ProcessCommand, Stdio},
-    thread,
     time::{Duration, Instant},
 };
 
-struct Daemon {
-    child: common::ChildGuard,
-    client: Client,
+fn start_daemon(project: &Path, config: &Path, state: &Path, registry: &Path) -> Daemon {
+    let mut command = common::daemon_command(project, config, state, Some(registry));
+    command.env("ANTISLOP_STATE_ROOT", state.join("runtime"));
+    Daemon::launch(command, state, None)
 }
 
-impl Daemon {
-    fn start(project: &Path, config: &Path, state: &Path, registry: &Path) -> Self {
-        antislop::lean::daemon::private_directory(state).unwrap();
-        let mut child = ProcessCommand::new(env!("CARGO_BIN_EXE_antislop"))
-            .args(["__core"])
-            .arg(project)
-            .arg(config)
-            .arg(state)
-            .env("ANTISLOP_CONFIG_DIR", registry)
-            .env("ANTISLOP_STATE_ROOT", state.join("runtime"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map(common::ChildGuard::new)
-            .unwrap();
-        let client = Client::at(state);
-        let deadline = Instant::now() + Duration::from_secs(120);
-        while Instant::now() < deadline {
-            if client
-                .call(&Request::Control(ControlRequest::Identity))
-                .is_ok()
-            {
-                return Self { child, client };
-            }
-            if let Some(status) = child.try_wait().unwrap() {
-                panic!("fixture daemon exited during startup: {status}");
-            }
-            thread::sleep(Duration::from_millis(25));
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-        panic!("fixture daemon did not become ready within 120 seconds");
-    }
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        common::stop_daemon(&self.client);
-        self.child.stop();
-    }
-}
-
-struct RunDir(common::TestDir);
-impl RunDir {
-    fn new() -> Self {
-        Self(common::tempdir())
-    }
-    fn path(&self) -> &Path {
-        self.0.path()
-    }
-}
-
-#[test]
-fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
-    let run = RunDir::new();
-    let project = run.path().join("project");
-    let state = run.path().join("state");
-    let registry = run.path().join("config-registry");
+/// Create all sessions before handing the state directory over to the daemon.
+fn setup<const N: usize>(root: &Path) -> (Daemon, [String; N], App, UpdateReceiver) {
+    let project = root.join("project");
+    let state = root.join("state");
+    let config = root.join("antislop.toml");
     std::fs::create_dir_all(&project).unwrap();
-    git(&project, &["init", "--quiet", "--initial-branch=main"]);
-    git(
-        &project,
-        &[
-            "-c",
-            "user.name=Antislop Test",
-            "-c",
-            "user.email=antislop-test@example.invalid",
-            "commit",
-            "--quiet",
-            "--allow-empty",
-            "-m",
-            "initialize test project",
-        ],
-    );
-    let codex = fake_cli(run.path(), "codex");
-    let agy = fake_cli(run.path(), "agy");
-    let config_text = common::fixture_config_toml(&codex, Some(&agy));
-    let config = run.path().join("antislop.toml");
-    std::fs::write(&config, config_text).unwrap();
+    common::initialize_git_project(&project);
+    let codex = fake_cli(root, "codex");
+    let agy = fake_cli(root, "agy");
+    std::fs::write(&config, common::fixture_config_toml(&codex, Some(&agy))).unwrap();
     let core = Core::open(
         &state,
         Config::from_toml(&std::fs::read_to_string(&config).unwrap()).unwrap(),
     )
     .unwrap();
-    let conversation = support::fixture_conversation(&core, &project).unwrap();
-    let rejection_conversation = support::fixture_conversation(&core, &project).unwrap();
-    let conversation_id = conversation.id.clone();
-    let rejection_id = rejection_conversation.id.clone();
+    let ids = std::array::from_fn(|_| support::fixture_conversation(&core, &project).unwrap().id);
     drop(core);
-
-    let daemon = Daemon::start(&project, &config, &state, &registry);
-    support::continue_held_session(&daemon.client, &conversation_id);
-    support::continue_held_session(&daemon.client, &rejection_id);
+    let daemon = start_daemon(&project, &config, &state, &root.join("config-registry"));
+    for id in &ids {
+        support::continue_held_session(&daemon.client, id);
+    }
     let (mut app, updates) = App::test_app_with_client(daemon.client.clone());
     app.project = project.to_string_lossy().into_owned();
-    app.conversation = conversation_id.clone();
+    app.conversation = ids[0].clone();
     app.set_focus(Focus::Chat);
     app.navigation.focus = NavigationFocus::Composer;
     app.navigation.screen = Screen::Graph;
-
-    let mut dialog_path = codex.as_os_str().to_owned();
-    dialog_path.push(".dialog.turn");
-    let mut key_path = codex.as_os_str().to_owned();
-    key_path.push(".keys");
     std::fs::write(
-        &dialog_path,
+        codex.with_extension("dialog.turn"),
         include_str!("fixtures/approvals/codex/command.txt"),
     )
     .unwrap();
+    (daemon, ids, app, updates)
+}
+
+#[test]
+fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
+    let run = common::tempdir();
+    let (daemon, [conversation_id, rejection_id], mut app, updates) = setup(run.path());
+    let project = run.path().join("project");
+    let state = run.path().join("state");
+    let config = run.path().join("antislop.toml");
+    let dialog_path = run.path().join("codex.dialog.turn");
+    let key_path = run.path().join("codex.keys");
 
     app.input = antislop::lean::tui::InputBuffer::with_text("Review storage and the TUI");
     app.key(key(KeyCode::Enter));
@@ -176,25 +109,8 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     let stray_state = run.path().join("stray-state");
     let stray_registry = run.path().join("stray-registry");
     std::fs::create_dir_all(&stray_project).unwrap();
-    git(
-        &stray_project,
-        &["init", "--quiet", "--initial-branch=main"],
-    );
-    git(
-        &stray_project,
-        &[
-            "-c",
-            "user.name=Antislop Test",
-            "-c",
-            "user.email=antislop-test@example.invalid",
-            "commit",
-            "--quiet",
-            "--allow-empty",
-            "-m",
-            "initialize test project",
-        ],
-    );
-    let stray = Daemon::start(&stray_project, &config, &stray_state, &stray_registry);
+    common::initialize_git_project(&stray_project);
+    let stray = start_daemon(&stray_project, &config, &stray_state, &stray_registry);
     let refusal = stray
         .client
         .call(&Request::Conversation(
@@ -250,7 +166,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
         "the refusal took the decision out of the queue it still waits in"
     );
     assert!(
-        !PathBuf::from(&key_path).exists(),
+        !key_path.exists(),
         "the refusal reached the CLI dialog it was refused for"
     );
     assert_eq!(
@@ -612,58 +528,9 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
 /// and on the wire the daemon records. Not in a widget label.
 #[test]
 fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
-    let run = RunDir::new();
-    let project = run.path().join("project");
-    let state = run.path().join("state");
-    let registry = run.path().join("config-registry");
-    std::fs::create_dir_all(&project).unwrap();
-    git(&project, &["init", "--quiet", "--initial-branch=main"]);
-    git(
-        &project,
-        &[
-            "-c",
-            "user.name=Antislop Test",
-            "-c",
-            "user.email=antislop-test@example.invalid",
-            "commit",
-            "--quiet",
-            "--allow-empty",
-            "-m",
-            "initialize test project",
-        ],
-    );
-    let codex = fake_cli(run.path(), "codex");
-    let agy = fake_cli(run.path(), "agy");
-    let config_text = common::fixture_config_toml(&codex, Some(&agy));
-    let config = run.path().join("antislop.toml");
-    std::fs::write(&config, config_text).unwrap();
-    let core = Core::open(
-        &state,
-        Config::from_toml(&std::fs::read_to_string(&config).unwrap()).unwrap(),
-    )
-    .unwrap();
-    let conversation_id = support::fixture_conversation(&core, &project)
-        .unwrap()
-        .id
-        .clone();
-    drop(core);
-    let daemon = Daemon::start(&project, &config, &state, &registry);
-    support::continue_held_session(&daemon.client, &conversation_id);
-    let (mut app, updates) = App::test_app_with_client(daemon.client.clone());
-    app.project = project.to_string_lossy().into_owned();
-    app.conversation = conversation_id.clone();
-    app.set_focus(Focus::Chat);
-    app.navigation.focus = NavigationFocus::Composer;
-    app.navigation.screen = Screen::Graph;
-    let mut dialog_path = codex.as_os_str().to_owned();
-    dialog_path.push(".dialog.turn");
-    let mut key_path = codex.as_os_str().to_owned();
-    key_path.push(".keys");
-    std::fs::write(
-        &dialog_path,
-        include_str!("fixtures/approvals/codex/command.txt"),
-    )
-    .unwrap();
+    let run = common::tempdir();
+    let (daemon, [conversation_id], mut app, updates) = setup(run.path());
+    let key_path = run.path().join("codex.keys");
 
     let asked = |daemon: &Client| {
         events(daemon, &conversation_id)
@@ -747,7 +614,7 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
     assert_no_answer_for(&mut app, &updates, &request, "a workbench tab digit");
     app.key(key(KeyCode::Enter));
     assert_no_answer_for(&mut app, &updates, &request, "the workbench pane's Enter");
-    assert!(!PathBuf::from(&key_path).exists());
+    assert!(!key_path.exists());
 
     // The graph's Enter inspects a node rather than answering, and the card it
     // opens is the one it held selected: leaving the dialog queued is only half

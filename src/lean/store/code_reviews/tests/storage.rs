@@ -30,7 +30,7 @@ fn code_review_tables_install_on_reopen() {
     let version: u32 = fixture
         .store
         .db()
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .query_value("PRAGMA user_version", [])
         .unwrap();
     assert_eq!(version, 17);
     assert_eq!(fixture.store.conversations().unwrap().len(), 1);
@@ -256,7 +256,7 @@ fn deleting_the_conversation_removes_every_review_row() {
     let db = fixture.store.db();
     for table in ["s", "_skipped", "_parts", "_results", "_findings"] {
         let count = format!("SELECT COUNT(*) FROM code_review{table}");
-        let rows: i64 = db.query_row(&count, [], |row| row.get(0)).unwrap();
+        let rows: i64 = db.query_value(&count, []).unwrap();
         assert_eq!(rows, 0, "code_review{table}");
     }
     assert!(fs::read_dir(&content).unwrap().next().is_none());

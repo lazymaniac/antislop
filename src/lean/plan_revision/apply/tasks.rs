@@ -14,10 +14,9 @@ impl RevisionApply<'_> {
         )?;
         crate::require(changed == 1, "stale plan revision")?;
         let current: Option<String> = tx
-            .query_row(
+            .query_value(
                 "SELECT scope_id FROM plan_scopes WHERE plan_id=?1 ORDER BY revision DESC LIMIT 1",
                 [&self.revision.plan],
-                |r| r.get(0),
             )
             .optional()?;
         let scope = if self.revision.scope.is_some() {
@@ -28,7 +27,7 @@ impl RevisionApply<'_> {
                 lease.accepted_scope,
                 "scope change requires acceptance of the reviewed plan",
             )?;
-            let (scope,base):(String,String)=tx.query_row("SELECT scope_id,base_scope FROM scope_revision_proposals WHERE request=?1 AND state='awaiting_acceptance'",[lease.request],|r|Ok((r.get(0)?,r.get(1)?)))?;
+            let (scope,base):(String,String)=tx.query_row("SELECT scope_id,base_scope FROM scope_revision_proposals WHERE request=?1 AND state='awaiting_acceptance'",[lease.request],|r| r.try_into())?;
             crate::require(
                 current.as_deref() == Some(base.as_str()),
                 "scope changed since review",
@@ -181,18 +180,15 @@ fn save_task_contract(
 }
 
 fn review_task_snapshot(tx: &rusqlite::Transaction<'_>, old: &Task) -> Result<()> {
-    let generation = tx.query_row(
+    let generation = tx.query_value::<i64>(
         "SELECT coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0)",
         [&old.id],
-        |row| row.get::<_, i64>(0),
     )?;
     crate::require(
         generation == old.input_generation,
         "task inputs changed during review",
     )?;
-    let stored = tx.query_row("SELECT spec FROM tasks WHERE id=?1", [&old.id], |row| {
-        row.get::<_, String>(0)
-    })?;
+    let stored = tx.query_value::<String>("SELECT spec FROM tasks WHERE id=?1", [&old.id])?;
     crate::require(
         serde_json::from_str::<Value>(&stored)? == old.spec,
         "contract changed during review",
@@ -296,7 +292,7 @@ fn record_graph_task(
 ) -> Result<()> {
     let (id, status, round): (String, String, i64) = tx.query_row(
         "SELECT id,status,round FROM tasks WHERE plan_id=?1 AND json_extract(spec,'$.id')=?2 AND status<>'superseded'",
-        params![apply.revision.plan, spec.id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        params![apply.revision.plan, spec.id], |row| row.try_into(),
     )?;
     tx.execute("INSERT INTO events(conversation_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,'graph_task',?3,?4)",
         params![apply.conversation, apply.revision.plan, serde_json::json!({"plan":apply.revision.plan,"id":id,"status":status,"round":round,"spec":spec,"preserve_progress":!apply.affected.contains(&id)}).to_string(), now_ms()])?;

@@ -78,11 +78,7 @@ impl Core {
             let open: bool = self
                 .store
                 .db()
-                .query_row(
-                    "SELECT status='running' FROM turns WHERE id=?1",
-                    [turn],
-                    |r| r.get(0),
-                )
+                .query_value("SELECT status='running' FROM turns WHERE id=?1", [turn])
                 .optional()?
                 .ok_or_else(|| Error::Invalid(format!("turn {turn}: no longer exists")))?;
             require(open, "turn is no longer running")?;

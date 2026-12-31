@@ -256,10 +256,9 @@ pub(in crate::lean) fn retarget(
 ) -> Result<String> {
     let mut db = store.db();
     let tx = db.transaction()?;
-    let target: String = tx.query_row(
+    let target: String = tx.query_value(
         "SELECT target FROM runtime_names WHERE namespace=?1 AND identity=?2",
         params![namespace.as_str(), identity],
-        |row| row.get(0),
     )?;
     let label = target.rsplit_once('-').map(|(label, _)| label);
     let target = NameRequest::new(namespace, identity, label).first_free_name(&tx, taken)?;

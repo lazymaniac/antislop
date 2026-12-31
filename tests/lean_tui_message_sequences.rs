@@ -9,13 +9,13 @@ use antislop::{
         tui::{App, InputBuffer, Update},
     },
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use common::tui::{key_ctrl, key_press};
+use crossterm::event::KeyCode;
 use serde_json::Value;
 use std::{
     io::{self, BufRead, BufReader, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -25,61 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct Daemon {
-    child: common::ChildGuard,
-    client: Client,
-}
-
-struct RunLayout {
-    _directory: common::TestDir,
-    root: PathBuf,
-}
-
-impl RunLayout {
-    fn new() -> Self {
-        let directory = common::tempdir();
-        Self {
-            root: directory.path().into(),
-            _directory: directory,
-        }
-    }
-}
-
-impl Daemon {
-    fn start(project: &Path, config: &Path, state: &Path, registry: &Path) -> Self {
-        common::assert_test_socket(state, Path::new("."));
-        let child = Command::new(env!("CARGO_BIN_EXE_antislop"))
-            .args(["__core"])
-            .arg(project)
-            .arg(config)
-            .arg(state)
-            .env("ANTISLOP_CONFIG_DIR", registry)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map(common::ChildGuard::new)
-            .expect("start isolated test daemon");
-        let daemon = Self {
-            child,
-            client: Client::at(state),
-        };
-        common::wait_until("isolated daemon socket", || {
-            daemon
-                .client
-                .call(&Request::Control(ControlRequest::Identity))
-                .is_ok()
-        });
-        daemon
-    }
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        common::stop_daemon(&self.client);
-        self.child.stop();
-    }
-}
+use common::Daemon;
 
 /// A byte-preserving Unix-socket proxy. Its one-shot gates let a test hold or
 /// drop a real daemon reply after the request has crossed into the Core.
@@ -405,27 +351,27 @@ fn wait_agent_confirmation(
 
 #[test]
 fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
-    let run = RunLayout::new();
-    let config = install_fake_providers(&run.root);
-    let project = run.root.join("project");
+    let run = common::tempdir();
+    let config = install_fake_providers(run.path());
+    let project = run.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
     common::initialize_git_project(&project);
-    let state = run.root.join("runtime");
-    let registry = run.root.join("registry");
+    let state = run.path().join("runtime");
+    let registry = run.path().join("registry");
     let core = Core::open(&state, Config::load(&config).unwrap()).unwrap();
     let conversation = support::fixture_conversation(&core, &project).unwrap().id;
     drop(core);
-    let daemon = Daemon::start(&project, &config, &state, &registry);
+    let daemon = Daemon::start(&project, &config, &state, Some(&registry));
     support::continue_held_session(&daemon.client, &conversation);
-    let _release_worker = common::ReleaseOnDrop(run.root.join("release-worker"));
-    let proxy_state = run.root.join("proxy");
+    let _release_worker = common::ReleaseOnDrop(run.path().join("release-worker"));
+    let proxy_state = run.path().join("proxy");
     let proxy = Proxy::start(&proxy_state, &state);
     let (mut app, updates) = App::test_app_with_client(proxy.client());
     app.open(conversation.clone());
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     app.input = InputBuffer::with_text("sequence fixture request");
     proxy.drop_next_reply();
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     let initial = proxy.request("send");
     assert_eq!(initial["op"], "send");
     assert_eq!(initial["conversation"], conversation);
@@ -437,7 +383,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
         app.input.text.contains("sequence fixture request"),
         "failed send must preserve its draft"
     );
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     let retry = proxy.request("send");
     assert_eq!(
         retry["operation_id"], initial["operation_id"],
@@ -529,7 +475,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
             })
     });
     common::wait_until("both fake provider terminals are active", || {
-        std::fs::read_to_string(run.root.join("provider-input.log"))
+        std::fs::read_to_string(run.path().join("provider-input.log"))
             .is_ok_and(|log| log.lines().filter(|line| *line == "START").count() == 2)
     });
     let (mut workbench_app, workbench_updates) = App::test_app_with_client(proxy.client());
@@ -567,10 +513,10 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
         "late reply must target another session"
     );
     app.open(other_conversation.clone());
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Char('i')));
     app.input = InputBuffer::with_text("late reply draft");
     proxy.hold_next_send_reply();
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     let late_request = proxy.request("send");
     assert_eq!(late_request["conversation"], other_conversation);
     app.open(conversation.clone());
@@ -595,20 +541,20 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
     assert_eq!(app.conversation, conversation);
     assert_eq!(app.input.text, "draft in the active session");
     app.input.clear();
-    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    app.key(key_press(KeyCode::Char('i')));
+    app.key(key_ctrl('r'));
     assert!(
         app.picker.is_some(),
         "Ctrl+R opens the real recipient picker"
     );
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Down));
+    app.key(key_press(KeyCode::Enter));
     assert_eq!(app.input.text, "@all ");
     for ch in "broadcast from composer".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        app.key(key_press(KeyCode::Char(ch)));
     }
     let plan_count_before_broadcast = plans()["total"].as_u64().unwrap();
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(key_press(KeyCode::Enter));
     let broadcast = proxy.request("send");
     let broadcast_operation = broadcast["operation_id"]
         .as_str()
@@ -723,7 +669,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
             .as_ref()
             .is_some_and(|details| details.editing)
         {
-            workbench_app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            workbench_app.key(key_press(KeyCode::Esc));
         }
         assert!(
             workbench_app
@@ -751,14 +697,14 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
             .and_then(|details| details.task.clone())
             .expect("workbench loaded the real task record");
         if workbench_app.picker.is_some() {
-            workbench_app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            workbench_app.key(key_press(KeyCode::Esc));
         }
         assert!(
             workbench_app.picker.is_none(),
             "close any restored picker before editing"
         );
         if workbench_app.details.as_ref().unwrap().searching {
-            workbench_app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            workbench_app.key(key_press(KeyCode::Esc));
         }
         assert!(!workbench_app.details.as_ref().unwrap().searching);
         assert!(
@@ -776,7 +722,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
         // 'a' is the real Summary-view action that opens the agent composer.
         // Keep the transition on App::key so a shortcut/routing regression
         // fails before any draft or send assertions can mask it.
-        workbench_app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+        workbench_app.key(key_press(KeyCode::Char('i')));
         assert!(
             workbench_app.details.as_ref().unwrap().editing,
             "agent composer opens from the Summary-view 'i' shortcut: tab={}, task_uuid={:?}, focus={:?}, selected_round={:?}, native_focus={}, native_input={}, diff={}",
@@ -789,10 +735,10 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
             workbench_app.diff.is_some()
         );
         for ch in text.chars() {
-            workbench_app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+            workbench_app.key(key_press(KeyCode::Char(ch)));
         }
         for _ in 0..toggles {
-            workbench_app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+            workbench_app.key(key_ctrl('t'));
         }
         let draft_key = workbench_app.details.as_ref().unwrap().composer_key();
         assert_eq!(
@@ -807,7 +753,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
             Some(text),
             "workbench keystrokes build the agent draft before send"
         );
-        workbench_app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        workbench_app.key(key_press(KeyCode::Enter));
         let request = proxy.request("send_to_agent");
         let message = &request["message"];
         assert_eq!(message["conversation"], conversation);
@@ -872,7 +818,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
     // The provider notes each line after it has read it. An interrupt must send
     // the terminal Escape control before its message.
     common::wait_until("the provider notes both messages and the Escape", || {
-        std::fs::read_to_string(run.root.join("provider-input.log")).is_ok_and(|log| {
+        std::fs::read_to_string(run.path().join("provider-input.log")).is_ok_and(|log| {
             log.contains("steer while the worker is active")
                 && log.contains("halt active worker")
                 && log.contains("ESCAPE:")
@@ -934,7 +880,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
             .filter(|event| event["kind"] == "mail_delivered")
             .count()
     );
-    std::fs::write(run.root.join("release-worker"), "release").unwrap();
+    std::fs::write(run.path().join("release-worker"), "release").unwrap();
     assert_eq!(
         broadcast["conversation"], conversation,
         "the composer request is correlated to the session that opened the picker"
