@@ -1,9 +1,11 @@
 //! Whether the configured CLIs can be launched, checked before a team starts
-//! and on demand with `antislop doctor`; and `antislop init`, which writes a
-//! first configuration from the CLIs that can.
+//! and on demand with `antislop doctor`; and which of them the first start picks.
 
-use crate::config::{Config, Profile, ProfileChain, ProviderKind, RoleKind, WorkKind};
-use crate::lean::launch;
+use crate::config::{
+    Config, Profile, ProfileChain, ProfileUser, ProviderKind, RoleKind, Settings, WorkKind,
+};
+use crate::lean::tasks::work_kind_name;
+use crate::lean::{agent, launch};
 use crate::{Error, Result};
 use std::collections::BTreeSet;
 use std::iter;
@@ -95,24 +97,26 @@ fn chain_problem(config: &Config, chain: &[String]) -> Option<String> {
 }
 
 pub(in crate::lean) fn preflight(config: &Config) -> Result<()> {
-    let problems = launch_problems(config, WorkKind::ALL);
+    let shipped = WorkKind::ALL.map(work_kind_name).into_iter();
+    let agents = shipped.chain(config.agents.keys().map(String::as_str));
+    let problems = launch_problems(config, agents);
     crate::require(problems.is_empty(), &problems.join("; "))
 }
 
-/// Why the routes of `kinds` cannot be launched; empty when each has a profile
-/// that can. Each problem names the profiles that would launch.
+/// Why these agents cannot be launched; empty when each has a profile that can.
+/// Each problem names the profiles that would launch.
 pub(crate) fn launch_problems(
     config: &Config,
-    kinds: impl IntoIterator<Item = WorkKind>,
+    agents: impl IntoIterator<Item = impl AsRef<str>>,
 ) -> Vec<String> {
     let mut chains = BTreeSet::new();
-    for kind in kinds {
+    for agent in agents {
         for role in [
             RoleKind::Orchestrator,
             RoleKind::Executor,
             RoleKind::Reviewer,
         ] {
-            if let Ok(chain) = config.resolve_chain(kind, role) {
+            if let Ok(chain) = config.agent_chain(agent.as_ref(), role) {
                 chains.insert(chain_names(chain));
             }
         }
@@ -131,10 +135,10 @@ pub(crate) fn launch_problems(
         .cloned()
         .collect::<Vec<_>>();
     let hint = if working.is_empty() {
-        "no configured profile can be launched; install a CLI or fix `binary`/`command`".to_owned()
+        "no configured profile can be launched; install an agent CLI or correct its command in the settings (C)".to_owned()
     } else {
         format!(
-            "profiles that can be launched: {}; route the work to one of them in the configuration",
+            "profiles that can be launched: {}; choose one of them in the settings (C)",
             working.join(", ")
         )
     };
@@ -142,6 +146,37 @@ pub(crate) fn launch_problems(
         .into_iter()
         .map(|problem| format!("{problem} ({hint})"))
         .collect()
+}
+
+/// Whether an agent CLI can work here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Presence {
+    /// What it says about its version.
+    Ready(String),
+    /// It is installed, but antislop cannot start it yet.
+    NeedsSetup,
+    Missing,
+}
+
+/// Looks for the CLI of every provider, in the order of preference.
+pub(in crate::lean) fn look_for_programs(config: &Config) -> Vec<(ProviderKind, Presence)> {
+    let look = |provider: ProviderKind| {
+        let settings = config.providers.get(&provider);
+        let command = settings.and_then(|settings| settings.command.split());
+        let found = command.and_then(|(program, _)| find_executable(&program));
+        let presence = match found {
+            None => Presence::Missing,
+            Some(_) if launch::setup_ready(provider).is_err() => Presence::NeedsSetup,
+            Some(program) => Presence::Ready(version(&program)),
+        };
+        (provider, presence)
+    };
+    // Some of them take a second to tell their version.
+    std::thread::scope(|scope| {
+        let looking = PREFERRED.map(|provider| scope.spawn(move || look(provider)));
+        let found = looking.into_iter().filter_map(|thread| thread.join().ok());
+        found.collect()
+    })
 }
 
 /// The first line `binary --version` prints, waiting at most a few seconds.
@@ -189,8 +224,25 @@ fn version(binary: &Path) -> String {
     }
 }
 
-/// A report on the configuration, state and every configured profile.
-/// Returns whether every profile can be launched.
+/// What the report adds to a profile that nobody uses or others fall back to.
+fn role_of(users: &[ProfileUser]) -> String {
+    if users.is_empty() {
+        return " · not used".into();
+    }
+    let falling = users.iter().filter_map(|user| match user {
+        ProfileUser::Profile(name) => Some(name.as_str()),
+        _ => None,
+    });
+    let falling: Vec<&str> = falling.collect();
+    if falling.is_empty() {
+        String::new()
+    } else {
+        format!(" · fallback for {}", falling.join(", "))
+    }
+}
+
+/// A report on the settings, the state and every profile. Returns whether
+/// every profile in use can be launched.
 pub fn report(
     project: &Path,
     config_path: &Path,
@@ -207,12 +259,12 @@ pub fn report(
             .unwrap_or_else(|error| format!("unknown: {error}"))
     )?;
     writeln!(out, "project: {}", project.display())?;
-    writeln!(out, "config:  {}", config_path.display())?;
+    writeln!(out, "settings: {}", config_path.display())?;
     match state {
         Some(state) => writeln!(out, "state:   {}", state.display())?,
         None => writeln!(out, "state:   none yet; the first chat creates it")?,
     }
-    let config = match Config::load(config_path) {
+    let config = match Settings::load(config_path, state).and_then(|settings| settings.config()) {
         Ok(config) => config,
         Err(error) => {
             writeln!(out, "✗ {error}")?;
@@ -223,18 +275,9 @@ pub fn report(
     let mut healthy = true;
     let mut versions = std::collections::HashMap::new();
     for name in config.profiles.keys() {
-        let provider = super::agent::name(config.profiles[name].provider);
-        let users = config
-            .profiles
-            .iter()
-            .filter(|(_, profile)| profile.fallback.contains(name))
-            .map(|(user, _)| user.as_str())
-            .collect::<Vec<_>>();
-        let role = if users.is_empty() {
-            String::new()
-        } else {
-            format!(" · fallback for {}", users.join(", "))
-        };
+        let provider = agent::name(config.profiles[name].provider);
+        let users = config.users_of(name);
+        let role = role_of(&users);
         match profile_command(&config, name) {
             Ok(binary) => writeln!(
                 out,
@@ -245,14 +288,16 @@ pub fn report(
                     .or_insert_with(|| version(&binary))
             )?,
             Err(problem) => {
-                healthy = false;
+                healthy &= users.is_empty();
                 writeln!(out, "  ✗ {name} ({provider}): {problem}{role}")?;
             }
         }
     }
     // Not counted as unhealthy: see `launch_obstacle`.
-    let gemini = |profile: &Profile| profile.provider == ProviderKind::Gemini;
-    if config.profiles.values().any(gemini)
+    let gemini = |(name, profile): (&String, &Profile)| {
+        profile.provider == ProviderKind::Gemini && !config.users_of(name).is_empty()
+    };
+    if config.profiles.iter().any(gemini)
         && let Err(error) = launch::setup_ready(ProviderKind::Gemini)
     {
         writeln!(out, "  ! {error}")?;
@@ -264,126 +309,40 @@ pub fn report(
     Ok(healthy)
 }
 
-/// The CLIs `init` looks for, in the order it prefers them as workers.
-const KNOWN: [(&str, ProviderKind); 6] = [
-    ("codex", ProviderKind::Codex),
-    ("claude", ProviderKind::Claude),
-    ("gemini", ProviderKind::Gemini),
-    ("agy", ProviderKind::Agy),
-    ("opencode", ProviderKind::Opencode),
-    ("pi", ProviderKind::Pi),
+/// The agent CLIs in the order the first start prefers them.
+pub(in crate::lean) const PREFERRED: [ProviderKind; 6] = [
+    ProviderKind::Codex,
+    ProviderKind::Claude,
+    ProviderKind::Gemini,
+    ProviderKind::Agy,
+    ProviderKind::Opencode,
+    ProviderKind::Pi,
 ];
 
-/// The part of the example that hands all reviews to a profile named `review`.
-const REVIEW_BY_ANOTHER: &str = "\
-# [routing.orchestration]
-# reviewer = \"review\"
-";
-
-/// A configuration that sends work to `worker` and reviews to `reviewer`,
-/// built from the documented example so routing and policy stay current.
-fn initial_config(worker: &str, reviewer: &str) -> Result<String> {
-    let template = crate::config::EXAMPLE_TOML;
-    let providers_start = template
-        .find("[providers.")
-        .ok_or_else(|| crate::Error::Invalid("example configuration has no providers".into()))?;
-    let providers_end = template
-        .find("# Profiles select")
-        .ok_or_else(|| crate::Error::Invalid("example configuration has no profiles".into()))?;
-    let mut providers = String::new();
-    for name in [worker, reviewer] {
-        let table = format!("[providers.{name}]\nbinary = \"{name}\"\n\n");
-        if !providers.contains(&table) {
-            providers.push_str(&table);
-        }
-    }
-    let mut text = format!(
-        "# Written by `antislop init` from the CLIs found on PATH: {worker} works,\n\
-         # {reviewer} reviews. See examples/antislop.toml in the antislop sources\n\
-         # for every option; `antislop doctor` checks this file.\n"
-    );
-    let body = format!(
-        "{}{providers}{}",
-        &template[..providers_start],
-        &template[providers_end..]
-    );
-    let separate_reviewer = worker != reviewer;
-    let mut profile = "";
-    let mut inserted_review_profile = false;
-    for line in body.lines().skip_while(|line| line.starts_with('#')) {
-        if let Some(name) = line
-            .strip_prefix("[profiles.")
-            .and_then(|rest| rest.strip_suffix(']'))
-        {
-            profile = name;
-        } else if line.starts_with('[') {
-            if separate_reviewer && !profile.is_empty() && !inserted_review_profile {
-                text.push_str(&format!(
-                    "[profiles.review]\nprovider = \"{reviewer}\"\neffort = \"high\"\n\n"
-                ));
-                inserted_review_profile = true;
-            }
-            profile = "";
-        }
-        let line = match line {
-            line if !profile.is_empty() && line.starts_with("provider = ") => {
-                format!("provider = \"{worker}\"")
-            }
-            // Model examples name other providers' models.
-            line if !profile.is_empty() && line.starts_with("# model = ") => continue,
-            line => line.to_owned(),
-        };
-        text.push_str(&line);
-        text.push('\n');
-    }
-    if separate_reviewer {
-        text = text.replace(REVIEW_BY_ANOTHER, &REVIEW_BY_ANOTHER.replace("# ", ""));
-    }
-    Config::from_toml(&text)?;
-    Ok(text)
+/// The profiles worth offering: those whose CLI can be launched here, and those
+/// in use.
+pub(in crate::lean) fn usable_profiles(config: &Config) -> Vec<String> {
+    let names = config.profiles.keys().cloned();
+    let usable =
+        |name: &String| profile_command(config, name).is_ok() || !config.users_of(name).is_empty();
+    names.filter(usable).collect()
 }
 
-/// `antislop init`: writes `antislop.toml` in `project` for the CLIs found
-/// on PATH. Refuses to replace an existing file unless `force`.
-pub fn init(project: &Path, force: bool, out: &mut dyn std::io::Write) -> Result<PathBuf> {
-    let path = project.join("antislop.toml");
-    crate::require(
-        force || !path.exists(),
-        &format!(
-            "{} already exists; edit it, or pass --force to replace it",
-            path.display()
-        ),
-    )?;
-    let found = KNOWN
-        .iter()
-        .filter(|(binary, _)| find_executable(Path::new(binary)).is_some())
-        .collect::<Vec<_>>();
-    let names = KNOWN.map(|(binary, _)| binary).join(", ");
-    let (worker, _) = found.first().ok_or_else(|| {
-        crate::Error::Invalid(format!(
-            "none of {names} is on PATH; install one and log in first"
-        ))
-    })?;
-    let (reviewer, _) = found.get(1).unwrap_or(&found[0]);
-    std::fs::write(&path, initial_config(worker, reviewer)?)?;
-    writeln!(out, "wrote {}", path.display())?;
-    writeln!(out, "  {worker} orchestrates and works; {reviewer} reviews")?;
-    for (name, provider, command) in [
-        ("agy", ProviderKind::Agy, "antislop setup agy"),
-        ("gemini", ProviderKind::Gemini, "sudo antislop setup gemini"),
-    ] {
-        if [*worker, *reviewer].contains(&name) && launch::setup_ready(provider).is_err() {
-            writeln!(out, "  run `{command}` once so {name} can reach antislop")?;
-        }
-    }
-    writeln!(out, "next: `antislop doctor`, then `antislop`")?;
-    Ok(path)
+/// The shipped profile of the first agent CLI that can work here.
+pub(in crate::lean) fn first_ready(config: &Config) -> Option<&'static str> {
+    let ready = |provider: &ProviderKind| {
+        let command = profile_command(config, agent::name(*provider));
+        command.is_ok() && launch::setup_ready(*provider).is_ok()
+    };
+    PREFERRED.into_iter().find(ready).map(agent::name)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{Profile, ProviderConfig};
     use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn only_agy_setup_is_part_of_the_launch_check_and_the_executable_comes_first() {
@@ -408,7 +367,6 @@ mod tests {
         let tool = dir.path().join("tool");
         std::fs::write(&tool, "#!/bin/sh\n").unwrap();
         assert_eq!(find_executable(&tool), None, "not executable yet");
-        use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(find_executable(&tool), Some(tool.clone()));
         assert_eq!(find_executable(&dir.path().join("missing")), None);
@@ -416,77 +374,55 @@ mod tests {
         assert_eq!(find_executable(Path::new("antislop-no-such-cli")), None);
     }
 
+    /// A CLI that answers with its version.
+    fn cli(directory: &Path, name: &str) -> PathBuf {
+        let program = directory.join(name);
+        fs::write(&program, "#!/bin/sh\necho 1.0\n").unwrap();
+        fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
+        program
+    }
+
+    /// `agent` and its fallback `backup`, each with a program of its own.
+    fn with_backup(main: PathBuf, backup: PathBuf) -> Config {
+        let mut config = Config::running(ProviderKind::Codex, main.clone());
+        for provider in config.providers.values_mut() {
+            provider.command = main.clone().into();
+        }
+        let agent = config.profiles.get_mut("agent").unwrap();
+        let backup = Profile {
+            command: Some(backup.into()),
+            ..agent.clone()
+        };
+        agent.fallback = vec!["backup".into()];
+        config.profiles.insert("backup".into(), backup);
+        config
+    }
+
     #[test]
     fn a_team_whose_cli_is_missing_is_refused_naming_the_profiles_that_launch() {
         let dir = tempfile::tempdir().unwrap();
-        let codex = dir.path().join("codex");
-        std::fs::write(&codex, "#!/bin/sh\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let text = format!(
-            "{}\n[profiles.working]\nprovider = \"codex\"\neffort = \"high\"\n",
-            crate::config::EXAMPLE_TOML
-                .replace(
-                    "binary = \"codex\"",
-                    &format!("binary = {:?}", codex.display().to_string()),
-                )
-                .replace(
-                    "binary = \"agy\"",
-                    &format!(
-                        "binary = {:?}",
-                        dir.path().join("agy").display().to_string()
-                    ),
-                )
-        );
-        let config = Config::from_toml(&text).unwrap();
-        let problems = launch_problems(&config, [WorkKind::Implementation]);
+        let mut config = with_backup(dir.path().join("missing"), cli(dir.path(), "codex"));
+        config.profiles.get_mut("agent").unwrap().fallback.clear();
+        let problems = launch_problems(&config, ["implementation"]);
         assert!(!problems.is_empty());
-        assert!(
-            problems.iter().all(
-                |problem| problem.contains("is not an executable file or on PATH")
-                    && problem.contains("profiles that can be launched: working")
-            ),
-            "{problems:?}"
-        );
-        let mut fixed = config.clone();
-        for profile in fixed.profiles.values_mut() {
-            profile.provider = ProviderKind::Codex;
-        }
-        assert!(launch_problems(&fixed, [WorkKind::Implementation]).is_empty());
+        let names_both = |problem: &String| {
+            problem.contains("is not an executable file or on PATH")
+                && problem.contains("profiles that can be launched: backup")
+        };
+        assert!(problems.iter().all(names_both), "{problems:?}");
     }
 
     #[test]
     fn a_chain_is_refused_only_when_none_of_its_profiles_can_launch() {
         let dir = tempfile::tempdir().unwrap();
-        let base = initial_config("codex", "codex")
-            .unwrap()
-            .replace("binary = \"codex\"", "binary = \"sh\"")
-            .replace(
-                "[profiles.agent]\n",
-                "[profiles.agent]\nfallback = [\"backup\"]\n",
-            );
-        let missing = |name: &str| {
-            let path = dir.path().join(name).display().to_string();
-            format!("binary = {path:?}\n")
-        };
-        let config = |backup: &str| {
-            let text = format!(
-                "{base}\n[profiles.backup]\nprovider = \"codex\"\neffort = \"high\"\n{backup}"
-            );
-            let mut config = Config::from_toml(&text).unwrap();
-            config.profiles.get_mut("agent").unwrap().binary = Some(dir.path().join("no-main-cli"));
-            config
-        };
-
-        let working = config("");
-        assert_eq!(
-            launch_problems(&working, [WorkKind::Implementation]),
-            Vec::<String>::new()
-        );
+        let main = dir.path().join("no-main-cli");
+        let working = with_backup(main.clone(), "sh".into());
+        let problems = launch_problems(&working, ["implementation"]);
+        assert_eq!(problems, Vec::<String>::new());
         preflight(&working).unwrap();
 
-        let broken = config(&missing("no-backup-cli"));
-        let problems = launch_problems(&broken, [WorkKind::Implementation]);
+        let broken = with_backup(main, dir.path().join("no-backup-cli"));
+        let problems = launch_problems(&broken, ["implementation"]);
         assert_eq!(problems.len(), 1, "{problems:?}");
         let error = preflight(&broken).unwrap_err().to_string();
         for text in [&problems[0], &error] {
@@ -502,97 +438,77 @@ mod tests {
     }
 
     #[test]
-    fn doctor_reports_a_missing_fallback_cli() {
+    fn the_report_names_what_is_missing_among_the_profiles_in_use() {
         let dir = tempfile::tempdir().unwrap();
-        let codex = dir.path().join("codex");
-        fs::write(&codex, "#!/bin/sh\necho 1.0\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&codex, Permissions::from_mode(0o755)).unwrap();
-        let initial = initial_config("codex", "codex").unwrap().replace(
-            "binary = \"codex\"",
-            &format!("binary = {:?}", codex.display().to_string()),
-        );
-        let initial = initial.replace(
-            "[profiles.agent]\n",
-            "[profiles.agent]\nfallback = [\"backup\"]\n",
-        );
-        let path = dir.path().join("antislop.toml");
-        let report_with_backup = |settings: &str| {
-            let text = format!(
-                "{initial}\n[profiles.backup]\nprovider = \"codex\"\neffort = \"high\"\n{settings}"
-            );
-            fs::write(&path, text).unwrap();
+        let path = dir.path().join("settings.toml");
+        let codex = cli(dir.path(), "codex");
+        let missing = dir.path().join("antislop-no-such-cli");
+        let report = |backup: &Path| {
+            let config = with_backup(codex.clone(), backup.into());
+            fs::write(&path, toml::to_string(&config).unwrap()).unwrap();
             let mut out = Vec::new();
             let healthy = report(dir.path(), &path, Some(dir.path()), &mut out).unwrap();
             (healthy, String::from_utf8(out).unwrap())
         };
-
-        let (healthy, text) = report_with_backup("");
+        let (healthy, text) = report(&codex);
         assert!(healthy, "a warning is not a failure: {text}");
         assert!(text.contains("1.0 · fallback for agent\n"), "{text}");
         assert!(
-            text.contains("! profiles.\"agent\".fallback[0]: \"backup\" is also on provider codex"),
+            text.contains("! profile agent: its fallback backup also runs"),
             "{text}"
         );
 
-        let missing = dir.path().join("antislop-no-such-cli");
-        let (healthy, text) =
-            report_with_backup(&format!("binary = {:?}\n", missing.display().to_string()));
+        let (healthy, text) = report(&missing);
         assert!(!healthy, "{text}");
-        let problem = text
-            .lines()
-            .find(|line| line.contains("✗ backup"))
-            .unwrap_or_else(|| panic!("{text}"));
+        let problem = text.lines().find(|line| line.contains("✗ backup"));
+        let problem = problem.unwrap_or_else(|| panic!("{text}"));
         assert!(problem.contains("antislop-no-such-cli"), "{problem}");
         assert!(problem.ends_with(" · fallback for agent"), "{problem}");
     }
 
     #[test]
-    fn the_initial_configuration_routes_work_and_review_to_the_cli_found() {
-        for (worker, reviewer) in [
-            ("codex", "claude"),
-            ("claude", "claude"),
-            ("gemini", "agy"),
-            ("pi", "pi"),
-        ] {
-            let config = Config::from_toml(&initial_config(worker, reviewer).unwrap()).unwrap();
-            let implementation = config
-                .resolve(WorkKind::Implementation, RoleKind::Executor)
-                .unwrap();
-            let review = config
-                .resolve(WorkKind::Implementation, RoleKind::Reviewer)
-                .unwrap();
-            assert_eq!(super::super::agent::name(implementation.provider), worker);
-            assert_eq!(super::super::agent::name(review.provider), reviewer);
-            assert_eq!(config.routing.is_empty(), worker == reviewer);
-            assert_eq!(config.providers.len(), 1 + usize::from(worker != reviewer));
+    fn every_program_is_looked_for_and_the_first_ready_one_is_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::shipped().clone();
+        for provider in config.providers.values_mut() {
+            provider.command = dir.path().join("missing").into();
         }
+        let found = look_for_programs(&config);
+        assert_eq!(found.len(), 6);
+        assert!(
+            found
+                .iter()
+                .all(|(_, presence)| *presence == Presence::Missing)
+        );
+        assert_eq!(first_ready(&config), None);
+
+        let pi = cli(dir.path(), "pi").into();
+        config.providers.get_mut(&ProviderKind::Pi).unwrap().command = pi;
+        let found = look_for_programs(&config);
+        let ready = Presence::Ready("1.0".into());
+        assert!(found.contains(&(ProviderKind::Pi, ready)), "{found:?}");
+        assert_eq!(first_ready(&config), Some("pi"));
     }
+
     #[test]
-    fn pi_direct_and_wrapper_profiles_pass_launch_preflight() {
-        let mut config = Config::from_toml(&initial_config("pi", "pi").unwrap()).unwrap();
-        config.providers.get_mut(&ProviderKind::Pi).unwrap().binary = "sh".into();
-        assert!(profile_command(&config, "agent").is_ok());
+    fn a_program_that_another_one_starts_passes_the_launch_check() {
+        let mut config = Config::running(ProviderKind::Pi, "sh");
         assert!(preflight(&config).is_ok());
-        config.providers.get_mut(&ProviderKind::Pi).unwrap().command =
-            Some(crate::config::CommandLine(vec![
-                "sh".into(),
-                "launch".into(),
-                "pi".into(),
-            ]));
-        assert!(profile_command(&config, "agent").is_ok());
-        assert!(launch_problems(&config, [WorkKind::Implementation]).is_empty());
-        assert!(preflight(&config).is_ok());
-        config.providers.get_mut(&ProviderKind::Pi).unwrap().command =
-            Some(crate::config::CommandLine(vec![
-                "antislop-no-such-pi-wrapper".into(),
-            ]));
-        let error = preflight(&config).unwrap_err().to_string();
+        let mut start = |command: &str| {
+            let command = crate::config::CommandLine::typed(command).unwrap();
+            config
+                .providers
+                .insert(ProviderKind::Pi, ProviderConfig { command });
+            preflight(&config)
+        };
+        start("sh launch pi").unwrap();
+        let error = start("antislop-no-such-pi-wrapper")
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("antislop-no-such-pi-wrapper"), "{error}");
         assert!(
             error.contains("not an executable file or on PATH"),
             "{error}"
         );
-        assert!(KNOWN.contains(&("pi", ProviderKind::Pi)));
     }
 }

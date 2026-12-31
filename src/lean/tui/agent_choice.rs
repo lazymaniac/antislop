@@ -3,17 +3,18 @@
 
 mod profiles;
 mod render;
-mod rows;
+pub(super) mod rows;
 #[cfg(test)]
 mod tests;
 
 use super::view::{View, clean_line};
+use crate::config::{Change, OwnAgents, Settings};
 use crate::lean::tasks::{AgentSet, OptionalAgent, SuggestedAgent};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
-use profiles::{ProfileEdit, Profiles};
+use profiles::Profiles;
+pub(super) use profiles::following;
 use ratatui::layout::{Position, Rect};
-use rows::{ROWS, Row};
-use serde_json::Value;
+use rows::Row;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Purpose {
@@ -41,8 +42,8 @@ pub struct AgentChoice {
     planned: bool,
     /// Missing until the daemon has answered.
     profiles: Option<Result<Profiles, String>>,
-    /// The configuration that is being saved.
-    saving: Option<String>,
+    /// The changed profiles are being saved.
+    saving: bool,
     /// Why the last key did nothing.
     problem: Option<String>,
     cursor: usize,
@@ -57,7 +58,7 @@ impl AgentChoice {
             .suggested_agents
             .iter()
             .map(|suggested| SuggestedAgent {
-                agent: suggested.agent,
+                agent: suggested.agent.clone(),
                 reason: clean_line(&suggested.reason),
             });
         let mut choice = Self {
@@ -80,7 +81,7 @@ impl AgentChoice {
             suggested: Vec::new(),
             planned: false,
             profiles: None,
-            saving: None,
+            saving: false,
             problem: None,
             cursor: 0,
             hits: Vec::new(),
@@ -89,51 +90,56 @@ impl AgentChoice {
         choice
     }
 
-    /// The first row that Space changes.
-    fn first_choice(&self) -> usize {
-        let mut rows = ROWS.iter();
-        rows.position(|row| row.optional().is_some() && !self.locked(*row))
-            .unwrap_or(0)
-    }
-
-    /// The configuration as the daemon returned it.
-    pub fn show_profiles(&mut self, reply: Result<Value, String>) {
-        self.profiles = Some(reply.and_then(Profiles::read));
-    }
-
-    /// The changed configuration to save before the choice applies.
-    pub(in crate::lean::tui) fn save_profiles(&mut self) -> Option<ProfileEdit> {
-        let Some(Ok(profiles)) = &self.profiles else {
-            return None;
-        };
-        let edit = profiles.edit();
-        match edit {
-            Ok(edit) => {
-                self.saving = edit.as_ref().map(|edit| edit.toml.clone());
-                edit
-            }
-            Err(error) => {
-                self.problem = Some(error);
-                None
-            }
+    /// The agents that the user added, as far as they are known yet.
+    fn own_agents(&self) -> &OwnAgents {
+        static NOBODY: OwnAgents = OwnAgents::new();
+        match &self.profiles {
+            Some(Ok(profiles)) => profiles.own_agents(),
+            _ => &NOBODY,
         }
     }
 
-    pub fn has_problem(&self) -> bool {
-        self.problem.is_some()
+    fn rows(&self) -> Vec<Row> {
+        rows::rows(self.own_agents())
     }
 
-    pub fn is_saving(&self, toml: &str) -> bool {
-        self.saving.as_deref() == Some(toml)
+    fn last_row(&self) -> usize {
+        self.rows().len() - 1
+    }
+
+    /// The first row that Space changes.
+    fn first_choice(&self) -> usize {
+        let mut rows = self.rows().into_iter();
+        rows.position(|row| row.optional().is_some() && !self.locked(&row))
+            .unwrap_or(0)
+    }
+
+    /// The settings as the daemon returned them.
+    pub fn show_profiles(&mut self, reply: Result<Settings, String>) {
+        self.profiles = Some(reply.and_then(|settings| Profiles::read(&settings)));
+    }
+
+    /// The changed profiles, to save before the choice applies.
+    pub fn save_profiles(&mut self) -> Vec<Change> {
+        let changes = match &self.profiles {
+            Some(Ok(profiles)) => profiles.changes(),
+            _ => Vec::new(),
+        };
+        self.saving = !changes.is_empty();
+        changes
+    }
+
+    pub fn is_saving(&self) -> bool {
+        self.saving
     }
 
     pub fn save_failed(&mut self, error: String) {
-        self.saving = None;
+        self.saving = false;
         self.problem = Some(error);
     }
 
     pub fn key(&mut self, key: KeyEvent) -> Outcome {
-        if self.saving.is_some() && key.code != KeyCode::Esc {
+        if self.saving && key.code != KeyCode::Esc {
             return Outcome::Stay;
         }
         self.problem = None;
@@ -144,11 +150,11 @@ impl AgentChoice {
             KeyCode::Up | KeyCode::Char('k') => self.step(false),
             KeyCode::Down | KeyCode::Char('j') => self.step(true),
             KeyCode::Home => self.cursor = 0,
-            KeyCode::End => self.cursor = ROWS.len() - 1,
+            KeyCode::End => self.cursor = self.last_row(),
             KeyCode::Char(' ') => self.toggle(),
             KeyCode::Char('p') => self.next_profile(),
-            KeyCode::Char('a') => self.replace(AgentSet::all()),
-            KeyCode::Char('0') => self.replace(AgentSet::NONE),
+            KeyCode::Char('a') => self.choose_everybody(),
+            KeyCode::Char('0') => self.replace(&AgentSet::NONE),
             _ => {}
         }
         Outcome::Stay
@@ -156,7 +162,7 @@ impl AgentChoice {
 
     pub fn step(&mut self, down: bool) {
         self.cursor = if down {
-            (self.cursor + 1).min(ROWS.len() - 1)
+            (self.cursor + 1).min(self.last_row())
         } else {
             self.cursor.saturating_sub(1)
         };
@@ -170,59 +176,66 @@ impl AgentChoice {
         }
     }
 
-    fn locked(&self, row: Row) -> bool {
+    fn locked(&self, row: &Row) -> bool {
         self.planned && row.optional().is_some_and(OptionalAgent::prepares_plan)
     }
 
     fn next_profile(&mut self) {
-        let row = ROWS[self.cursor];
-        if self.locked(row) {
+        let row = self.rows().swap_remove(self.cursor);
+        if self.locked(&row) {
             return;
         }
         self.problem = match &mut self.profiles {
-            None => Some("The configuration is still being read.".into()),
+            None => Some("The settings are still being read.".into()),
             Some(Err(error)) => Some(error.clone()),
             Some(Ok(profiles)) => (!profiles.next(row.seat()))
-                .then(|| "There is only one profile. Add another in the configuration (C).".into()),
+                .then(|| "There is only one profile. Add another in the settings (C).".into()),
         };
     }
 
     fn toggle(&mut self) {
         use OptionalAgent::{CodeQuality, StaticChecks};
-        let row = ROWS[self.cursor];
-        let Some(agent) = row.optional().filter(|_| !self.locked(row)) else {
+        let row = self.rows().swap_remove(self.cursor);
+        let Some(agent) = row.optional().filter(|_| !self.locked(&row)) else {
             return;
         };
-        self.agents = if self.agents.has(agent) {
-            self.agents.without(agent)
-        } else if agent == CodeQuality && !self.agents.has(StaticChecks) {
-            self.agents.with(StaticChecks)
+        let agents = self.agents.clone();
+        self.agents = if agents.has(agent) {
+            agents.without(agent)
+        } else if *agent == CodeQuality && !agents.has(&StaticChecks) {
+            agents.with(StaticChecks)
         } else {
-            self.agents.with(agent)
+            agents.with(agent.clone())
         };
     }
 
-    fn replace(&mut self, chosen: AgentSet) {
-        let locked = |agent: &OptionalAgent| self.locked(Row::Optional(*agent));
-        let kept = self.agents.iter().filter(locked);
+    fn choose_everybody(&mut self) {
+        let rows = self.rows();
+        let everybody = rows.iter().filter_map(Row::optional).cloned();
+        self.replace(&everybody.collect());
+    }
+
+    fn replace(&mut self, chosen: &AgentSet) {
+        let locked = |agent: &OptionalAgent| self.locked(&Row::Optional(agent.clone()));
+        let kept = self.agents.iter().filter(|agent| locked(agent));
         let new = chosen.iter().filter(|agent| !locked(agent));
-        self.agents = kept.chain(new).collect();
+        self.agents = kept.chain(new).cloned().collect();
     }
 
     /// The form in which the agent of a row works, if the user chose it.
-    fn form(&self, row: Row) -> Option<OptionalAgent> {
-        let kind = row.optional()?.kind();
-        self.agents.iter().find(|agent| agent.kind() == kind)
+    fn form(&self, row: &Row) -> Option<&OptionalAgent> {
+        let agent = row.optional()?;
+        self.agents.iter().find(|chosen| chosen.stands_for(agent))
     }
 
     /// Why the orchestrator suggests the agent of a row.
-    fn reason(&self, row: Row) -> &str {
+    fn reason(&self, row: &Row) -> &str {
         let Some(agent) = row.optional() else {
             return "";
         };
         let mut suggested = self.suggested.iter();
         suggested
-            .find(|suggested| suggested.agent.kind() == agent.kind())
+            .find(|suggested| suggested.agent.stands_for(agent))
             .map_or("", |suggested| &suggested.reason)
     }
 }

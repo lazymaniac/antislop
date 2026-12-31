@@ -773,11 +773,8 @@ mod cancellation_tests {
     #[test]
     fn cancelled_plan_does_not_publish_or_wake_orchestration() {
         let directory = tempfile::tempdir().unwrap();
-        let mut configuration = Config::example();
-        for provider in configuration.providers.values_mut() {
-            provider.binary = directory.path().join("must-not-launch");
-            provider.command = None;
-        }
+        let program = directory.path().join("must-not-launch");
+        let configuration = Config::running(crate::config::ProviderKind::Agy, program);
         let core = Core::open(&directory.path().join("state"), configuration).unwrap();
         let conversation = core.store.test_conversation(directory.path()).id;
         for blocked in [false, true] {

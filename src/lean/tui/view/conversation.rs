@@ -282,7 +282,7 @@ impl View {
             && !self.pending_scope_revision
             && self
                 .goal_agents()
-                .has(crate::lean::tasks::OptionalAgent::FinalAudit)
+                .has(&crate::lean::tasks::OptionalAgent::FinalAudit)
             && !self.tasks.is_empty()
             && self.tasks.iter().all(|task| task.status == "approved")
             && !self.agents.get(AUDITOR).is_some_and(|agent| agent.running)

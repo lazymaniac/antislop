@@ -1,40 +1,35 @@
 # Settings
 
-The settings of a project are in `antislop.toml` in its top directory. `C` opens
-them in the app, and `Ctrl+S` there checks and applies them. `antislop init`
-writes the file for the CLIs it finds, and `antislop doctor` checks it.
+`C` opens the settings. Every change is saved at once, and applies at once;
+agents at work finish with their old profile. antislop keeps the settings in a
+folder of its own and writes nothing into your project.
 
-- providers: the CLIs that antislop may use.
-- profiles: a provider with a model and an effort (low, medium, high, xhigh).
-  Without a model the CLI chooses.
-- orchestrator: the profile that talks to you. It also does and reviews all
-  other work, unless routing says otherwise.
-- policy: `local_commits = false` leaves approved changes uncommitted on the
-  branch of the session. `single_agent = true` runs one agent at a time, for
-  local models.
-- routing: other profiles for some of the work.
-- verification: commands of your project that must pass. See the topic checks.
-- code_size: limits for written code. See the topic checks.
-- review_risks: your own checks for reviewers. See the topic risks.
+- Programs: the agent CLIs on this computer. antislop finds them by itself;
+  `r` looks again after you installed one. `Enter` changes the command, for
+  example to start Pi through another program.
+- Profiles: a program with a model and an effort. Without a model the CLI
+  chooses. `n` makes one, `y` copies one, `x` twice deletes one.
+- Agents: who does which work. `Enter` opens an agent with its profile, the
+  profile of its reviewer and its checks. `p` gives it the next profile, and `n`
+  makes an agent of your own. See the topic agents.
+- Checks: what reviewers look for. See the topic checks.
+- Project: commands of your project that must pass, limits for the size of code,
+  and how antislop works. `Commit accepted work` off leaves changes uncommitted
+  on the branch of the session. `One agent at a time` is for local models.
 
-## Other profiles for some work
+## For all projects, or for one
 
-    [routing.orchestration]
-    reviewer = "review"
+Programs and profiles are the same everywhere. On the other pages the line
+"For:" says where a change holds, and `o` switches it: all projects, or only the
+one that is open. A row with `only here` differs from the other projects, and `x`
+takes that back.
 
-    [routing.implementation]
-    executor = "coder"
+## Who does what
 
-An executor does the work, a reviewer checks it. Without an executor it is the
-profile of the orchestrator. Without a reviewer it is the one of
-`routing.orchestration`, which also reviews plans.
+An agent without a profile of its own has the one of the orchestrator, the agent
+that talks to you. A reviewer without one has the one that reviews plans.
 
-Kinds of work: orchestration, options, planning, architecture, implementation,
-code_quality, testing, security_performance, research, writing, analysis,
-delivery, ui_design.
+## The first start
 
-## When a change applies
-
-What you save in the app applies at once; agents at work finish with their old
-profile. A file that you edit by hand applies when antislop starts again after
-the work has ended.
+The first agent CLI that is ready does all the work until you change it.
+`antislop doctor` says what is ready and what is missing.

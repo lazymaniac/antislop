@@ -75,8 +75,8 @@ impl Core {
 
     /// Whether an auditor looks at every finished plan of the session.
     pub(super) fn audits_delivery(&self, conversation: &str) -> Result<bool> {
-        let agents = self.store.agents(conversation)?;
-        Ok(agents.has(tasks::OptionalAgent::FinalAudit))
+        let agents = self.agents(conversation)?;
+        Ok(agents.has(&tasks::OptionalAgent::FinalAudit))
     }
 
     fn append_plan_audit(
@@ -567,7 +567,7 @@ mod tests {
         let core = Core::open_example(&dir.path().join("state"));
         let conversation = core.store.test_conversation(&project).id;
         core.store
-            .choose_agents(&conversation, tasks::AgentSet::NONE)
+            .choose_agents(&conversation, &tasks::AgentSet::NONE)
             .unwrap();
         let task = core.store.test_task(
             &conversation,

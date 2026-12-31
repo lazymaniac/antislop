@@ -629,7 +629,7 @@ fn task_schema_exposes_only_its_completion_and_actual_checks() {
     assert!(schema["properties"]["goal"].is_object());
     assert!(schema["properties"]["C1"].is_object());
     assert!(schema["properties"]["C1"].get("description").is_none());
-    let scoped = crate::lean::tasks::review_obligations(&task, &crate::lean::risks::default_for_task(&task));
+    let scoped = crate::lean::tasks::obligations_for(&task, crate::lean::risks::default_for_task(&task));
     let ids = scoped.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
     assert_eq!(review["inputSchema"]["properties"]["findings"]["items"]["properties"]["check"]["enum"], json!(ids));
     assert_eq!(schema["required"].as_array().unwrap().len(),scoped.len());
@@ -648,13 +648,13 @@ fn task_schema_exposes_only_its_completion_and_actual_checks() {
     });
     let review = list.iter().find(|entry| entry["name"] == "review").unwrap();
     let schema = &review["inputSchema"]["properties"]["checks"];
-    assert_eq!(schema["required"], json!(["goal", "C1", "R9001", "R086", "H001", "H003", "H004", "H005", "H006", "H007", "H008", "H009", "H010", "H011"]));
+    assert_eq!(schema["required"], json!(["goal", "C1", "R9001", "R086"]));
     assert!(schema["properties"]["R9001"].is_object());
     assert!(schema["properties"]["R086"].is_object());
     assert!(schema["properties"].get("R001").is_none());
     assert_eq!(
         review["inputSchema"]["properties"]["findings"]["items"]["properties"]["check"]["enum"],
-        json!(["goal", "C1", "R9001", "R086", "H001", "H003", "H004", "H005", "H006", "H007", "H008", "H009", "H010", "H011"])
+        json!(["goal", "C1", "R9001", "R086"])
     );
     // An explicit empty pin requires only goal and authored criteria.
     let list = scoped_tool_list(&State {
@@ -666,7 +666,7 @@ fn task_schema_exposes_only_its_completion_and_actual_checks() {
     let review = list.iter().find(|entry| entry["name"] == "review").unwrap();
     assert_eq!(
         review["inputSchema"]["properties"]["checks"]["required"],
-        json!(["goal", "C1", "H001", "H003", "H004", "H005", "H006", "H007", "H008", "H009", "H010", "H011"])
+        json!(["goal", "C1"])
     );
 }
 
@@ -924,13 +924,23 @@ fn every_allowed_tool_is_dispatchable_by_gateway() {
 
 #[test]
 fn the_orchestrator_suggests_agents_together_with_the_requirements() {
-    use crate::lean::mcp::tools::tool_list;
+    use crate::config::OwnAgent;
+    use crate::lean::mcp::tools::scoped_tool_list;
     use crate::lean::tasks::OptionalAgent;
-    let list = tool_list("orchestrator");
+    let menus = OwnAgent { task: "Reads every menu.".into(), changes_code: false };
+    let list = scoped_tool_list(&State {
+        role: "orchestrator".into(),
+        interviewing: true,
+        own_agents: [("Menus".to_owned(), menus)].into(),
+        ..State::default()
+    });
     let submit = list.iter().find(|entry| entry["name"] == "submit_requirements").unwrap();
     let agents = &submit["inputSchema"]["properties"]["agents"];
+    assert!(agents.to_string().contains("Reads every menu."), "{agents}");
     let suggestion = &agents["items"]["properties"];
-    assert_eq!(suggestion["agent"]["enum"], json!(OptionalAgent::ALL.map(OptionalAgent::name)));
+    let shipped = OptionalAgent::SHIPPED.iter().map(OptionalAgent::name);
+    let names: Vec<_> = shipped.chain(["Menus"]).collect();
+    assert_eq!(suggestion["agent"]["enum"], json!(names));
     assert_eq!(suggestion["reason"]["type"], "string");
 }
 
@@ -1053,7 +1063,7 @@ fn review_selection_limits_cover_real_mcp_artifacts() {
     }))
     .unwrap();
 
-    let obligations = crate::lean::tasks::review_obligations(&contract, &selected);
+    let obligations = crate::lean::tasks::obligations_for(&contract, &selected);
     let checks = obligations
         .iter()
         .map(|(id, _)| (id.clone(), json!({"status":"ok", "note":"x"})))
@@ -1160,19 +1170,17 @@ fn many_small_review_checks_leave_absolute_body_headroom() {
         encoded += size;
         selected.push((id, "x".to_owned()));
     }
-    let admit = |selected: &[(String, String)]| {
-        crate::config::review_risks::validate_admission(
-            selected
-                .iter()
-                .map(|(id, text)| (id.as_str(), text.as_str())),
-        )
-    };
+    fn pairs(selected: &[(String, String)]) -> impl Iterator<Item = (&str, &str)> + Clone {
+        selected.iter().map(|(id, text)| (id.as_str(), text.as_str()))
+    }
     let last = selected.len() - 1;
     selected[last].1.push_str(&"x".repeat(limit - encoded));
-    let accounting = admit(&selected).unwrap();
+    crate::config::review_risks::validate_admission(pairs(&selected)).unwrap();
+    let accounting = crate::config::review_risks::account_selection(pairs(&selected)).unwrap();
     assert_eq!(accounting.encoded_bytes, limit);
     selected[last].1.push('x');
-    let error = admit(&selected).unwrap_err().to_string();
+    let error = crate::config::review_risks::validate_admission(pairs(&selected));
+    let error = error.unwrap_err().to_string();
     assert!(error.contains("1048577"), "{error}");
     assert!(error.contains("1 MiB"), "{error}");
     selected[last].1.pop();
@@ -1197,7 +1205,7 @@ fn many_small_review_checks_leave_absolute_body_headroom() {
         "jsonrpc":"2.0", "id":1, "result":{"prompt":prompt}
     }))
     .unwrap();
-    let obligations = crate::lean::tasks::review_obligations(&contract, &selected);
+    let obligations = crate::lean::tasks::obligations_for(&contract, &selected);
     let checks = obligations
         .iter()
         .map(|(id, _)| (id.clone(), json!({"status":"ok", "note":"x"})))

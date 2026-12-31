@@ -131,6 +131,10 @@ pub struct TaskContract {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub result_inputs: Vec<ResultInput>,
     pub kind: WorkKind,
+    /// The name of the user's own agent that does the task. Its kind is then
+    /// `Custom`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_agent: Option<String>,
     #[serde(default)]
     pub reviewer: ReviewerSpec,
 }
@@ -154,6 +158,12 @@ impl TaskContract {
                 self.id
             ),
         )
+    }
+
+    /// Who does the task, as the settings call them.
+    pub fn agent(&self) -> &str {
+        let own = self.own_agent.as_deref();
+        own.unwrap_or(work_kind_name(self.kind))
     }
 
     pub fn change_kind(&self) -> ChangeKind {

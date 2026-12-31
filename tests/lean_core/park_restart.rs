@@ -15,7 +15,7 @@ fn limited_project(dir: &Path) {
     init_project(&dir.join("project"));
     let codex = fake_codex(dir);
     let config = common::fixture_config_toml(&codex, None);
-    std::fs::write(dir.join("antislop.toml"), config).unwrap();
+    std::fs::write(dir.join("settings.toml"), config).unwrap();
     let home = dir.join("codex-home");
     for (suffix, text) in [
         ("refusal", "You've hit your usage limit\n"),
@@ -34,8 +34,8 @@ fn frontend(dir: &Path) -> common::ChildGuard {
     common::assert_test_socket(Path::new("../state"), &project);
     Command::new(env!("CARGO_BIN_EXE_antislop"))
         .current_dir(&project)
-        .args(["chat", "--state", "../state", "--config"])
-        .arg(dir.join("antislop.toml").canonicalize().unwrap())
+        .args(["chat", "--state", "../state"])
+        .env("ANTISLOP_CONFIG_DIR", dir)
         .arg(QUESTION)
         .env("ANTISLOP_PARK_GRACE_SECS", "1")
         .env("ANTISLOP_PARK_POLL_SECS", "1")

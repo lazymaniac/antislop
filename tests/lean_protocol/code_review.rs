@@ -54,7 +54,7 @@ impl Screen {
         }
         let config = write_config(&root, &fake_codex(&root), &fake_agy(&root));
         let text = fs::read_to_string(&config).unwrap();
-        let commands = format!("[verification]\ncommands = [{:?}]", command(&barrier));
+        let commands = format!("[commands.1]\nrun = {:?}", command(&barrier));
         fs::write(&config, format!("{text}\n{commands}\n")).unwrap();
         let state = root.join("state");
         Self {

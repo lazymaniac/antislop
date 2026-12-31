@@ -30,7 +30,7 @@ fn start_daemon(root: &Path, project: &Path) -> Daemon {
     fs::write(&script, ORCHESTRATOR).unwrap();
     support::install_task_protocol(&script);
     common::interactive(&script);
-    let config = root.join("antislop.toml");
+    let config = root.join("settings.toml");
     fs::write(&config, common::fixture_config_toml(&script, None)).unwrap();
     Daemon::start(project, &config, &root.join("state"), None)
 }

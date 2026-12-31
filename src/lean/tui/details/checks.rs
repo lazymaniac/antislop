@@ -70,10 +70,9 @@ pub fn check_rows(stored: &Value) -> Vec<CheckRow> {
     let pairs = match (projected, &spec) {
         (Some(pairs), _) => pairs,
         // Legacy fixture fallback: explicitly named shipped defaults.
-        (None, Some(spec)) => crate::lean::tasks::review_obligations(
-            spec,
-            &crate::lean::risks::default_for_task(spec),
-        ),
+        (None, Some(spec)) => {
+            crate::lean::tasks::obligations_for(spec, crate::lean::risks::default_for_task(spec))
+        }
         (None, None) => return Vec::new(),
     };
     pairs

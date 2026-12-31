@@ -64,7 +64,7 @@ fn ensure_accepting(core: &Core, request: &Request) -> Result<()> {
         )
         || matches!(
             request,
-            Request::Control(C::Start | C::StartIn { .. } | C::SetConfig { .. })
+            Request::Control(C::Start | C::StartIn { .. } | C::ChangeSettings { .. })
                 | Request::Session(S::DeleteSession { .. })
         );
     require(
@@ -289,11 +289,11 @@ pub(super) struct Context<'a> {
 }
 
 mod code_review;
-mod config;
 mod control;
 mod conversation;
 mod history;
 mod planning;
+mod settings;
 mod terminal;
 
 impl Context<'_> {

@@ -42,7 +42,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{}}}}))
         "#!/usr/bin/env python3\nimport json\nprint(json.dumps({'event':'result','result':{'status':'SUCCESS','response':'ok','usage':{}}}))\n",
     );
     let text = common::fixture_config_toml(&dir.join("codex"), Some(&dir.join("agy")));
-    std::fs::write(dir.join("antislop.toml"), text).unwrap();
+    std::fs::write(dir.join("settings.toml"), text).unwrap();
     dir.canonicalize().unwrap()
 }
 
@@ -53,17 +53,20 @@ struct Daemon {
 
 impl Daemon {
     fn start(project: &Path) -> Self {
+        Self::with_settings(project, &project.join("settings.toml"))
+    }
+
+    fn with_settings(project: &Path, config: &Path) -> Self {
         common::runtime_environment(project);
         let state = antislop::lean::paths::open_project_state(project)
             .unwrap()
             .path;
-        let config = project.join("antislop.toml");
-        let mut command = common::daemon_command(project, &config, &state, None);
+        let mut command = common::daemon_command(project, config, &state, None);
         command.current_dir(project);
         let daemon = common::Daemon::launch(command, &state, None);
         let client = Client::connect(
             project,
-            &config,
+            config,
             &state,
             Path::new(env!("CARGO_BIN_EXE_antislop")),
         )
@@ -236,109 +239,37 @@ fn opening_a_project_uses_global_state_without_consent_or_local_artifacts() {
 }
 
 #[test]
-fn configuration_precedence_and_errors_without_creating_state() {
-    // Resolve in an isolated child so concurrent tests never mutate process env.
-    if let Some(project) = std::env::var_os("ANTISLOP_TEST_RESOLVE_PROJECT") {
-        let selected = antislop::lean::cli::resolve_config(Path::new(&project), None).unwrap();
-        println!("SELECTED={}", selected.display());
-        return;
-    }
+fn settings_come_from_one_place_and_never_from_the_project() {
     let root = common::tempdir();
     let project = root.path().join("project");
     let global = root.path().join("global");
     std::fs::create_dir(&project).unwrap();
     std::fs::create_dir(&global).unwrap();
-    let local_file = project.join("antislop.toml");
-    let global_file = global.join("antislop.toml");
-    let valid = include_str!("../examples/antislop.toml");
-    let runtime = root.path().join("runtime");
-    let state = runtime.join("projects").join("project");
-    std::fs::create_dir_all(&state).unwrap();
-    std::fs::write(
-        state.join(".project-id"),
-        antislop::lean::paths::project_identity(&project).unwrap(),
-    )
-    .unwrap();
-    let shadow = state.join("antislop.toml");
-    std::fs::write(&shadow, "invalid stale runtime configuration").unwrap();
-    let run = |args: &[&str]| {
+    std::fs::write(project.join("antislop.toml"), "of an earlier version").unwrap();
+    let doctor = |home: &Path| {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
             .current_dir(&project)
-            .env("ANTISLOP_CONFIG_DIR", &global)
-            .env("ANTISLOP_STATE_ROOT", &runtime)
-            .args(args)
-            .stdin(std::process::Stdio::null())
+            .env("ANTISLOP_CONFIG_DIR", home)
+            .env("ANTISLOP_STATE_ROOT", root.path().join("runtime"))
+            .arg("doctor")
             .output()
             .unwrap();
-        assert!(!output.status.success());
-        assert!(!project.join(".antislop").exists());
-        String::from_utf8(output.stderr).unwrap()
+        String::from_utf8(output.stdout).unwrap()
     };
-    let assert_selected = |expected: &Path| {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "configuration_precedence_and_errors_without_creating_state",
-                "--nocapture",
-            ])
-            .env("ANTISLOP_TEST_RESOLVE_PROJECT", &project)
-            .env("ANTISLOP_CONFIG_DIR", &global)
-            .env("ANTISLOP_STATE_ROOT", &runtime)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        assert!(String::from_utf8(output.stdout).unwrap().contains(&format!(
-            "SELECTED={}",
-            expected.canonicalize().unwrap().display()
-        )));
-    };
-    // A stale runtime file is never a candidate, even without local/user files.
-    let error = run(&["chat", "hello"]);
-    assert!(error.contains("no configuration at"), "{error}");
-    assert!(error.contains(local_file.to_str().unwrap()), "{error}");
-    assert!(error.contains(global_file.to_str().unwrap()), "{error}");
-    assert!(!global_file.exists());
-    // Only project, only global, then both: assert the actual canonical selection.
-    std::fs::write(&local_file, valid).unwrap();
-    assert_selected(&local_file);
-    std::fs::remove_file(&local_file).unwrap();
-    std::fs::write(&global_file, valid).unwrap();
-    assert_selected(&global_file);
-    std::fs::write(&local_file, valid).unwrap();
-    assert_selected(&local_file);
-    std::fs::write(&global_file, "invalid TOML").unwrap();
-    // A broken project file must not fall back to the valid global file.
-    std::fs::write(&global_file, valid).unwrap();
-    std::fs::write(&local_file, "invalid TOML").unwrap();
-    assert_selected(&local_file);
-    assert!(run(&["chat", "hello"]).contains("invalid TOML configuration"));
-    // An explicit file wins even over the broken project file.
-    std::fs::write(project.join("custom.toml"), valid).unwrap();
-    assert_eq!(
-        antislop::lean::cli::resolve_config(&project, Some(Path::new("custom.toml"))).unwrap(),
-        project.join("custom.toml").canonicalize().unwrap()
-    );
-    let error = run(&["chat", "--config", "absent.toml", "hello"]);
-    assert!(
-        error.contains(project.join("absent.toml").to_str().unwrap()),
-        "{error}"
-    );
-    assert!(error.contains("No such file"), "{error}");
-    let link = project.join("linked.toml");
-    std::os::unix::fs::symlink(project.join("custom.toml"), &link).unwrap();
-    assert_eq!(
-        antislop::lean::cli::resolve_config(&project, Some(&link)).unwrap(),
-        project.join("custom.toml").canonicalize().unwrap()
-    );
-    assert_eq!(
-        std::fs::read_to_string(&shadow).unwrap(),
-        "invalid stale runtime configuration"
-    );
-    assert!(!state.join("core.db").exists());
+    let settings = global.join("settings.toml");
+    let text = common::fixture_config_toml(Path::new("/bin/sh"), None);
+    std::fs::write(&settings, text).unwrap();
+    let report = doctor(&global);
+    assert!(report.contains("/bin/sh"), "{report}");
+    std::fs::write(&settings, "nonsense").unwrap();
+    let report = doctor(&global);
+    assert!(report.contains(settings.to_str().unwrap()), "{report}");
+    let left: Vec<_> = std::fs::read_dir(&project).unwrap().collect();
+    assert_eq!(left.len(), 1, "nothing is added to the project: {left:?}");
 }
 
 #[test]
-fn worktree_cleanup_keeps_history_and_uses_the_remaining_checkout_config() {
+fn worktree_cleanup_keeps_history_and_the_settings_of_the_project() {
     let root = common::tempdir();
     let primary = project(root.path(), "primary");
     common::runtime_environment(&primary);
@@ -381,12 +312,8 @@ fn worktree_cleanup_keeps_history_and_uses_the_remaining_checkout_config() {
         "--detach",
         checkout.to_str().unwrap(),
     ]);
-    std::fs::copy(
-        primary.join("antislop.toml"),
-        checkout.join("antislop.toml"),
-    )
-    .unwrap();
-    let daemon = Daemon::start(&checkout);
+    let config = primary.join("settings.toml");
+    let daemon = Daemon::with_settings(&checkout, &config);
     let state = daemon.conn.client.state_dir().to_path_buf();
     let conversation = daemon
         .conn
@@ -414,7 +341,7 @@ fn worktree_cleanup_keeps_history_and_uses_the_remaining_checkout_config() {
     );
     let client = Client::connect(
         &primary,
-        &primary.join("antislop.toml"),
+        &config,
         &state,
         Path::new(env!("CARGO_BIN_EXE_antislop")),
     )
@@ -426,11 +353,7 @@ fn worktree_cleanup_keeps_history_and_uses_the_remaining_checkout_config() {
         .unwrap();
     assert_ne!(
         attached["pid"], before["pid"],
-        "the idle daemon adopts the remaining checkout source"
-    );
-    assert_eq!(
-        attached["config"],
-        primary.join("antislop.toml").to_string_lossy().as_ref()
+        "the idle daemon moves to the remaining checkout"
     );
     let read_history = |client: &Client| {
         client
@@ -452,7 +375,7 @@ fn worktree_cleanup_keeps_history_and_uses_the_remaining_checkout_config() {
     drop(daemon);
     let restarted = Client::connect(
         &primary,
-        &primary.join("antislop.toml"),
+        &config,
         &state,
         Path::new(env!("CARGO_BIN_EXE_antislop")),
     )
@@ -461,7 +384,6 @@ fn worktree_cleanup_keeps_history_and_uses_the_remaining_checkout_config() {
     Client::stop(&state, true).unwrap();
     assert!(!history["events"].as_array().unwrap().is_empty());
     assert!(state.join("core.db").exists());
-    assert!(!state.join("antislop.toml").exists());
     assert!(!primary.join(".antislop").exists());
 }
 
@@ -491,7 +413,7 @@ fn read_only_commands_create_no_state_for_a_project_without_any() {
         ["activate", "--cancel", "--request-id", "missing"],
         ["activate", "--status", "--request-id", "missing"],
         ["activate", "--binary", "codex", "--new"],
-        ["chat", "--config", "absent.toml", "hello"],
+        ["chat", "--state", "elsewhere", "--unknown"],
     ] {
         assert!(!run(&args).status.success(), "{args:?}");
     }

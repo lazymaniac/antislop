@@ -17,7 +17,6 @@ use unicode_width::UnicodeWidthStr;
 
 pub use catalog::{Action, Command, ConversationItem, Kind, Picker, ProjectItem};
 pub use help::Help;
-pub(super) use help::wrap_hint;
 
 #[cfg(test)]
 mod tests;

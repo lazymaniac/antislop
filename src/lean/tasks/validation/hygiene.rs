@@ -3,8 +3,7 @@
 
 use super::super::*;
 
-/// Stable ids for the hygiene obligations appended to independent code
-/// reviews. Reserved in authored acceptance criteria so a verdict cannot
+/// Stable ids for the hygiene obligations. Reserved in authored acceptance criteria so a verdict cannot
 /// have two different obligations under one coverage key. H002 is retired:
 /// the runtime measures whitespace itself.
 pub const HYGIENE_OBLIGATION_IDS: [&str; 10] = [
@@ -71,13 +70,10 @@ pub fn hygiene_obligations() -> Vec<(String, String)> {
         .collect()
 }
 
-/// Whether this is an independent task review that owes the hygiene checks:
-/// a `reviewer:` turn for a code-changing task that is not an Options task,
-/// an Options owner or an Options-prerequisite dependent. Other review roles
-/// (plain `code-review`, `auditor`, `plan-reviewer`) keep the authored list.
-pub fn task_review_applies(task: &TaskContract, role: &str) -> bool {
-    role.strip_prefix("reviewer:").is_some()
-        && task.changes_code()
+/// Whether the review of a task owes the hygiene checks: it changes code and is
+/// not an Options task, an Options owner or an Options-prerequisite dependent.
+pub fn task_review_applies(task: &TaskContract) -> bool {
+    task.changes_code()
         && task.kind != WorkKind::Options
         && task.options_for.is_none()
         && !super::super::worker::has_options_prerequisite(task)

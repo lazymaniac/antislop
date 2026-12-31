@@ -9,7 +9,7 @@ use std::collections::HashSet;
 /// The most files that still make a small change.
 const SMALL_FILES: usize = 3;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Recommendation {
     pub agents: AgentSet,
     /// One sentence.
@@ -26,7 +26,7 @@ pub fn recommend(marked: &[(Source, Option<&str>)]) -> Option<Recommendation> {
     let files = marked.iter().filter_map(|(_, path)| *path);
     let (agents, reason) = if marked.iter().any(|(source, _)| secures(*source)) {
         (
-            all.without(OptionalAgent::Options),
+            all.without(&OptionalAgent::Options),
             "A marked finding comes from a security check or a security and performance risk or gate.",
         )
     } else if marked
@@ -34,7 +34,7 @@ pub fn recommend(marked: &[(Source, Option<&str>)]) -> Option<Recommendation> {
         .all(|(source, _)| *source == Source::Dependency)
     {
         (
-            all.without(OptionalAgent::SecurityPerformance),
+            all.without(&OptionalAgent::SecurityPerformance),
             "All marked findings are about dependencies, and a newer version has to keep the behavior.",
         )
     } else if files.collect::<HashSet<_>>().len() <= SMALL_FILES {
@@ -44,7 +44,7 @@ pub fn recommend(marked: &[(Source, Option<&str>)]) -> Option<Recommendation> {
         )
     } else if marked.iter().all(|(source, _)| restructures(*source)) {
         (
-            all.without(OptionalAgent::SecurityPerformance),
+            all.without(&OptionalAgent::SecurityPerformance),
             "All marked findings are about size, hygiene or code quality.",
         )
     } else {

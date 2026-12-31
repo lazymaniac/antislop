@@ -11,17 +11,6 @@ mod workbench;
 impl App {
     pub(in crate::lean::tui) fn key_inner(&mut self, key: KeyEvent) -> bool {
         self.sync_interview();
-        if key.code == KeyCode::Esc
-            && let Some(editor) = self
-                .config_editor
-                .as_mut()
-                .filter(|editor| editor.visible && editor.pending)
-        {
-            // Help, pickers, and the config's own overlays can consume Escape
-            // before ConfigEditor::key sees it. Mark the request reply now so
-            // none of those paths can replace an unsaved draft.
-            editor.preserve_on_reply = true;
-        }
         if self.step_agent_key(key) {
             return true;
         }
@@ -226,7 +215,7 @@ impl App {
     }
 
     fn route_config(&mut self, key: KeyEvent) -> bool {
-        self.config_key(key);
+        self.settings_key(key);
         true
     }
 

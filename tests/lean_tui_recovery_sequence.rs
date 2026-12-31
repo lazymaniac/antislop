@@ -74,7 +74,7 @@ impl Fixture {
         support::install_task_protocol(&agy);
         common::interactive(&codex);
         common::interactive(&agy);
-        let config = run.join("antislop.toml");
+        let config = run.join("settings.toml");
         let config_text = common::fixture_config_toml(&codex, Some(&agy));
         fs::write(&config, config_text).unwrap();
 

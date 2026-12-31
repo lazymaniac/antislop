@@ -263,7 +263,7 @@ print(json.dumps({'event':'result','result':{'conversation_id':'seq-worker','sta
         common::interactive(path);
     }
     let config = common::fixture_config_toml(&codex, Some(&agy));
-    let path = dir.join("antislop.toml");
+    let path = dir.join("settings.toml");
     std::fs::write(&path, config).unwrap();
     path
 }

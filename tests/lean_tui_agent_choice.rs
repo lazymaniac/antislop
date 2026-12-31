@@ -124,7 +124,7 @@ fn configuration(root: &Path) -> PathBuf {
     for agent in [&codex, &agy] {
         common::install_probe_cli(agent, include_str!("common/options_cli.py"));
     }
-    let config = root.join("antislop.toml");
+    let config = root.join("settings.toml");
     let text = common::fixture_config_toml(&codex, Some(&agy))
         .replace("local_commits = true", "local_commits = false");
     std::fs::write(&config, text).unwrap();
@@ -239,7 +239,7 @@ fn a_shorter_choice_leaves_the_other_agents_out() {
     let (plan, tasks) = run_with(&fixture, "0jjj j j jj ");
     let chosen = fixture.payloads("agents_chosen");
     assert_eq!(chosen, [json!({"agents": support::contained_change()})]);
-    assert!(support::contained_change().has(OptionalAgent::StaticChecks));
+    assert!(support::contained_change().has(&OptionalAgent::StaticChecks));
     assert_eq!(tasks, ["code-quality", "review-testing", "w", "w-options"]);
     assert_eq!(audits(&fixture, &plan), 1);
 }

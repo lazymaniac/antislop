@@ -2,6 +2,7 @@
 
 use super::super::agent_choice::{AgentChoice, Outcome, Purpose};
 use super::super::*;
+use crate::config::{Scope, Settings};
 use crate::lean::daemon::{ControlRequest, ConversationRequest};
 use crate::lean::store::AGENTS_ANSWER;
 use crate::lean::tasks::AgentSet;
@@ -30,19 +31,19 @@ impl App {
 
     fn show_agents(&mut self, choice: AgentChoice) {
         self.agent_choice = Some(choice);
-        self.ask_for_profiles(ControlRequest::GetConfig, None);
+        self.ask_for_profiles(ControlRequest::GetSettings, false);
     }
 
-    fn ask_for_profiles(&self, request: ControlRequest, saved: Option<String>) {
+    fn ask_for_profiles(&self, request: ControlRequest, saved: bool) {
         let client = self.client.clone();
         let updates = self.updates.clone();
         let conversation = self.active_conversation_key();
         std::thread::spawn(move || {
-            let reply = client.call(&Request::Control(request));
+            let reply = settings::ask(&client, request);
             let _ = updates.send(Update::AgentProfiles {
                 conversation,
                 saved,
-                reply: reply.map_err(|error| error.to_string()),
+                reply,
             });
         });
     }
@@ -50,22 +51,19 @@ impl App {
     pub(in crate::lean::tui) fn apply_agent_profiles(
         &mut self,
         conversation: ConversationKey,
-        saved: Option<String>,
-        reply: std::result::Result<Value, String>,
+        saved: bool,
+        reply: std::result::Result<Settings, String>,
     ) {
         let here = conversation == self.active_conversation_key();
         let choice = self.agent_choice.as_mut().filter(|_| here);
         match (choice, saved) {
-            (Some(choice), None) => choice.show_profiles(reply),
-            (None, None) => {}
-            (Some(choice), Some(toml)) if choice.is_saving(&toml) => match reply {
-                Ok(reply) => {
-                    self.notice = Some(config::saved_status(&reply));
-                    self.apply_agents();
-                }
+            (Some(choice), false) => choice.show_profiles(reply),
+            (None, false) => {}
+            (Some(choice), true) if choice.is_saving() => match reply {
+                Ok(_) => self.apply_agents(),
                 Err(error) => choice.save_failed(error),
             },
-            (_, Some(_)) => {
+            (_, true) => {
                 let failed = |error| format!("The profiles were not saved: {error}");
                 self.notice = reply.err().map(failed).or(self.notice.take());
             }
@@ -102,16 +100,15 @@ impl App {
         let Some(choice) = self.agent_choice.as_mut() else {
             return;
         };
-        if let Some(edit) = choice.save_profiles() {
-            let toml = edit.toml.clone();
-            let request = ControlRequest::SetConfig {
-                toml: edit.toml,
-                expected_revision: edit.revision,
-            };
-            self.ask_for_profiles(request, Some(toml));
-        } else if !choice.has_problem() {
-            self.apply_agents();
+        let changes = choice.save_profiles();
+        if changes.is_empty() {
+            return self.apply_agents();
         }
+        let request = ControlRequest::ChangeSettings {
+            scope: Scope::Project,
+            changes,
+        };
+        self.ask_for_profiles(request, true);
     }
 
     fn apply_agents(&mut self) {

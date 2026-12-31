@@ -122,7 +122,7 @@ mod foreground_contract {
     }
 
     fn run_non_git_options_and_restart() {
-        let custom = include_str!("../../examples/antislop.toml")
+        let custom = include_str!("../fixtures/one-profile.toml")
             .replace("local_commits = true", "local_commits = false");
         let mut fixture = Fixture::with_options(
             FixtureOptions {
@@ -140,7 +140,7 @@ mod foreground_contract {
             !fixture.project.join(".git").exists(),
             "non-Git fixture must not initialize .git"
         );
-        let config_text = std::fs::read_to_string(fixture.project.join("antislop.toml")).unwrap();
+        let config_text = std::fs::read_to_string(fixture.settings()).unwrap();
         assert!(
             config_text.contains("local_commits = false"),
             "custom_config_toml was not written"
@@ -177,7 +177,6 @@ mod foreground_contract {
         let mut mp = MultiProjectFixture::new();
         assert_ne!(mp.project_dir(0), mp.project_dir(1));
         assert_ne!(mp.project_dir(0), mp.unopened_dir());
-        assert!(mp.unopened_dir().join("antislop.toml").is_file());
 
         let pid0 = mp
             .client(0)
@@ -385,7 +384,7 @@ fn all_registered_ids() -> Vec<&'static str> {
         super::flow::REGISTERED_IDS,
         super::recovery::REGISTERED_IDS,
         super::pickers::REGISTERED_IDS,
-        super::config::REGISTERED_IDS,
+        super::settings::REGISTERED_IDS,
         super::modals::REGISTERED_IDS,
         super::faults::REGISTERED_IDS,
         super::delivery_faults::REGISTERED_IDS,

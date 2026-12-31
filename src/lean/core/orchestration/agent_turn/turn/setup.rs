@@ -135,7 +135,7 @@ fn register_turn(core: &Core, start: &TurnStart<'_>) -> Result<store::Turn> {
         .task_by_id(task_id)?
         .ok_or_else(|| Error::Invalid(format!("task {task_id} no longer exists")))?;
     let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
-    let candidate = core.review_risk_candidate(&spec)?;
+    let candidate = core.review_risk_candidate(&spec);
     core.store
         .start_review_turn_from(request(task.input_generation), Some(&candidate), origin)
 }

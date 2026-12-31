@@ -1,4 +1,5 @@
 use super::super::daemon::{Client, Request};
+use super::super::first_start::{FirstStart, first_start};
 use super::super::tui::view::clean;
 use super::Options;
 use super::presentation::{PresentedPlan, latest_plan, pending_cleanup, print};
@@ -15,6 +16,10 @@ pub(super) fn run(args: &[String]) -> Result<()> {
     if let Some(notice) = &client.notice {
         eprintln!("{notice}");
     }
+    crate::require(
+        first_start(&client)? != FirstStart::NothingFound,
+        "no agent CLI can work here; `antislop doctor` says what is missing",
+    )?;
     let conversation = options.conversation(&client)?;
     eprintln!("conversation {conversation}");
     stream(&options, client, conversation)

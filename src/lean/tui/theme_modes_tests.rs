@@ -1,4 +1,5 @@
 //! Owner-level regressions through App::draw; each environment runs in a fresh process.
+use super::settings::SettingsScreen;
 use super::*;
 use crate::lean::tui::tests::{key_ctrl, key_press};
 use crossterm::event::{KeyCode, KeyEvent};
@@ -142,9 +143,7 @@ fn actual_draw_mode_child() {
             );
         }
         let mut config = app();
-        config.config_editor = Some(
-            config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap(),
-        );
+        config.settings = Some(SettingsScreen::loaded(&[]));
         let buffer = draw(&mut config, size);
         application_cells(&buffer, &theme, "config");
         if size == (100, 30) {
@@ -153,32 +152,23 @@ fn actual_draw_mode_child() {
                 theme.overlay().bg.unwrap_or(Color::Reset)
             );
         }
-        // Compact config: a Unicode model value stays intact while the
-        // pager chrome is ASCII-converted and colours follow NO_COLOR.
+        // Typed text stays as it is while the chrome around it is
+        // ASCII-converted and colours follow NO_COLOR.
         let mut compact = app();
-        let mut editor =
-            config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap();
-        let model = editor
-            .fields
-            .iter()
-            .position(|field| field.path == ["profiles", "agent", "model"])
-            .unwrap();
-        editor.selected = model;
-        editor.fields[model].input = InputBuffer::with_text("zażółć 👩‍💻 e\u{301} 中文");
-        compact.config_editor = Some(editor);
+        compact.settings = Some(SettingsScreen::typing("zażółć 👩‍💻 e\u{301} 中文"));
         for size in [(39, 12), (12, 5)] {
             let buffer = draw(&mut compact, size);
-            application_cells(&buffer, &theme, "compact config");
+            application_cells(&buffer, &theme, "compact settings");
             assert!(
                 text(&buffer).contains("zażółć") || size.0 < 20,
-                "compact config split the user value at {size:?}: {}",
+                "compact settings split the user value at {size:?}: {}",
                 text(&buffer)
             );
             if theme.ascii {
                 let painted = text(&buffer);
                 assert!(
                     !painted.contains(['←', '→', '↑', '↓']),
-                    "compact config chrome not ASCII-converted at {size:?}: {painted}"
+                    "compact settings chrome not ASCII-converted at {size:?}: {painted}"
                 );
             }
         }
@@ -449,10 +439,10 @@ fn assert_mode_badges(theme: &Theme) {
         badge(&mut comment, size, "TXT", "comment editor");
 
         let mut config = app();
-        config.config_editor = Some(
-            config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap(),
-        );
-        badge(&mut config, size, "TXT", "configuration field");
+        config.settings = Some(SettingsScreen::loaded(&[]));
+        badge(&mut config, size, "NAV", "settings");
+        config.settings = Some(SettingsScreen::typing(""));
+        badge(&mut config, size, "TXT", "a text of the settings");
 
         let mut queued = app();
         queued.enter_composer();

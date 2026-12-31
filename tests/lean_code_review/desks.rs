@@ -4,7 +4,7 @@
 use crate::common;
 use crate::judged::fixture::{Agents, Mark, big, chosen, judged_parts, ran, starts};
 use crate::judged::{assert_confirmed_and_rejected, planted_file};
-use antislop::config::{ProviderKind, RiskCheck, WorkKind};
+use antislop::config::ProviderKind;
 use antislop::lean::code_review::{PART_CHECKS, is_review_agent};
 use antislop::lean::store::{CodeReview, PartState, ReviewState};
 use std::collections::{BTreeMap, BTreeSet};
@@ -145,14 +145,13 @@ fn two_lists(files: &[(&str, String)]) -> Agents {
         profiles.for_each(|profile| profile.provider = ProviderKind::Claude);
         let routed = config.routing.values_mut();
         routed.for_each(|routing| routing.reviewer = Some("agent".into()));
-        let kind = WorkKind::Implementation;
-        let risks = config.review_risks.get_mut(&kind).unwrap();
-        let more = (1..PART_CHECKS).map(|number| RiskCheck {
-            id: format!("R{}", 900 + number),
-            ..risks[0].clone()
-        });
-        let more: Vec<RiskCheck> = more.collect();
-        risks.extend(more);
+        let more = (1..PART_CHECKS).map(|number| format!("R{}", 900 + number));
+        for id in more {
+            let planted = config.own_checks["R900"].clone();
+            let switches = config.checks.get_mut("implementation").unwrap();
+            switches.insert(id.clone(), true);
+            config.own_checks.insert(id, planted);
+        }
     })
 }
 

@@ -1,3 +1,4 @@
+use crate::config::OwnAgents;
 use crate::lean::code_review::Part;
 use crate::lean::prompts;
 // The one channel back from an interactive agent: a loopback MCP server
@@ -124,6 +125,8 @@ pub(super) struct State {
     /// The orchestrator interview is open; `submit_requirements` and the
     /// requirements flow are the only phase-correct additions.
     pub(super) interviewing: bool,
+    /// The agents that the user added, which the requirements can ask for.
+    pub(super) own_agents: OwnAgents,
     /// The scoped reframing mode: `submit_reframing` is offered only when
     /// this is set (by the turn boundary) alongside an open interview.
     pub(super) reframing: bool,
@@ -301,6 +304,11 @@ impl Gateway {
         let mut state = self.shared.state.lock().map_err(invalid)?;
         state.has_plan = has_plan;
         state.has_prior_audit = has_prior_audit;
+        Ok(())
+    }
+
+    pub(crate) fn set_own_agents(&self, agents: OwnAgents) -> Result<()> {
+        self.shared.state.lock().map_err(invalid)?.own_agents = agents;
         Ok(())
     }
 

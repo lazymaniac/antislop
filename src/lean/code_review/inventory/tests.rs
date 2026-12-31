@@ -1,11 +1,17 @@
 use super::*;
-use crate::config::shipped_review_risks;
 use crate::lean::code_review::{Scope, ScopeFile, Topic};
 use std::collections::BTreeSet;
 
 fn config_with(extra: &str) -> Config {
     let example = crate::config::EXAMPLE_TOML;
     Config::from_toml(&format!("{example}\n{extra}")).unwrap()
+}
+
+/// The check commands of a project.
+fn commands(commands: &[&str]) -> String {
+    let numbered = commands.iter().enumerate();
+    let table = |(number, run): (usize, &&str)| format!("[commands.{number:03}]\nrun = {run:?}\n");
+    numbered.map(table).collect()
 }
 
 fn files(paths: &[&str]) -> Vec<ScopeFile> {
@@ -19,7 +25,7 @@ fn code() -> Reviewed {
 }
 
 fn checks_of(config: &Config) -> Vec<Check> {
-    inventory(config, code()).unwrap()
+    inventory(config, code())
 }
 
 fn ids(checks: &[Check], wanted: fn(Source) -> bool) -> BTreeSet<String> {
@@ -32,23 +38,20 @@ fn disabled(checks: &[Check]) -> BTreeSet<String> {
     off.map(|check| check.id.clone()).collect()
 }
 
-fn shipped_ids(kind: WorkKind) -> BTreeSet<String> {
-    let rows = shipped_review_risks().get(&kind).into_iter().flatten();
-    rows.map(|risk| risk.id.clone()).collect()
-}
-
+/// An own check that `kind` has.
 fn custom_risk(kind: &str, id: &str) -> String {
-    format!("[[review_risks.{kind}]]\nid = \"{id}\"\nproblem = \"Own\"\ndetect = \"Look\"\n")
+    let check = format!("[own_checks.{id}]\nproblem = \"Own\"\ndetect = \"Look\"\n");
+    format!("{check}[checks.{kind}]\n{id} = true\n")
 }
 
 #[test]
 fn default_inventory_holds_the_checks_of_every_source_that_judge_code() {
-    let commands = ["cargo fmt --check", "cargo test"];
-    let config = config_with(&format!("[verification]\ncommands = {commands:?}\n"));
+    let run = ["cargo fmt --check", "cargo test"];
+    let config = config_with(&commands(&run));
     let checks = checks_of(&config);
 
-    let size = Rule::ALL.map(|rule| format!("size:{}", rule.name()));
-    let command = commands.map(|command| format!("cmd:{}", &hash(command)[..16]));
+    let size = Rule::ALL.map(Rule::check_id);
+    let command = run.map(|command| format!("cmd:{}", &hash(command)[..16]));
     let mut hygiene = BTreeSet::from(tasks::HYGIENE_OBLIGATION_IDS.map(str::to_owned));
     assert!(hygiene.remove("H005"), "the size checks answer for it");
     assert!(
@@ -84,7 +87,7 @@ fn default_inventory_holds_the_checks_of_every_source_that_judge_code() {
 fn checks_of_plans_reports_and_tasks_are_left_out() {
     let all = files(&["a.rs", "README.md"]);
     let commit = Scope::Commit("c1".into());
-    let checks = inventory(&config_with(""), Reviewed::new(&commit, &all)).unwrap();
+    let checks = inventory(&config_with(""), Reviewed::new(&commit, &all));
     let kinds = [
         WorkKind::Planning,
         WorkKind::Options,
@@ -117,7 +120,7 @@ fn checks_of_plans_reports_and_tasks_are_left_out() {
 fn a_check_of_a_change_needs_a_change_and_one_of_documents_a_document() {
     let config = config_with("");
     let found = |scope: Scope, paths: &[&str]| -> BTreeSet<String> {
-        let checks = inventory(&config, Reviewed::new(&scope, &files(paths))).unwrap();
+        let checks = inventory(&config, Reviewed::new(&scope, &files(paths)));
         ids(&checks, |source| {
             matches!(source, Source::Risk(_) | Source::Hygiene)
         })
@@ -141,25 +144,10 @@ fn a_check_of_a_change_needs_a_change_and_one_of_documents_a_document() {
 #[test]
 fn a_review_of_documents_starts_no_gate_and_no_check_of_code() {
     let reviewed = Reviewed::new(&Scope::Project, &files(&["README.md", "docs/a.rst"]));
-    let checks = inventory(&config_with(""), reviewed).unwrap();
+    let checks = inventory(&config_with(""), reviewed);
     assert!(ids(&checks, |source| matches!(source, Source::Gate(_))).is_empty());
     let hygiene = ids(&checks, |source| source == Source::Hygiene);
     assert_eq!(hygiene, BTreeSet::from([tasks::CONTEXT_CHECK.to_owned()]));
-}
-
-#[test]
-fn a_project_says_what_a_code_review_judges_with_its_own_entry() {
-    let shipped = custom_risk("code_quality", "R181");
-    let own = custom_risk("planning", "R900") + "code_review = \"code\"\n";
-    let off = custom_risk("implementation", "R901") + "code_review = \"never\"\n";
-    let checks = checks_of(&config_with(&(shipped + &own + &off)));
-    let listed = ids(&checks, |source| matches!(source, Source::Risk(_)));
-
-    assert!(
-        !listed.contains("R181"),
-        "it keeps the use it is shipped with"
-    );
-    assert!(listed.contains("R900") && !listed.contains("R901"));
 }
 
 #[test]
@@ -175,7 +163,7 @@ fn gates_are_told_to_judge_and_not_to_change() {
 
 #[test]
 fn command_checks_carry_the_command_once() {
-    let config = config_with("[verification]\ncommands = [\"make\", \"make\"]\n");
+    let config = config_with(&commands(&["make", "make"]));
     let checks = checks_of(&config);
     let commands: Vec<_> = checks
         .iter()
@@ -195,35 +183,26 @@ fn custom_risk_appears_under_its_kind() {
 }
 
 #[test]
-fn emptied_list_disables_its_shipped_risks() {
-    let checks = checks_of(&config_with("[review_risks]\nsecurity_performance = []\n"));
-    assert_eq!(
-        disabled(&checks),
-        shipped_ids(WorkKind::SecurityPerformance)
-    );
+fn a_risk_is_off_when_no_kind_of_work_has_it() {
+    let off =
+        "[checks.testing]\nR031 = false\nR034 = false\n[checks.implementation]\nR034 = true\n";
+    let checks = checks_of(&config_with(off));
+    assert_eq!(disabled(&checks), BTreeSet::from(["R031".to_owned()]));
 }
 
 #[test]
-fn replaced_list_disables_only_the_missing_shipped_risks() {
-    let kept = shipped_ids(WorkKind::SecurityPerformance)
-        .pop_first()
-        .unwrap();
-    let extra =
-        custom_risk("security_performance", &kept) + &custom_risk("security_performance", "R900");
-    let checks = checks_of(&config_with(&extra));
-
-    let mut missing = shipped_ids(WorkKind::SecurityPerformance);
-    missing.remove(&kept);
-    assert_eq!(disabled(&checks), missing);
-    let replaced = checks.iter().find(|check| check.id == kept).unwrap();
-    assert_eq!(replaced.text, "Own How to check: Look");
+fn a_risk_of_several_kinds_is_asked_once() {
+    let twice = custom_risk("testing", "R900") + "[checks.implementation]\nR900 = true\n";
+    let checks = checks_of(&config_with(&twice));
+    assert_eq!(checks.iter().filter(|check| check.id == "R900").count(), 1);
 }
 
 #[test]
-fn switched_off_code_size_disables_the_size_checks() {
-    let checks = checks_of(&config_with("[code_size]\nenabled = false\n"));
-    assert_eq!(disabled(&checks), ids(&checks, |s| s == Source::Size));
-    assert_eq!(disabled(&checks).len(), Rule::ALL.len());
+fn checks_of_every_change_are_switched_one_by_one() {
+    let off = "[checks.every_change]\nH004 = false\n\"size:nesting\" = false\n";
+    let checks = checks_of(&config_with(off));
+    let expected = ["H004", "size:nesting"].map(str::to_owned);
+    assert_eq!(disabled(&checks), BTreeSet::from(expected));
 }
 
 #[test]
@@ -231,15 +210,6 @@ fn size_texts_name_the_configured_limits() {
     let checks = checks_of(&config_with("[code_size]\nmax_parameters = 7\n"));
     let parameters = checks.iter().find(|check| check.id == "size:parameters");
     assert!(parameters.unwrap().text.contains('7'));
-}
-
-#[test]
-fn invalid_catalog_returns_the_existing_error() {
-    let mut config = config_with(&custom_risk("analysis", "R900"));
-    config.review_risks.get_mut(&WorkKind::Analysis).unwrap()[0].id = "bad".into();
-    let expected = risks::try_effective_for_kind(&config, WorkKind::Analysis).unwrap_err();
-    let error = inventory(&config, code()).unwrap_err();
-    assert_eq!(error.to_string(), expected.to_string());
 }
 
 #[test]
@@ -260,7 +230,7 @@ fn a_check_stored_without_its_use_still_judges_every_file() {
 
 fn checks_about(topic: Topic, config: &Config, paths: &[&str]) -> Vec<Check> {
     let reviewed = Reviewed::new(&Scope::Project, &files(paths));
-    inventory(config, reviewed.about(topic)).unwrap()
+    inventory(config, reviewed.about(topic))
 }
 
 fn security_checks_of(config: &Config, paths: &[&str]) -> Vec<Check> {
@@ -269,7 +239,7 @@ fn security_checks_of(config: &Config, paths: &[&str]) -> Vec<Check> {
 
 #[test]
 fn a_security_review_asks_about_weaknesses_and_dependencies_only() {
-    let config = config_with("[verification]\ncommands = [\"cargo test\"]\n");
+    let config = config_with(&commands(&["cargo test"]));
     let checks = security_checks_of(&config, &["a.rs", "Cargo.toml", "README.md"]);
     let weaknesses: BTreeSet<String> = (1..=14).map(|number| format!("S{number:03}")).collect();
     let dependencies = BTreeSet::from(["D001", "D002", "D003"].map(str::to_owned));
@@ -292,8 +262,7 @@ fn a_security_review_asks_about_weaknesses_and_dependencies_only() {
 #[test]
 fn quality_and_security_in_one_review_ask_each_question_once() {
     let own = custom_risk("security_performance", "R950");
-    let commands = "[verification]\ncommands = [\"cargo test\"]\n";
-    let config = config_with(&(commands.to_owned() + &own));
+    let config = config_with(&(commands(&["cargo test"]) + &own));
     let paths = ["a.rs", "Cargo.toml", "README.md"];
     let all = |topic| ids(&checks_about(topic, &config, &paths), |_| true);
     let checks = checks_about(Topic::Both, &config, &paths);
@@ -323,18 +292,6 @@ fn quality_and_security_in_one_review_ask_each_question_once() {
     let title = check_title(&gate.id, Some(gate.source), &gate.text);
     assert_eq!(title, "Performance Audit");
     assert!(!gate.text.contains("secrets"));
-}
-
-#[test]
-fn a_risk_that_the_project_worded_anew_is_asked_beside_the_weaknesses() {
-    let own = custom_risk("security_performance", "R052");
-    let checks = checks_about(Topic::Both, &config_with(&own), &["a.rs"]);
-    let asked: Vec<&str> = checks
-        .iter()
-        .filter(|check| check.id == "R052")
-        .map(|check| check.text.as_str())
-        .collect();
-    assert_eq!(asked, ["Own How to check: Look"]);
 }
 
 #[test]

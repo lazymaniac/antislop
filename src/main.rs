@@ -11,7 +11,7 @@ usage:
   antislop help [TOPIC]       explain how antislop works; the topics are listed below
   antislop stop [--state DIR] [--force]
                               stop the daemon; --force cancels running work
-  antislop activate --binary FILE [--conversation ID --task ID] [--config FILE] [--state DIR]
+  antislop activate --binary FILE [--conversation ID --task ID] [--state DIR]
                               activate a checked runtime when current work finishes
   antislop activate --status [--request-id ID] [--state DIR]
                               show the durable activation result
@@ -26,24 +26,23 @@ usage:
                               you stopped meanwhile, and each step asks you to confirm
   antislop bootstrap status --journal DIR
                               show how far the replacement is
-  antislop init [--force]     write antislop.toml for the agent CLIs found on PATH
-  antislop doctor [--config FILE] [--state DIR]
-                              check the configuration and that every profile's CLI launches
+  antislop doctor [--state DIR]
+                              check the settings and that the agent CLIs in use launch
   antislop setup agy          register antislop's MCP bridge in Agy's own MCP list (once)
   sudo antislop setup gemini  let Gemini reach antislop (once); replaces Gemini's settings
                               for the whole machine and keeps a copy of the earlier ones
 
 With no message in a terminal it opens the TUI; with a message, or when
-input is not a terminal, it prints the conversation line by line.
+input is not a terminal, it prints the conversation line by line. The first start
+finds the agent CLIs on PATH; everything can be changed in the TUI under C.
 
 options:
-  --config FILE        select a configuration file explicitly
   --state DIR          explicit runtime directory (default: global project state)
   --conversation ID    continue this conversation
   --new                start a new conversation
   --version [--json]   print the version and runtime capabilities
 
-The user config directory follows ANTISLOP_CONFIG_DIR, then XDG_CONFIG_HOME/antislop,
+The settings, settings.toml, are in the directory that follows ANTISLOP_CONFIG_DIR, then XDG_CONFIG_HOME/antislop,
 then ~/.config/antislop. Runtime follows ANTISLOP_STATE_ROOT, then
 XDG_STATE_HOME/antislop, then ~/.local/state/antislop. Linked worktrees share state.
 ";
@@ -125,7 +124,6 @@ fn run() -> Result<()> {
         // Started by Agy as its stdio MCP server; see `antislop setup agy`.
         Some("mcp-bridge") => mcp::bridge(),
         Some("setup") => cli::setup(&args[1..]),
-        Some("init") => cli::init(&args[1..]),
         Some("doctor") => cli::doctor(&args[1..]),
         Some("stop") => cli::stop(&args[1..]),
         Some("bootstrap") => cli::bootstrap(&args[1..]),

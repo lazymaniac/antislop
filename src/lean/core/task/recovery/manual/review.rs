@@ -208,8 +208,7 @@ fn turn_setup<'a>(work: &'a RecoveryWork, prepared: &Prepared) -> TurnSetup<'a> 
         &work.req.conversation,
         &work.task,
         format!("reviewer:{}", work.task.id),
-        work.config
-            .resolve_chain(work.spec.kind, RoleKind::Reviewer),
+        work.config.task_chain(&work.spec, RoleKind::Reviewer),
         &prepared.reviewdir,
         vec![],
         origin,

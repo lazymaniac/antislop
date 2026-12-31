@@ -42,30 +42,6 @@ impl MultiProjectFixture {
     }
 
     pub fn with_seeds(seed0: impl FnOnce(&Store, &str), seed1: impl FnOnce(&Store, &str)) -> Self {
-        Self::build(None, seed0, seed1)
-    }
-
-    /// Like [`Self::with_seeds`], but each project gets its own supplied
-    /// `antislop.toml` (written verbatim, before its daemon starts) so
-    /// workspace-relative launch targets can differ per project.
-    pub fn with_configs(
-        config0: &str,
-        config1: &str,
-        seed0: impl FnOnce(&Store, &str),
-        seed1: impl FnOnce(&Store, &str),
-    ) -> Self {
-        Self::build(
-            Some((config0.to_string(), config1.to_string())),
-            seed0,
-            seed1,
-        )
-    }
-
-    fn build(
-        configs: Option<(String, String)>,
-        seed0: impl FnOnce(&Store, &str),
-        seed1: impl FnOnce(&Store, &str),
-    ) -> Self {
         let directory = common::tempdir();
         let root = directory.path();
         let state_root = root.join("r");
@@ -88,30 +64,23 @@ impl MultiProjectFixture {
         install_provider(root);
         let config_toml = CONFIG
             .replace(
-                "binary = \"codex\"",
-                &format!("binary = {:?}", root.join("codex")),
+                "command = [\"codex\"]",
+                &format!("command = [{:?}]", root.join("codex")),
             )
             .replace(
-                "binary = \"agy\"",
-                &format!("binary = {:?}", root.join("codex")),
+                "command = [\"agy\"]",
+                &format!("command = [{:?}]", root.join("codex")),
             );
 
-        for (idx, dir) in [&p0, &p1, &unopened].into_iter().enumerate() {
+        for dir in [&p0, &p1, &unopened] {
             common::initialize_git_project(dir);
-            let toml = configs
-                .as_ref()
-                .and_then(|pair| match idx {
-                    0 => Some(&pair.0),
-                    1 => Some(&pair.1),
-                    _ => None,
-                })
-                .cloned()
-                .unwrap_or_else(|| config_toml.clone());
-            std::fs::write(dir.join("antislop.toml"), toml).unwrap();
         }
+        let config = config_dir.join("settings.toml");
+        std::fs::write(&config, config_toml).unwrap();
+        let config = Config::load(&config).unwrap();
 
-        let slot0 = prepare_slot(&state_root, p0, seed0);
-        let slot1 = prepare_slot(&state_root, p1, seed1);
+        let slot0 = prepare_slot(&state_root, p0, &config, seed0);
+        let slot1 = prepare_slot(&state_root, p1, &config, seed1);
 
         let remembered = Projects::at(&config_dir);
         remembered.remember(&slot1.dir).unwrap();
@@ -278,14 +247,18 @@ fn state_in_root(state_root: &Path, project: &Path) -> PathBuf {
         .join(project.file_name().unwrap())
 }
 
-fn prepare_slot(state_root: &Path, dir: PathBuf, seed: impl FnOnce(&Store, &str)) -> ProjectSlot {
+fn prepare_slot(
+    state_root: &Path,
+    dir: PathBuf,
+    config: &Config,
+    seed: impl FnOnce(&Store, &str),
+) -> ProjectSlot {
     let state = state_in_root(state_root, &dir);
     private_directory(&state).unwrap();
     let state = state.canonicalize().unwrap();
     let identity = paths::project_identity(&dir).unwrap();
     std::fs::write(state.join(".project-id"), identity).unwrap();
-    let config_path = dir.join("antislop.toml");
-    let core = Core::open(&state, Config::load(&config_path).unwrap()).unwrap();
+    let core = Core::open(&state, config.clone()).unwrap();
     let conversation = core.start(&dir).unwrap().id;
     seed(&core.store, &conversation);
     drop(core);

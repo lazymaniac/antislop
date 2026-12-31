@@ -464,18 +464,14 @@ fn unsloth_artifact_maps_only_to_its_expected_pi_provider_and_repo() {
 
 #[test]
 fn exact_unsloth_start_profile_round_trips_and_resolves_into_launch() {
-    use crate::config::{Config, RoleKind, WorkKind};
-    let source = crate::config::EXAMPLE_TOML
-        .replace("provider = \"agy\"", "provider = \"pi\"")
-        .replace(
-            "binary = \"pi\"",
-            "command = ['unsloth', 'start', 'pi', '--model', 'unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL', '--context-length', '200000', '--reasoning', 'auto']",
-        );
-    let config = Config::from_toml(&source).unwrap();
+    use crate::config::{CommandLine, Config, RoleKind, WorkKind};
+    let command = "unsloth start pi --model unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL --context-length 200000 --reasoning auto";
+    let mut config = Config::running(crate::config::ProviderKind::Pi, "pi");
+    config.profiles.get_mut("agent").unwrap().command = CommandLine::typed(command);
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("config.toml");
-    std::fs::write(&path, &source).unwrap();
-    assert_eq!(Config::load(&path).unwrap(), config);
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, toml::to_string(&config).unwrap()).unwrap();
+    let config = Config::load(&path).unwrap();
     let profile = config
         .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
         .unwrap();

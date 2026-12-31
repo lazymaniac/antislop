@@ -29,7 +29,7 @@ pub(super) fn init_git_project(dir: &Path) -> String {
 pub(super) fn review_verdict_for(spec: &TaskContract, approved: bool, report: &str) -> String {
     let mut coverage = Map::new();
     let risks = crate::lean::risks::default_for_task(spec);
-    for (id, _) in tasks::review_obligations(spec, &risks) {
+    for (id, _) in tasks::obligations_for(spec, &risks) {
         coverage.insert(id, json!({"status": "ok", "note": "checked"}));
     }
     json!({
@@ -407,7 +407,7 @@ sys.exit(0)
     harness
         .core
         .store
-        .choose_agents(&harness.conversation, tasks::AgentSet::NONE)
+        .choose_agents(&harness.conversation, &tasks::AgentSet::NONE)
         .unwrap();
     let request = harness
         .core
@@ -712,7 +712,11 @@ fn parked_role_recovery_code_review_records_the_checks_it_started_with() {
 fn parked_role_recovery_checks_a_recovered_worker_answer_before_its_review() {
     let mut harness = Harness::new(ProviderKind::Claude);
     // Passes without the worker's change, so the failure is the worker's.
-    harness.config.verification.commands = vec!["test ! -e delivered.txt".into()];
+    let check = crate::config::ProjectCommand {
+        run: "test ! -e delivered.txt".into(),
+        enabled: true,
+    };
+    harness.config.commands.insert("001".into(), check);
     let (mut task, _) = approved_change(&mut harness);
     task.status = status::PROPOSED.into();
     harness.core.store.update_task(&task).unwrap();

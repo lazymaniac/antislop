@@ -46,7 +46,7 @@ fn group_spans(findings: &Findings, group: &Group, width: usize, theme: &Theme) 
     ]
 }
 
-pub(super) fn mark_style(marked: bool, theme: &Theme) -> Style {
+pub(in crate::lean::tui::render) fn mark_style(marked: bool, theme: &Theme) -> Style {
     match marked {
         true => theme.accent(),
         false => theme.dim(),

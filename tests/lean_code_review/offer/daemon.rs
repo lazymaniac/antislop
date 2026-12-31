@@ -65,9 +65,12 @@ fn call(client: &Client, request: Value) -> antislop::Result<Value> {
 }
 
 fn spawn(root: &Path, project: &Path, search: &OsStr) -> ChildGuard {
-    let config = root.join("antislop.toml");
-    let text = include_str!("../../../examples/antislop.toml");
-    let text = text.replace("binary = \"codex\"", &format!("binary = {NO_AGENT:?}"));
+    let config = root.join("settings.toml");
+    let text = include_str!("../../fixtures/one-profile.toml");
+    let text = text.replace(
+        "command = [\"codex\"]",
+        &format!("command = [{NO_AGENT:?}]"),
+    );
     fs::write(&config, text).unwrap();
     let state = root.join("state");
     let mut command = common::daemon_command(project, &config, &state, None);

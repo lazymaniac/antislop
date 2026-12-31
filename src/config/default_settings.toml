@@ -1,0 +1,52 @@
+# What holds until the user changes it in the application: every agent CLI that
+# antislop can start, each with a profile that leaves the choice of the model to
+# the CLI. `Settings` puts what the user changed on top of this file.
+
+[orchestrator]
+profile = "claude"
+
+[policy]
+local_commits = true
+single_agent = false
+
+[providers.agy]
+command = ["agy"]
+
+[providers.claude]
+command = ["claude"]
+
+[providers.codex]
+command = ["codex"]
+
+[providers.gemini]
+command = ["gemini"]
+
+[providers.opencode]
+command = ["opencode"]
+
+[providers.pi]
+command = ["pi"]
+
+[profiles.agy]
+provider = "agy"
+effort = "high"
+
+[profiles.claude]
+provider = "claude"
+effort = "high"
+
+[profiles.codex]
+provider = "codex"
+effort = "high"
+
+[profiles.gemini]
+provider = "gemini"
+effort = "high"
+
+[profiles.opencode]
+provider = "opencode"
+effort = "high"
+
+[profiles.pi]
+provider = "pi"
+effort = "high"

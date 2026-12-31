@@ -1,5 +1,5 @@
 use super::super::unanswered::PendingOrchestration;
-use crate::config::Config;
+use crate::config::{Config, ProviderKind};
 use crate::lean::content::Content;
 use crate::lean::native::fixture::interactive;
 use crate::lean::store::{Turn, TurnStatus};
@@ -39,16 +39,10 @@ echo '{{"type":"item.completed","item":{{"type":"agent_message","text":"noted"}}
     script
 }
 
-fn fixture_with_unscoped_plan(provider: &str) -> Fixture {
+fn fixture_with_unscoped_plan(provider: ProviderKind) -> Fixture {
     let directory = tempfile::tempdir().unwrap();
-    let binary = plain_words_cli(directory.path(), provider);
-    let config = crate::config::EXAMPLE_TOML
-        .replace(
-            &format!("binary = \"{provider}\""),
-            &format!("binary = {:?}", binary.to_str().unwrap()),
-        )
-        .replace("provider = \"agy\"", &format!("provider = \"{provider}\""));
-    let config = Config::from_toml(&config).unwrap();
+    let binary = plain_words_cli(directory.path(), agent::name(provider));
+    let config = Config::running(provider, binary);
     let core = Core::open(&directory.path().join("state"), config).unwrap();
     let project = directory.path().to_str().unwrap();
     let conversation = core.store.create_conversation(project).unwrap().id;
@@ -57,7 +51,7 @@ fn fixture_with_unscoped_plan(provider: &str) -> Fixture {
     core.store.add_plan(&conversation, &[task]).unwrap();
     // The planner is then the only agent that is asked.
     let nobody = tasks::AgentSet::NONE;
-    core.store.choose_agents(&conversation, nobody).unwrap();
+    core.store.choose_agents(&conversation, &nobody).unwrap();
     Fixture {
         directory,
         core,
@@ -142,7 +136,7 @@ impl Fixture {
 #[test]
 fn a_resumed_turn_does_not_read_the_retained_history() {
     for role in ROLES {
-        let fixture = fixture_with_unscoped_plan("codex");
+        let fixture = fixture_with_unscoped_plan(ProviderKind::Codex);
         let first = fixture.ask(role, "OLD REQUEST");
         assert_eq!(first.status, TurnStatus::Done, "{:?}", first.error);
         // An open interview looks up the request it started from.
@@ -163,7 +157,7 @@ fn a_resumed_turn_does_not_read_the_retained_history() {
 #[test]
 fn a_resumed_turn_of_a_scoped_plan_keeps_the_accepted_scope() {
     for role in ROLES {
-        let fixture = fixture_with_unscoped_plan("codex");
+        let fixture = fixture_with_unscoped_plan(ProviderKind::Codex);
         fixture.finish_interview_so_the_orchestrator_sees_the_scope();
         let first = fixture.ask(role, "ORIGINAL REQUEST");
         let store = &fixture.core.store;
@@ -199,27 +193,27 @@ fn answered_without_a_session(fixture: &Fixture, role: &str, provider: &str) -> 
 
 #[test]
 fn a_failed_history_read_sends_no_prompt_and_the_next_fresh_session_gets_it() {
-    for (provider, role) in ["codex", "claude"]
+    for (provider, role) in [ProviderKind::Codex, ProviderKind::Claude]
         .into_iter()
         .flat_map(|provider| ROLES.map(|role| (provider, role)))
     {
         let fixture = fixture_with_unscoped_plan(provider);
-        let old = answered_without_a_session(&fixture, role, provider);
+        let old = answered_without_a_session(&fixture, role, agent::name(provider));
         let (path, away) = fixture.move_content_aside(old);
 
         let failed = fixture.ask(role, "NEXT REQUEST");
 
-        assert_eq!(failed.status, TurnStatus::Failed, "{provider} {role}");
+        assert_eq!(failed.status, TurnStatus::Failed, "{provider:?} {role}");
         let error = failed.error.unwrap();
         assert!(error.contains("No such file or directory"), "{error}");
-        assert!(fixture.prompts().is_empty(), "{provider} {role}");
+        assert!(fixture.prompts().is_empty(), "{provider:?} {role}");
 
         fs::rename(away, path).unwrap();
         let retried = fixture.ask(role, "RETRY REQUEST");
 
         assert_eq!(retried.status, TurnStatus::Done, "{:?}", retried.error);
         let prompt = fixture.prompts().pop().unwrap();
-        assert!(prompt.contains(HISTORY), "{provider} {role}: {prompt}");
-        assert!(prompt.contains("OLD REQUEST"), "{provider} {role}");
+        assert!(prompt.contains(HISTORY), "{provider:?} {role}: {prompt}");
+        assert!(prompt.contains("OLD REQUEST"), "{provider:?} {role}");
     }
 }

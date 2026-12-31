@@ -12,7 +12,14 @@ use std::process::Command;
 
 pub fn setup(args: &[String]) -> Result<()> {
     match args {
-        [target] if target == "agy" => agy(),
+        [target] if target == "agy" => {
+            set_up_agy()?;
+            println!(
+                "agy now starts antislop as its `{}` MCP server",
+                mcp::SERVER
+            );
+            Ok(())
+        }
         [target] if target == "gemini" => gemini(&system_settings_path(), &mut io::stdout()),
         _ => Err(Error::Invalid("usage: antislop setup agy|gemini".into())),
     }
@@ -20,22 +27,18 @@ pub fn setup(args: &[String]) -> Result<()> {
 
 /// Registers the stdio MCP bridge in Agy's own MCP list: Agy has no per-launch
 /// MCP option, so its list names `antislop mcp-bridge` once and each session
-/// passes its gateway through the environment.
-fn agy() -> Result<()> {
-    let exe = std::env::current_exe()?;
-    let status = Command::new("agy")
+/// passes its gateway through the environment. It prints nothing, so that the
+/// application can call it as well.
+pub(in crate::lean) fn set_up_agy() -> Result<()> {
+    let output = Command::new("agy")
         .args(["mcp", "add", mcp::SERVER])
-        .arg(&exe)
+        .arg(std::env::current_exe()?)
         .arg("mcp-bridge")
-        .status()
+        .output()
         .map_err(|error| Error::Invalid(format!("cannot run agy: {error}")))?;
-    require(status.success(), "agy could not register the MCP bridge")?;
-    println!(
-        "agy now starts `{} mcp-bridge` for its `{}` MCP server",
-        exe.display(),
-        mcp::SERVER
-    );
-    Ok(())
+    let said = String::from_utf8_lossy(&output.stderr);
+    let refused = format!("agy could not register antislop: {}", said.trim());
+    require(output.status.success(), &refused)
 }
 
 /// Installs the settings that let Gemini reach antislop at `path`, which holds

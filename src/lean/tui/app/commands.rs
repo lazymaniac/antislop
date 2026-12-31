@@ -28,7 +28,7 @@ impl App {
             Command::Proceed => {
                 self.notice = Some("Nothing is running or stopped. Press i to write.".into());
             }
-            Command::Config => self.open_config(),
+            Command::Config => self.open_settings(),
             Command::TaskActions => self.open_unblock(None),
             Command::Approvals => self.next_approval_mode(),
             Command::TakeControl => self.take_control(),

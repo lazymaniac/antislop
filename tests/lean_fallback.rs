@@ -5,6 +5,7 @@ mod support;
 
 use antislop::config::{Config, Effort, WorkKind};
 use antislop::lean::daemon::{Client, ControlRequest, ConversationRequest, Request};
+use antislop::lean::tasks::work_kind_name;
 use antislop::lean::{
     Core,
     store::{Task, now_ms},
@@ -190,7 +191,7 @@ impl Fixture {
             let binary = fixture.install(name);
             let provider = name.split('-').next().unwrap();
             text.push_str(&format!(
-                "\n[profiles.{name}]\nprovider = \"{provider}\"\nbinary = {binary:?}\neffort = \"high\"\n"
+                "\n[profiles.{name}]\nprovider = \"{provider}\"\ncommand = [{binary:?}]\neffort = \"high\"\n"
             ));
             if index == 0 {
                 text.push_str(&format!("fallback = {:?}\n", &chain[1..]));
@@ -349,11 +350,7 @@ fn switches(core: &Core, conversation: &str) -> Vec<Value> {
 }
 
 fn route_worker(config: &mut Config, profile: &str) {
-    config
-        .routing
-        .get_mut(&WorkKind::Implementation)
-        .unwrap()
-        .executor = Some(profile.into());
+    config.routing.get_mut("implementation").unwrap().executor = Some(profile.into());
 }
 
 /// Moves `core`'s block clock past everything it remembers.
@@ -1017,11 +1014,7 @@ fn waiting_mail_and_comments_reach_the_fallback_once() {
 #[test]
 fn a_task_reviewer_switches_to_its_fallback() {
     let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
-    config
-        .routing
-        .get_mut(&WorkKind::Implementation)
-        .unwrap()
-        .reviewer = Some("claude-primary".into());
+    config.routing.get_mut("implementation").unwrap().reviewer = Some("claude-primary".into());
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
     let core = fixture.open(config);
     let conversation = conversation(&fixture, &core);
@@ -1044,13 +1037,13 @@ fn a_task_reviewer_switches_to_its_fallback() {
 fn a_consultant_and_the_plan_reviewer_switch_to_their_fallback() {
     let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
     for kind in [WorkKind::Analysis, WorkKind::Architecture] {
-        config.routing.get_mut(&kind).unwrap().executor = Some("claude-primary".into());
+        config
+            .routing
+            .get_mut(work_kind_name(kind))
+            .unwrap()
+            .executor = Some("claude-primary".into());
     }
-    config
-        .routing
-        .get_mut(&WorkKind::Orchestration)
-        .unwrap()
-        .reviewer = Some("claude-primary".into());
+    config.routing.get_mut("orchestration").unwrap().reviewer = Some("claude-primary".into());
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
     let core = fixture.open(config);
     let conversation = support::fixture_conversation(&core, &fixture.project())
@@ -1125,7 +1118,7 @@ fn start_daemon(
     message: &str,
     environment: impl FnOnce(&mut Command),
 ) -> (common::ChildGuard, common::DaemonStateGuard) {
-    fs::write(fixture.path("antislop.toml"), toml).unwrap();
+    fs::write(fixture.path("settings.toml"), toml).unwrap();
     let daemon_guard = common::DaemonStateGuard(fixture.state());
     common::runtime_environment(&fixture.project());
     common::assert_test_socket(Path::new("../state"), &fixture.project());
@@ -1134,8 +1127,7 @@ fn start_daemon(
     let frontend = chat
         .current_dir(fixture.project())
         .arg("chat")
-        .arg("--config")
-        .arg(fixture.path("antislop.toml"))
+        .env("ANTISLOP_CONFIG_DIR", fixture.path(""))
         .args(["--state", "../state", message])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1321,8 +1313,7 @@ fn run_doctor(fixture: &Fixture, environment: impl FnOnce(&mut Command)) -> (boo
     let doctor = doctor
         .current_dir(fixture.project())
         .arg("doctor")
-        .arg("--config")
-        .arg(fixture.path("antislop.toml"))
+        .env("ANTISLOP_CONFIG_DIR", fixture.path(""))
         .args(["--state", "../state"])
         .output()
         .unwrap();
@@ -1595,7 +1586,7 @@ fn a_lone_gemini_without_its_settings_fails_its_turn_as_before() {
 fn orchestrated_by(chain: &[&str]) -> (Fixture, Config) {
     let (fixture, mut config) = Fixture::new(chain);
     config.orchestrator.profile = chain[0].into();
-    let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
+    let orchestration = config.routing.get_mut("orchestration").unwrap();
     orchestration.executor = Some(chain[0].into());
     (fixture, config)
 }
@@ -1876,11 +1867,7 @@ fn an_orchestrator_turn_finishes_on_the_fallback_with_one_answer() {
 #[test]
 fn a_planner_turn_finishes_on_the_fallback_with_one_plan() {
     let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
-    config
-        .routing
-        .get_mut(&WorkKind::Planning)
-        .unwrap()
-        .executor = Some("claude-primary".into());
+    config.routing.get_mut("planning").unwrap().executor = Some("claude-primary".into());
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
     let core = fixture.open(config);
     let conversation = support::fixture_conversation(&core, &fixture.project())
@@ -2129,7 +2116,7 @@ const PLANNED_BEFORE: [&str; 4] = ["MY-DRAFT-1", "message-two", "MY-WORDS-2", "M
 /// words and then meets a blocker.
 fn planned_by_primary() -> (Fixture, Arc<Core>, String) {
     let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
-    let planning = config.routing.get_mut(&WorkKind::Planning).unwrap();
+    let planning = config.routing.get_mut("planning").unwrap();
     planning.executor = Some("claude-primary".into());
     let core = fixture.open(config);
     let conversation = support::fixture_conversation(&core, &fixture.project())
@@ -2533,7 +2520,7 @@ fn a_remembered_block_keeps_the_fallback_orchestrator_session() {
 #[test]
 fn a_remembered_block_keeps_the_fallback_planner_session() {
     let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
-    let planning = config.routing.get_mut(&WorkKind::Planning).unwrap();
+    let planning = config.routing.get_mut("planning").unwrap();
     planning.executor = Some("claude-primary".into());
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
     let core = fixture.open(config);
@@ -2564,7 +2551,7 @@ fn a_remembered_block_keeps_the_fallback_planner_session() {
 /// claude-primary, which falls back to agy-backup, reviews plans and audits.
 fn reviewed_by_primary(agents: AgentSet) -> (Fixture, Arc<Core>, String) {
     let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
-    let orchestration = config.routing.get_mut(&WorkKind::Orchestration).unwrap();
+    let orchestration = config.routing.get_mut("orchestration").unwrap();
     orchestration.reviewer = Some("claude-primary".into());
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
     let core = fixture.open(config);
@@ -2612,7 +2599,7 @@ fn checked_worker() -> (Fixture, Arc<Core>) {
     let (fixture, _) = Fixture::new(&["claude-primary", "agy-backup"]);
     let marker = fixture.path("checked");
     let check = format!("test -e {marker:?} || {{ touch {marker:?}; false; }}");
-    let text = format!("{}\n[verification]\ncommands = [{check:?}]\n", fixture.toml);
+    let text = format!("{}\n[commands.1]\nrun = {check:?}\n", fixture.toml);
     let mut config = Config::from_toml(&text).unwrap();
     route_worker(&mut config, "claude-primary");
     let core = fixture.open(config);

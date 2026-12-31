@@ -24,7 +24,10 @@ fn enter_confirms_once_and_a_refused_token_loads_the_preview_again() {
     let agents = advised();
     assert_eq!(
         press(&mut screen, KeyCode::Enter),
-        Act::Fix { token, agents }
+        Act::Fix {
+            token,
+            agents: agents.clone()
+        }
     );
     assert_eq!(press(&mut screen, KeyCode::Enter), Act::None);
     let reason = "the findings changed; preview again".to_string();
@@ -42,7 +45,10 @@ fn enter_confirms_once_and_a_refused_token_loads_the_preview_again() {
     let token = "t2".to_string();
     assert_eq!(
         press(&mut screen, KeyCode::Enter),
-        Act::Fix { token, agents }
+        Act::Fix {
+            token,
+            agents: agents.clone()
+        }
     );
 }
 

@@ -41,7 +41,7 @@ impl Core {
         };
         let project_text = project.to_string_lossy().into_owned();
         let scope_context = self.plan_scope_context(conversation, &plan.id)?;
-        let agents = self.store.agents(conversation)?;
+        let agents = self.agents(conversation)?;
         let dependency_note = dependency_note(specs);
         self.review_with_assignment(
             conversation,

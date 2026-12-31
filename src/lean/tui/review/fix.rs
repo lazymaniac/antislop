@@ -118,8 +118,8 @@ impl ReviewScreen {
 
     /// The agents a confirmation would be sent with.
     pub fn fix_agents(&self) -> Option<AgentSet> {
-        let advised = || self.advice().map(|advice| advice.agents);
-        self.fix.agents.or_else(advised)
+        let advised = || self.advice().map(|advice| advice.agents.clone());
+        self.fix.agents.clone().or_else(advised)
     }
 
     /// Only for the next fix.

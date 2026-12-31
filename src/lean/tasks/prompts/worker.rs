@@ -209,6 +209,17 @@ pub fn worker_turn_prompt(
     prompt
 }
 
+/// What an agent that the user added has to answer for.
+pub(in crate::lean) fn own_agent_checks(checks: &[(String, String)]) -> String {
+    if checks.is_empty() {
+        return String::new();
+    }
+    format!(
+        prompts::template!(OWN_AGENT_CHECKS),
+        checks = obligations_text(checks)
+    )
+}
+
 /// Appends one rule block, keeping exactly one blank line between paragraphs.
 fn push_paragraph(prompt: &mut String, block: &str) {
     let block = block.trim();

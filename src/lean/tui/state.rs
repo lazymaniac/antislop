@@ -116,12 +116,13 @@ pub struct App {
     pub(super) text_area: Option<Rect>,
     pub(super) text_origin: usize,
     pub(super) pending_clipboard: Option<String>,
-    pub config_editor: Option<config::ConfigEditor>,
+    /// The settings panel, shown or hidden. Another project gets its own.
+    pub(super) settings: Option<settings::SettingsScreen>,
+    pub(super) model_run: Option<settings::ModelRun>,
     /// The review screen of the active session, shown or hidden.
     pub(super) review: Option<ReviewScreen>,
     /// Sends the marks of review findings.
     pub(super) mark_sender: InOrder,
-    pub(super) config_drafts: HashMap<String, config::ConfigEditor>,
     /// What was typed for an agent and its terminal did not take, by role. The
     /// message field takes it over once it is addressed to that agent.
     pub(super) undelivered: HashMap<(ConversationKey, String), String>,
@@ -162,17 +163,6 @@ pub struct App {
     pub(super) rendering_error: Option<String>,
     pub updates: UpdateSender,
     pub(super) result_fetch: app::requests::ResultFetchCoordinator,
-    /// Frontend-owned discovery workers, keyed by (project, editor path,
-    /// profile path, resolved target), so quit, error, and drop paths
-    /// retire their children instead of abandoning detached threads and
-    /// identical targets can be coalesced instead of re-launched.
-    pub(super) discovery_runs: Vec<(
-        String,
-        String,
-        Vec<String>,
-        config::DiscoveryTarget,
-        crate::config::DiscoveryRun,
-    )>,
     /// Frontend screen, workbench target, focus and per-target presentation.
     pub navigation: NavigationState,
     pub navigation_revision: u64,
@@ -336,8 +326,6 @@ pub struct App {
     pub(super) pending_attention_landing: Option<app::attention_jump::PendingAttentionLanding>,
     /// What the unfinished attention landing closed.
     pub(super) landing_cover: Option<app::attention_jump::LandingCover>,
-    /// Settings were asked for and the reply that creates them is not in yet.
-    pub(super) config_opening: bool,
     pub(super) jump_guard: Option<app::jump_guard::JumpGuard>,
     pub(super) returned: app::jump_guard::Returned,
     /// Session action attempts and their RPC results, keyed by conversation
@@ -379,8 +367,8 @@ macro_rules! initial_app {
             text_area: None,
             text_origin: 0,
             pending_clipboard: None,
-            config_editor: None,
-            config_drafts: Default::default(),
+            settings: None,
+            model_run: None,
             undelivered: Default::default(),
             client: $client,
             project: "test".into(),
@@ -405,7 +393,6 @@ macro_rules! initial_app {
             rendering_error: None,
             updates: $updates,
             result_fetch: app::requests::ResultFetchCoordinator::new(),
-            discovery_runs: Vec::new(),
             navigation: NavigationState {
                 focus: NavigationFocus::Graph,
                 background_focus: Focus::Graph,
@@ -531,7 +518,6 @@ macro_rules! initial_app {
             selected_decisions: Default::default(),
             pending_attention_landing: None,
             landing_cover: None,
-            config_opening: false,
             jump_guard: None,
             returned: Default::default(),
             session_action_submissions: Default::default(),

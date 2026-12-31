@@ -65,7 +65,7 @@ fn compound_target_name(rest: &str, label: &str, fallback: &str) -> String {
 
 fn family_specialist(family: &str) -> Option<OptionalAgent> {
     let name = family.strip_prefix("planning-")?;
-    let mut agents = OptionalAgent::ALL.into_iter();
+    let mut agents = OptionalAgent::SHIPPED.into_iter();
     agents.find(|agent| {
         agent.prepares_plan()
             && agent

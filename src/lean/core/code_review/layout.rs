@@ -18,7 +18,7 @@ pub(super) fn new_review(
     choices: Choices,
 ) -> Result<NewCodeReview> {
     let reviewed = Reviewed::new(scope, &resolved.files).about(choices.topic);
-    let inventory = inventory(config, reviewed)?;
+    let inventory = inventory(config, reviewed);
     let mut parts = parts(config, &inventory, &resolved.files)?;
     if scope.is_change() {
         parts.push(summary_part(config)?);
@@ -29,7 +29,7 @@ pub(super) fn new_review(
         snapshot: resolved.commit.clone(),
         base: resolved.base.clone(),
         inventory,
-        limits: config.code_size.clone(),
+        limits: config.limits(),
         choices,
         parts,
         skipped: resolved.skipped.clone(),

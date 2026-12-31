@@ -2,8 +2,8 @@
 //! frontend that attaches later rebuilds the same state.
 
 use super::super::tasks::{
-    AgentSet, ChangeKind, DETAIL_LIMIT, EFFECT_LIMIT, UNKNOWN_ID_BYTES, bound, feedback_is_current,
-    recovery_outcome, resets_card, status,
+    AgentSet, ChangeKind, DETAIL_LIMIT, EFFECT_LIMIT, OptionalAgent, UNKNOWN_ID_BYTES, bound,
+    feedback_is_current, recovery_outcome, resets_card, status,
 };
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -24,7 +24,7 @@ mod projection;
 mod rounds;
 mod session_time;
 mod switch;
-pub use check_words::CheckWords;
+pub use check_words::{CheckWords, flaw};
 pub(super) use goals::{first_sentence, task_goal};
 pub use header::main_footer_hint;
 pub use model::*;
@@ -439,6 +439,7 @@ pub struct TaskMeta {
     pub acceptance_criteria: Vec<crate::lean::tasks::AcceptanceCriterion>,
     pub result_inputs: Vec<crate::lean::tasks::ResultInput>,
     pub quality_gate: bool,
+    pub own_agent: Option<String>,
     pub options_for: Option<String>,
     pub open_decisions: Option<Vec<String>>,
     pub planning_inputs: Vec<String>,
@@ -794,14 +795,16 @@ impl View {
     /// The optional agents of the goal, as the daemon would answer now.
     pub fn goal_agents(&self) -> AgentSet {
         let suggested = || crate::lean::store::suggested_set(&self.suggested_agents);
-        self.chosen_agents.unwrap_or_else(suggested)
+        self.chosen_agents.clone().unwrap_or_else(suggested)
     }
 
     /// How many of the optional agents work on the goal.
     pub fn agents_label(&self) -> String {
-        let count = |agents: AgentSet| agents.iter().count();
-        let chosen = count(self.goal_agents());
-        format!("agents {chosen}/{}", count(AgentSet::all()))
+        let chosen = self.goal_agents();
+        let own = |agent: &&OptionalAgent| matches!(agent, OptionalAgent::Own(_));
+        let own = chosen.iter().filter(own).count();
+        let all = AgentSet::all().iter().count() + own;
+        format!("agents {}/{all}", chosen.iter().count())
     }
 
     /// How much the writer of `task` changed so far; nothing is not worth a

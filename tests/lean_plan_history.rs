@@ -397,7 +397,7 @@ fn daemon_rejects_foreign_scope_requests() {
     std::fs::create_dir_all(&project_a).unwrap();
     std::fs::create_dir_all(&project_b).unwrap();
     let (codex, agy) = fake_clis(dir.path());
-    let config_path = dir.path().join("antislop.toml");
+    let config_path = dir.path().join("settings.toml");
     let content = common::fixture_config_toml(&codex, Some(&agy));
     std::fs::write(&config_path, content).unwrap();
 

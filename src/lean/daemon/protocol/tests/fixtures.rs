@@ -2,6 +2,7 @@
 // Every operation has a populated example; defaults lists fields accepted when absent.
 // Keep these literal expectations reviewed separately from production declarations.
 use super::*;
+use crate::config::{Change, Scope};
 use crate::lean::tasks::{AgentSet, OptionalAgent};
 pub(super) mod code_review;
 pub(super) struct Fixture {
@@ -329,18 +330,18 @@ pub(super) fn fixtures() -> Vec<Fixture> {
             omitted: &[],
         },
         Fixture {
-            request: Request::Control(ControlRequest::GetConfig),
-            expected: json!({"op":"get_config"}),
+            request: Request::Control(ControlRequest::GetSettings),
+            expected: json!({"op":"get_settings"}),
             defaults: json!({}),
             optional: &[],
             omitted: &[],
         },
         Fixture {
-            request: Request::Control(ControlRequest::SetConfig {
-                toml: "toml".into(),
-                expected_revision: "expected_revision".into(),
+            request: Request::Control(ControlRequest::ChangeSettings {
+                scope: Scope::Project,
+                changes: vec![Change::set(&["policy", "single_agent"], true)],
             }),
-            expected: json!({"op":"set_config","toml":"toml","expected_revision":"expected_revision"}),
+            expected: json!({"op":"change_settings","scope":"project","changes":[{"path":["policy","single_agent"],"value":true}]}),
             defaults: json!({}),
             optional: &[],
             omitted: &[],

@@ -1361,7 +1361,7 @@ fn parked_recovery_lifecycle_proposes_a_retained_plan_once_after_its_receipt() {
         harness
             .core
             .store
-            .choose_agents(&harness.conversation, AgentSet::NONE)
+            .choose_agents(&harness.conversation, &AgentSet::NONE)
             .unwrap();
         let record = Parked {
             upto_message: harness.asked("plan this"),

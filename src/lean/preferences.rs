@@ -1,6 +1,5 @@
 //! What the user chose for the screen, kept for the next start.
-//! It belongs to the user, not to a project, and lives beside the list of
-//! projects; `antislop.toml` is not touched.
+//! It belongs to the user, not to a project, and lives beside the settings.
 
 use crate::Result;
 use serde::{Deserialize, Serialize};

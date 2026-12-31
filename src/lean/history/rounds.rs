@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::Config;
 use crate::lean::store::provider_blocks::switched_turns;
 
 impl Store {
@@ -28,7 +29,7 @@ impl Store {
         task: &str,
         round: u32,
         references: bool,
-        config: Option<&crate::config::Config>,
+        config: Option<&Config>,
     ) -> Result<Value> {
         let mut result = self.round_record_or_current(task, round)?;
         self.hydrate_round_fields(&mut result, references)?;
@@ -132,7 +133,7 @@ impl Store {
         task: &str,
         round: u32,
         result: &mut Value,
-        config: Option<&crate::config::Config>,
+        config: Option<&Config>,
     ) -> Result<()> {
         let Ok(contract) =
             serde_json::from_value::<crate::lean::tasks::TaskContract>(result["spec"].clone())
@@ -140,19 +141,12 @@ impl Store {
             return Ok(());
         };
         let generation = self.round_input_generation(task, round, result)?;
-        let Some(config) = config else {
-            result["obligations"] = self.obligation_projection(task, generation, &contract)?;
-            return Ok(());
-        };
+        let current = self.task_by_id(task)?.is_some_and(|current| {
+            current.round == round && current.input_generation == generation
+        });
+        let config = config.filter(|_| current).unwrap_or(Config::shipped());
         result["obligations"] =
-            self.obligation_projection_with_preview(task, generation, &contract, || {
-                if self.task_by_id(task)?.is_some_and(|current| {
-                    current.round == round && current.input_generation == generation
-                }) {
-                    return crate::lean::risks::try_effective_for_task(config, &contract);
-                }
-                Ok(crate::lean::risks::default_for_task(&contract))
-            })?;
+            self.obligation_projection_with(config, task, generation, &contract)?;
         Ok(())
     }
 

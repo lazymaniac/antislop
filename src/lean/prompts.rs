@@ -529,6 +529,9 @@ pub(crate) const SECURITY_PERFORMANCE_GATE_SUMMARY: &str =
 pub(crate) const AUDIT_REVIEW_SUMMARY: &str =
     "Review the audit examined the real code paths and backs each finding.";
 
+pub(crate) const OWN_AGENT_REVIEW_SUMMARY: &str =
+    "Review the agent did what it is for and answered each of its checks.";
+
 // tasks/messages.rs
 
 pub(crate) const INBOX_MESSAGE_LABEL: &str = "Message";
@@ -714,7 +717,7 @@ pub(crate) const UPDATED_WORKER_REPORT_LABEL: &str = "Updated worker report";
 
 // tasks/prompts/worker.rs
 
-pub(crate) const WRITER_CHANGE_RULES: &str = "Edit only files required by this task's contract inside this allocated worktree; do not edit outside it and do not commit (the runtime records commits). Keep each function you add or change under 30 lines of code, each source file under 300, nesting at most 3, parameters at most 5 and branches at most 10, unless [code_size] in antislop.toml says otherwise. Blank and comment-only lines do not count. `complete` measures this and lists what to fix.\n\nQuality the reviewer checks in the code you add or change:\n- Before writing a function, type or constant, search the repository for an existing one and use it. Keep each rule in one place.\n- Give each function one job. Keep logic apart from storage, network and screen code where the project does.\n- Rule out invalid state with types or check it on entry. Expose only what others need.\n- Choose the simplest solution that meets the goal: no abstraction for a use that does not exist, no dead path, no old version beside the new one.\n- Follow the project's written conventions, terms, layout and error handling. Name a number or text whose meaning its place does not show. Comment only on why code is unusual, never on what it does.\nBefore `complete`, read your whole diff once against this list and fix what you find.\n\nResolve technical issues within the contract autonomously. If a missing input, failed premise, or required change to the goal or dependencies blocks you, ask the orchestrator with ask; if a concrete external prerequisite prevents further work, preserve progress and call report_blocker with the resume condition.\n\n";
+pub(crate) const WRITER_CHANGE_RULES: &str = "Edit only files required by this task's contract inside this allocated worktree; do not edit outside it and do not commit (the runtime records commits). Keep each function you add or change under 30 lines of code, each source file under 300, nesting at most 3, parameters at most 5 and branches at most 10, unless the settings of the project say otherwise. Blank and comment-only lines do not count. `complete` measures this and lists what to fix.\n\nQuality the reviewer checks in the code you add or change:\n- Before writing a function, type or constant, search the repository for an existing one and use it. Keep each rule in one place.\n- Give each function one job. Keep logic apart from storage, network and screen code where the project does.\n- Rule out invalid state with types or check it on entry. Expose only what others need.\n- Choose the simplest solution that meets the goal: no abstraction for a use that does not exist, no dead path, no old version beside the new one.\n- Follow the project's written conventions, terms, layout and error handling. Name a number or text whose meaning its place does not show. Comment only on why code is unusual, never on what it does.\nBefore `complete`, read your whole diff once against this list and fix what you find.\n\nResolve technical issues within the contract autonomously. If a missing input, failed premise, or required change to the goal or dependencies blocks you, ask the orchestrator with ask; if a concrete external prerequisite prevents further work, preserve progress and call report_blocker with the resume condition.\n\n";
 
 pub(crate) const OPTIONS_WORKER_RULES: &str = "Read-only options task in the owner's shared worktree: inspect files and diffs, but do not modify, create, delete, or commit project files, and do not run builds, tests, or other validation commands. If a missing constraint or contradiction prevents a supported selection, ask the orchestrator with ask or call report_blocker with the resume condition.\n\n";
 
@@ -871,7 +874,7 @@ macro_rules! template {
     (EVIDENCE_INDEX_REVIEWER) => { "Evidence index for this input generation: {}\nUse read_evidence to inspect records and compare against current files.\n" };
     (QUESTION_HISTORY) => { "Your task questions and answers: {}\n" };
     (APPEND_ALLOCATION_CONTEXT) => { "Working directory: {}. Inspect current files here; historical checkouts and commits do not establish current contents.\n" };
-    (ACTIVATION_GUIDANCE) => { " To activate the new build, run `antislop activate --binary FILE --conversation {conversation} --task {task} --config CONFIG --state {state}`. Wait for the daemon readiness confirmation; do not create launchd services or detached activation watchers." };
+    (ACTIVATION_GUIDANCE) => { " To activate the new build, run `antislop activate --binary FILE --conversation {conversation} --task {task} --state {state}`. Wait for the daemon readiness confirmation; do not create launchd services or detached activation watchers." };
     // core/orchestration/approvals.rs
     (APPROVAL_CHOICE) => { "- {}: {} ({})" };
     (APPROVAL_REQUEST) => { "Approval request {request}, source {}, turn {}: the {} CLI asks:\n{}\n{choices}" };
@@ -986,6 +989,8 @@ macro_rules! template {
              fix only what is needed within this gate's scope to pass, without expanding requirements or \
              altering unrelated modules. If a fix requires a scope or behavior decision, ask the orchestrator \
              with ask; if a required check environment is unavailable, call report_blocker." };
+    // tasks/prompts/worker.rs
+    (OWN_AGENT_CHECKS) => { "Go through each of these checks. Your reviewer goes through the same list. Report for each check what you looked at and what you found:\n{checks}" };
     // tasks/messages.rs
     (INBOX_MESSAGE) => { "- from {} ({}): {}" };
     // tasks/prompts/plan_review.rs

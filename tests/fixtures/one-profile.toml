@@ -1,0 +1,18 @@
+# Settings for tests: one profile does all the work.
+
+[policy]
+local_commits = true
+single_agent = false
+
+[providers.agy]
+command = ["agy"]
+
+[providers.codex]
+command = ["codex"]
+
+[profiles.agent]
+provider = "agy"
+effort = "high"
+
+[orchestrator]
+profile = "agent"

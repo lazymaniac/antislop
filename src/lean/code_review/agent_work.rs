@@ -104,6 +104,7 @@ fn work_topic(kind: WorkKind) -> &'static str {
         WorkKind::Analysis => "analysis",
         WorkKind::Delivery => "messages and instructions",
         WorkKind::UiDesign => "user interface",
+        WorkKind::Custom => "checks of your own agents",
     }
 }
 

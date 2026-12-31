@@ -1,7 +1,7 @@
 mod common;
 mod support;
 use antislop::{
-    config::Config,
+    config::{Config, WorkKind},
     lean::{Core, RecoveryAction, TaskRecoveryRequest},
 };
 use serde_json::json;
@@ -166,19 +166,11 @@ fn open(dir: &Path) -> std::sync::Arc<Core> {
     Core::open(&dir.join("state"), Config::from_toml(&text).unwrap()).unwrap()
 }
 
-/// Replace only the review-risk catalog, preserving fixture binaries.
-fn replace_risk_catalog(core: &Core, extra: &str) {
-    let mut parsed = Config::from_toml(&format!(
-        "{}\n{extra}",
-        include_str!("../examples/antislop.toml")
-    ))
-    .unwrap();
-    let current = core.config_snapshot();
-    parsed.providers = current.providers.clone();
-    parsed.profiles = current.profiles.clone();
-    parsed.routing = current.routing.clone();
-    parsed.orchestrator = current.orchestrator.clone();
-    core.replace_config(parsed);
+/// Lets implementation be reviewed for these checks alone.
+fn review_only_for(core: &Core, own: [&str; 3], kept: &[&str]) {
+    let mut config = (*core.config_snapshot()).clone();
+    common::review_only_for(&mut config, WorkKind::Implementation, &[own], kept);
+    core.replace_config(config);
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -1053,8 +1045,7 @@ fn a_manual_snapshot_review_holds_the_change_on_a_hygiene_issue() {
             &spec,
             antislop::lean::risks::default_for_task(&spec)
         )
-        .len()
-            + antislop::lean::tasks::HYGIENE_OBLIGATION_IDS.len(),
+        .len(),
         "{feedback}"
     );
     assert_eq!(feedback["coverage"]["missing"], 0, "{feedback}");
@@ -1089,10 +1080,8 @@ fn test_recover_task_review_manual_snapshot() {
     // Publish a custom implementation catalog before the manual review:
     // the review must enforce this effective generation list, even
     // though the task itself predates it.
-    replace_risk_catalog(
-        &core,
-        "[[review_risks.implementation]]\nid = \"R9001\"\nproblem = \"Manual custom problem\"\ndetect = \"Manual custom detection\"\n[[review_risks.implementation]]\nid = \"R022\"\nproblem = \"Edited manual problem\"\ndetect = \"Edited manual detection\"\n",
-    );
+    let own = ["R9001", "Manual custom problem", "Manual custom detection"];
+    review_only_for(&core, own, &["R211"]);
     let head_before = git(&project, &["rev-parse", "HEAD"]);
 
     let token = core
@@ -1124,7 +1113,7 @@ fn test_recover_task_review_manual_snapshot() {
         .iter()
         .map(|entry| entry["id"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(ids, ["goal", "C1", "R9001", "R022", "H011"], "{shown:?}");
+    assert_eq!(ids, ["goal", "C1", "R211", "R9001", "H011"], "{shown:?}");
     assert_eq!(updated.feedback.as_ref().unwrap()["coverage"]["total"], 5);
     assert_eq!(updated.feedback.as_ref().unwrap()["coverage"]["ok"], 5);
     assert_eq!(

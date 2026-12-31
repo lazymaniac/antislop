@@ -1,5 +1,5 @@
-//! The projects open in one screen. Each has its own daemon, state directory
-//! and configuration, as when antislop is started in it alone; the screen
+//! The projects open in one screen. Each has its own daemon and state
+//! directory, as when antislop is started in it alone; the screen
 //! switches between them and shows what the others are doing.
 
 use super::super::daemon::{Client, ControlRequest, Request};
@@ -60,8 +60,8 @@ pub fn badges(conversations: &[Value]) -> (usize, usize) {
     )
 }
 
-/// Opens a project: its own configuration and state directory, and the
-/// daemon for them. Invalid configuration creates no runtime state.
+/// Opens a project: its state directory and the daemon for it. Invalid
+/// settings create no runtime state.
 pub fn connect(path: &Path, executable: &Path) -> Result<ProjectConn, String> {
     let fail = |error: &dyn std::fmt::Display| error.to_string();
     let path = path
@@ -70,7 +70,7 @@ pub fn connect(path: &Path, executable: &Path) -> Result<ProjectConn, String> {
     if !path.is_dir() {
         return Err(fail(&format!("{} is not a directory", path.display())));
     }
-    let config = super::super::cli::resolve_config(&path, None).map_err(|e| fail(&e))?;
+    let config = super::super::paths::shared_settings().map_err(|e| fail(&e))?;
     crate::config::Config::load(&config).map_err(|e| fail(&e))?;
     let state = super::super::paths::open_project_state(&path).map_err(|e| fail(&e))?;
     let directory = state.path.canonicalize().map_err(|e| fail(&e))?;

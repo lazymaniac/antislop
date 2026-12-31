@@ -1,5 +1,4 @@
 use super::*;
-use crate::config::Config;
 use unicode_width::UnicodeWidthStr;
 
 fn text(row: &Row) -> &str {
@@ -51,63 +50,20 @@ fn a_topic_joins_its_lines_and_keeps_lists_headings_and_samples() {
 fn a_topic_is_printed_by_its_name_and_an_unknown_one_names_the_others() {
     let printed_text = printed("fallback").unwrap();
     assert!(printed_text.starts_with("WHEN A PROVIDER STOPS\n\n"));
-    assert!(printed_text.contains("fallback = [\"planner-backup\"]"));
+    assert!(printed_text.contains("WHAT SWITCHES\n\n"));
     let error = printed("nonsense").unwrap_err().to_string();
     for topic in TOPICS {
         assert!(error.contains(topic.name) && error.contains(topic.title()));
     }
 }
 
-/// Settings and commands that a topic names exist under that name.
 #[test]
-fn the_topics_name_only_settings_and_topics_that_exist() {
-    let example = include_str!("../../../examples/antislop.toml");
-    for setting in [
-        "local_commits",
-        "single_agent",
-        "[verification]",
-        "[code_size]",
-        "max_function_lines",
-        "exclude",
-        "fallback",
-        "review_risks",
-        "code_review",
-    ] {
-        assert!(example.contains(setting), "{setting}");
-        let bare = setting.trim_matches(['[', ']']);
-        let named = TOPICS.iter().any(|topic| topic.text.contains(bare));
-        assert!(named, "{setting}");
-    }
+fn a_topic_refers_only_to_topics_that_exist() {
     let referred = TOPICS
         .iter()
         .flat_map(|topic| topic.text.split("the topic ").skip(1));
     for rest in referred {
         let name = rest.split(|end: char| !end.is_alphanumeric()).next();
         assert!(TOPICS.iter().any(|topic| Some(topic.name) == name));
-    }
-}
-
-/// The sample of the README loads, also with each sample of the topics added.
-#[test]
-fn the_samples_are_valid_settings() {
-    let readme = include_str!("../../../README.md");
-    let (_, sample) = readme.split_once("```toml\n").unwrap();
-    let (sample, _) = sample.split_once("```").unwrap();
-    Config::from_toml(sample).unwrap();
-    let profiles = ["review", "coder", "planner-backup"]
-        .map(|name| format!("[profiles.{name}]\nprovider = \"claude\"\neffort = \"high\"\n"));
-    let base = format!("{sample}\n{}", profiles.concat());
-    for topic in TOPICS {
-        let rows = topic.rows(200).into_iter();
-        let lines: Vec<_> = rows
-            .filter_map(|row| match row {
-                Row::Sample(line) => Some(line),
-                _ => None,
-            })
-            .collect();
-        let settings = format!("{base}\n{}\n", lines.join("\n"));
-        if let Err(error) = Config::from_toml(&settings) {
-            panic!("{}: {error}", topic.name);
-        }
     }
 }

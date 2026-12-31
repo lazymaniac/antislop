@@ -1,11 +1,13 @@
 //! The quality gates in a real review, played by the fixture CLI.
 
+use crate::common;
 use crate::judged::fixture::{Agents, Mark, result, status};
 use crate::project::{run, write};
 use crate::runner::repository_state;
 use antislop::config::WorkKind;
 use antislop::lean::code_review::{CheckStatus, FindingState, Scope};
 use antislop::lean::store::{CodeReview, PartKind, PartState, ReviewPart};
+use antislop::lean::tasks::work_kind_name;
 use std::collections::BTreeSet;
 
 const PROJECT_TESTER: &str = "code-reviewer:project";
@@ -86,7 +88,9 @@ fn assert_own_turns_and_reviewers(agents: &Agents, review: &CodeReview) {
         WorkKind::SecurityPerformance,
     ];
     for (part, kind) in parts.iter().zip(kinds) {
-        let reviewer = project.config.routing[&kind].reviewer.as_ref();
+        let reviewer = project.config.routing[work_kind_name(kind)]
+            .reviewer
+            .as_ref();
         assert_eq!(part.reviewer.as_ref().map(|used| &used.profile), reviewer);
     }
 }
@@ -129,7 +133,7 @@ fn a_gate_that_cannot_run_is_not_reached_with_its_reason_and_runs_again() {
 /// which cannot run, and uncommitted work that the review must not touch.
 fn writing_project() -> Agents {
     let agents = Agents::configured(&planted_files(), |config| {
-        config.verification.commands = vec![WRITES.into(), "true".into(), MISSING.into()];
+        common::run_commands(config, &[WRITES, "true", MISSING]);
     });
     write(&agents.project.root, "src/staged.rs", "fn staged() {}\n");
     run(&agents.project.root, &["add", "src/staged.rs"]);

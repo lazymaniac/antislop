@@ -23,16 +23,19 @@ use super::super::*;
 use super::chrome::{LONG_BADGE_FROM, attention_badge};
 use super::clear_of_mode_badge;
 use super::direction::{Head, paint_head_line};
+use super::key_row::Pressed;
 use crate::lean::tui::theme::Theme;
 use coverage::draw_coverage;
 use findings::draw_findings;
 use fix::draw_fix;
-use footer::{Pressed, draw_footer};
+use footer::draw_footer;
 use header::{draw_header, top_row};
 use ratatui::layout::Margin;
+pub(super) use row::mark_style;
 pub(super) use rows::count;
 use rows::{Rows, Scroll};
 use text::wrapped;
+pub(super) use text::{cursor_style, marker, padded};
 
 /// Narrower than this, the long attention badge would cut the header's scope.
 const WIDE_HEADER: u16 = 100;
@@ -52,7 +55,7 @@ fn tall(size: Rect) -> bool {
 }
 
 /// Whether there is room for cards and free rows.
-fn roomy(size: Rect) -> bool {
+pub(super) fn roomy(size: Rect) -> bool {
     let fits = |(width, height)| size.width >= width && size.height >= height;
     ROOMY_FROM.into_iter().any(fits)
 }

@@ -173,22 +173,6 @@ impl Store {
         })
     }
 
-    /// Reserve the event before publishing an already prepared file. The callback
-    /// must only rename the file and swap the snapshot; writes and fsync happen outside this lock.
-    pub fn publish_config_with_event(
-        &self,
-        path: &Path,
-        publish: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
-        let db = self.db();
-        let transaction = db.unchecked_transaction()?;
-        let payload = json!({"path": path});
-        transaction.execute("INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(NULL,'config_updated',?1,CAST(unixepoch('subsec')*1000 AS INTEGER))", [payload.to_string()])?;
-        publish()?;
-        transaction.commit()?;
-        Ok(())
-    }
-
     pub fn append_event(
         &self,
         conversation: &str,

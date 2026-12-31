@@ -6,7 +6,11 @@
 //! TestBackend cell, and manifest.json maps the captured families to section 2.
 
 use super::input_owner::InputOwner;
+use super::settings::SettingsScreen;
 use super::*;
+use crate::config::{
+    Change, ListingSource, ModelListing, ProviderKind, Scope, Settings, catalog_models,
+};
 use crate::lean::native::Doing;
 use ratatui::{Terminal, backend::TestBackend, style::Color};
 use serde_json::{Value, json};
@@ -1351,11 +1355,12 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
                 app.view.workflow_phase = Some("implementation".into());
                 app.run_workflow(Command::ChooseAgents);
             }
-            let review = "[profiles.review]\nprovider = \"codex\"\neffort = \"high\"\n\
-                          [routing.orchestration]\nreviewer = \"review\"\n";
-            let toml = format!("{}\n{review}", crate::config::EXAMPLE_TOML);
-            let reply = Ok(json!({"toml": toml, "path": "/project/antislop.toml"}));
-            app.apply_agent_profiles(app.active_conversation_key(), None, reply);
+            let mut settings = Settings::with_profiles(&["review"]);
+            let reviewer = Change::set(&["routing", "orchestration", "reviewer"], "review");
+            settings
+                .apply(Scope::Shared, &[reviewer])
+                .expect("settings fixture");
+            app.apply_agent_profiles(app.active_conversation_key(), false, Ok(settings));
         }
         "native-pty-empty-history" => {
             apply_fixture(app, "native-pty");
@@ -1470,52 +1475,7 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
         | "config-model-picker"
         | "config-discovery-error" => {
             app.project = "/capture/project".into();
-            let mut editor = config::ConfigEditor::new(
-                crate::config::EXAMPLE_TOML,
-                "/capture/project/antislop.toml".into(),
-            )
-            .expect("config fixture parses");
-            if id == "config-error" {
-                let index = editor
-                    .fields
-                    .iter()
-                    .position(|field| field.path == ["policy", "local_commits"])
-                    .expect("policy fixture field");
-                editor.selected = index;
-                editor.fields[index].error = Some("Fixture validation error".into());
-            }
-            if id == "config-empty" {
-                // An unsaved draft with no provider/profile entries still has scalar settings.
-                editor
-                    .fields
-                    .retain(|field| !matches!(field.path[0].as_str(), "providers" | "profiles"));
-                editor.status = "No provider or profile entries in this draft".into();
-            }
-            if id == "config-model-picker" {
-                editor.capture_discovery(
-                    true,
-                    crate::config::ListingSource::Live,
-                    vec!["capture-model-one".into(), "capture-model-two".into()],
-                    None,
-                );
-            }
-            if id == "config-discovery-error" {
-                // A failed live listing falls back to the built-in catalog:
-                // the fixture carries the raw failure AND non-empty catalog
-                // candidates so the capture contract pins the composite
-                // rendering (failure + source line + candidate list).
-                editor.capture_discovery(
-                    true,
-                    crate::config::ListingSource::Catalog,
-                    crate::config::catalog_models(&crate::config::ProviderKind::Agy)
-                        .iter()
-                        .map(|model| (*model).to_owned())
-                        .collect(),
-                    Some("discovery failed: RAW provider listing error".into()),
-                );
-            }
-            editor.pending = id == "config-waiting";
-            app.config_editor = Some(editor);
+            app.settings = Some(settings_fixture(id));
         }
         "plan-history-ordinary" => {
             let mut browser = planhistory::Browser::new();
@@ -2073,32 +2033,15 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
                 && !app.historical_diff_selected()
         }
         "diff-no-history" => app.historical_diff_selected(),
-        "config-ordinary" => app.config_editor.as_ref().is_some_and(|editor| {
-            !editor.fields.is_empty() && !editor.pending && !editor.is_dirty()
-        }),
-        "config-empty" => app.config_editor.as_ref().is_some_and(|editor| {
-            !editor.fields.is_empty()
-                && editor
-                    .fields
-                    .iter()
-                    .all(|field| !matches!(field.path[0].as_str(), "providers" | "profiles"))
-        }),
-        "config-waiting" => app
-            .config_editor
+        "config-ordinary" | "config-model-picker" | "config-discovery-error" => app
+            .settings
             .as_ref()
-            .is_some_and(|editor| editor.pending),
-        "config-model-picker" => app.config_editor.as_ref().is_some_and(|editor| {
-            editor.model_picker.is_some()
-                && editor.discovery.as_ref().is_some_and(|discovery| {
-                    !discovery.inflight && !discovery.candidates.is_empty()
-                })
-        }),
-        "config-discovery-error" => app.config_editor.as_ref().is_some_and(|editor| {
-            editor
-                .discovery
-                .as_ref()
-                .is_some_and(|discovery| !discovery.inflight && discovery.status.is_some())
-        }),
+            .is_some_and(|screen| !screen.items().is_empty() && !screen.is_saving()),
+        "config-empty" => app
+            .settings
+            .as_ref()
+            .is_some_and(|screen| !screen.is_loaded()),
+        "config-waiting" => app.settings.as_ref().is_some_and(SettingsScreen::is_saving),
         "decision-queue-no-options" => {
             // Empty in the only sense this surface has: a decision waits at the
             // head and it offers no option to confirm.
@@ -2161,13 +2104,53 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
     }
 }
 
+/// The settings in one of their states.
+fn settings_fixture(id: &str) -> SettingsScreen {
+    let press = |screen: &mut SettingsScreen, key| {
+        screen.key(KeyCode::Char(key).into());
+    };
+    let listing = |source, models: &[&str], failure: Option<&str>| ModelListing {
+        source,
+        models: models.iter().map(|model| (*model).to_owned()).collect(),
+        failure: failure.map(str::to_owned),
+    };
+    match id {
+        "config-empty" => SettingsScreen::default(),
+        "config-error" => {
+            let mut screen = SettingsScreen::typing("agent");
+            screen.key(KeyCode::Enter.into());
+            screen
+        }
+        "config-model-picker" => {
+            let models = ["capture-model-one", "capture-model-two"];
+            SettingsScreen::with_models(listing(ListingSource::Live, &models, None))
+        }
+        "config-discovery-error" => {
+            let failure = Some("discovery failed: RAW provider listing error");
+            let known = catalog_models(&ProviderKind::Agy);
+            let mut screen =
+                SettingsScreen::with_models(listing(ListingSource::Catalog, known, failure));
+            screen.key(KeyCode::End.into());
+            screen
+        }
+        _ => {
+            let mut screen = SettingsScreen::loaded(&["review"]);
+            press(&mut screen, '3');
+            if id == "config-waiting" {
+                press(&mut screen, 'p');
+            }
+            screen
+        }
+    }
+}
+
 fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
     let id = match id {
         "summary-compact" => "workbench-summary",
         "conversation-compact" => "workbench-tab-conversation",
         "checks-compact" => "workbench-tab-checks",
         "diff-compact" => "workbench-tab-diff",
-        "config-compact" => return Some("Config"),
+        "config-compact" => return Some("Settings"),
         _ => id,
     };
     Some(match id {
@@ -2208,10 +2191,10 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "diff-no-history" => "No historical diff is retained",
         "summary-waiting" => "Implement the requested change",
         "config-ordinary" => "Orchestrator",
-        "config-empty" => "No provider",
-        "config-error" => "Policy",
-        "config-waiting" => "Applying...",
-        "config-model-picker" => "Models for",
+        "config-empty" => "being read",
+        "config-error" => "There is a profile",
+        "config-waiting" => "saving",
+        "config-model-picker" => "capture-",
         "config-discovery-error" => "discovery failed",
         "decision-queue-no-options" => "nothing to confirm",
         // The queue position the head line keeps when it cuts the label: in
@@ -2335,9 +2318,6 @@ fn responsive_na(fixture: Fixture, geometry: Geometry) -> Option<&'static str> {
         "flow-editor" | "graph-filters" | "delete-confirmation" if width < 40 => {
             Some("Modal viewport is below the 40-column minimum for its full surface")
         }
-        // The model picker is a bounded full-area viewport below 40 columns
-        // or 9 rows as well as a centred box above them, so it is asserted
-        // at every geometry including the 12x5 minimum.
         "config-model-picker" => None,
         // The head line writes the option a confirm would send. With none to
         // name it says so in words, and a row this narrow cuts them off; the
@@ -2661,7 +2641,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "plan-history-loading" | "plan-history-empty" | "plan-history-error" => {
             app.plan_history.is_some()
         }
-        "config-error" => app.config_editor.is_some(),
+        "config-error" => app.settings.is_some(),
         "help" => app.help == Some(Help::Graph),
         "comment-editor" | "reject-reason-editor" | "recovery-guidance-editor" => {
             app.editor.is_some()
@@ -2701,7 +2681,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
                     && app.graph_area.is_some_and(|area| !area.is_empty())
             }
             "questions-scope" => app.view.interview_question.is_some(),
-            "configuration" => app.config_editor.is_some(),
+            "configuration" => app.settings_visible(),
             "decision-queue-head" => !app.decision_queue().is_empty(),
             "comment-editor" => app.editor.is_some(),
             "flow-editor" => app.flow_editor.is_some(),
@@ -2764,7 +2744,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "send-empty" => app.input.text.is_empty() && app.failed_send.is_none() && !app.sending,
         "send-pending" => app.sending && app.pending_send.is_some(),
         "send-error" => app.failed_send.is_some() && app.input.text.contains("Keep this draft"),
-        "config-error" => app.config_editor.as_ref().is_some_and(|editor| editor.fields.iter().any(|field| field.error.is_some())),
+        "config-error" => app.settings.as_ref().is_some_and(|screen| screen.problem.is_some()),
         "help" => app.help == Some(Help::Graph),
         "plan-history-loading" => app.plan_history.as_ref().is_some_and(|browser| browser.loading),
         "plan-history-empty" => app.plan_history.as_ref().is_some_and(|browser| !browser.loading && browser.total == 0 && browser.error.is_none()),
@@ -2802,7 +2782,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
     };
     let reached_state = if fixture.state == "compact" && fixture.id != "graph-compact" {
         if fixture.id == "config-compact" {
-            width == 12 && height == 5 && app.config_editor.is_some()
+            width == 12 && height == 5 && app.settings_visible()
         } else if fixture.id == "attention-list-compact" {
             width == 12 && height == 5 && app.attention_list.is_some()
         } else {
@@ -2854,10 +2834,8 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
             "flow_error":app.flow_editor.as_ref().and_then(|editor|editor.error.as_deref()),
             "history_loading":app.plan_history.as_ref().map(|browser|browser.loading),
             "history_total":app.plan_history.as_ref().map(|browser|browser.total),
-            "config_pending":app.config_editor.as_ref().map(|editor|editor.pending),
-            "config_entry_fields":app.config_editor.as_ref().map(|editor|editor.fields.iter().filter(|field|matches!(field.path[0].as_str(),"providers"|"profiles")).count()),
-            "config_editable_leaves":app.config_editor.as_ref().map(|editor|editor.fields.len()),
-            "config_sections":app.config_editor.as_ref().map(|editor|editor.panel().sections.len())},
+            "settings_saving":app.settings.as_ref().map(SettingsScreen::is_saving),
+            "settings_rows":app.settings.as_ref().map(|screen|screen.items().len())},
         "identity":{"screen":format!("{:?}",app.navigation.screen),"target":format!("{:?}",app.navigation.target),
             "details_key":app.details.as_ref().map(|details| details.key.as_str()),
             "details_tab":app.details.as_ref().map(|details| details.tab),

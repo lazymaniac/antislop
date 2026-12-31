@@ -136,7 +136,10 @@ impl Core {
         };
         match started_with {
             Some(selection) => Ok(selection),
-            None => crate::lean::risks::try_effective_for_task(&self.config_snapshot(), spec),
+            None => Ok(crate::lean::risks::risks_of_task(
+                &self.config_snapshot(),
+                spec,
+            )),
         }
     }
 
@@ -448,7 +451,7 @@ fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> TurnSetup<'a> {
             &work.publication.conversation,
             format!("{CODE_REVIEW}:{}", work.publication.task_id),
             core.config_snapshot()
-                .resolve_chain(work.publication.spec.kind, RoleKind::Reviewer),
+                .task_chain(&work.publication.spec, RoleKind::Reviewer),
             work.dir.clone(),
         )
     }
@@ -786,7 +789,7 @@ mod tests {
 
         drop(core);
         let edited = format!(
-            "{EXAMPLE}\n[[review_risks.implementation]]\nid = \"R022\"\nproblem = \"Later\"\ndetect = \"Later\"\n"
+            "{EXAMPLE}\n[own_checks.R900]\nproblem = \"Later\"\ndetect = \"Later\"\n[checks.implementation]\nR900 = true\n"
         );
         let core = open_core(&state, &edited);
         core.store

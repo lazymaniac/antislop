@@ -143,7 +143,7 @@ fn panic_after_cli_autostart_stops_the_detached_daemon_before_fixture_cleanup() 
     std::fs::create_dir(&project).unwrap();
     common::initialize_git_project(&project);
     let config = root.path().join("config.toml");
-    std::fs::write(&config, include_str!("../examples/antislop.toml")).unwrap();
+    std::fs::write(&config, include_str!("fixtures/one-profile.toml")).unwrap();
     let state = root.path().join("long-state-name".repeat(15));
     let socket = antislop::lean::daemon::socket(&state);
     assert!(
@@ -195,7 +195,7 @@ fn stop_reaches_a_live_daemon_whose_endpoint_is_missing() {
     std::fs::create_dir(&project).unwrap();
     common::initialize_git_project(&project);
     let config = root.path().join("config.toml");
-    std::fs::write(&config, include_str!("../examples/antislop.toml")).unwrap();
+    std::fs::write(&config, include_str!("fixtures/one-profile.toml")).unwrap();
     let state = root.path().join("s");
     antislop::lean::daemon::private_directory(&state).unwrap();
     let _daemon = common::DaemonStateGuard(state.clone());

@@ -146,12 +146,16 @@ pub const NO_AGENT: &str = "/nonexistent/antislop-test-agent";
 
 /// Short functions only.
 pub fn config(commands: &[String]) -> Config {
-    let example = include_str!("../../examples/antislop.toml")
+    let example = include_str!("../fixtures/one-profile.toml")
         .replace("provider = \"agy\"", "provider = \"codex\"")
-        .replace("binary = \"codex\"", &format!("binary = {NO_AGENT:?}"));
+        .replace(
+            "command = [\"codex\"]",
+            &format!("command = [{NO_AGENT:?}]"),
+        );
     let toml = format!("{example}\n[code_size]\nmax_function_lines = 3\n");
     let mut config = Config::from_toml(&toml).unwrap();
-    config.verification.commands = commands.to_vec();
+    let commands: Vec<_> = commands.iter().map(String::as_str).collect();
+    common::run_commands(&mut config, &commands);
     config
 }
 

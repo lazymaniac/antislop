@@ -66,13 +66,9 @@ impl Core {
     pub(in crate::lean) fn review_risk_candidate(
         &self,
         spec: &crate::lean::tasks::TaskContract,
-    ) -> Result<Vec<crate::lean::store::ReviewRiskSelection>> {
-        Ok(
-            crate::lean::risks::try_effective_for_task(&self.config_snapshot(), spec)?
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-        )
+    ) -> Vec<crate::lean::store::ReviewRiskSelection> {
+        let selected = crate::lean::risks::effective_for_task(&self.config_snapshot(), spec);
+        selected.into_iter().map(Into::into).collect()
     }
 
     /// Pin the reviewer's risk selection for `task`'s current input
@@ -85,7 +81,7 @@ impl Core {
         task: &Task,
         spec: &crate::lean::tasks::TaskContract,
     ) -> Result<Vec<(String, String)>> {
-        let candidate = self.review_risk_candidate(spec)?;
+        let candidate = self.review_risk_candidate(spec);
         Ok(self
             .store
             .get_or_pin_review_risks(
@@ -112,11 +108,11 @@ impl Core {
         else {
             return Ok(());
         };
-        task.obligations = Some(self.store.obligation_projection_with_preview(
+        task.obligations = Some(self.store.obligation_projection_with(
+            &self.config_snapshot(),
             &task.id,
             task.input_generation,
             &contract,
-            || crate::lean::risks::try_effective_for_task(&self.config_snapshot(), &contract),
         )?);
         Ok(())
     }
@@ -269,7 +265,7 @@ fn truncate_patch(mut patch: String) -> (String, bool) {
 
 fn reviewer_profile(config: &Config, value: &serde_json::Value) -> Option<serde_json::Value> {
     let spec = serde_json::from_value::<TaskContract>(value.clone()).ok()?;
-    let profile = config.resolve(spec.kind, RoleKind::Reviewer).ok()?;
+    let profile = config.task_chain(&spec, RoleKind::Reviewer).ok()?.primary;
     Some(json!({
         "provider": profile.provider,
         "model": profile.model,
@@ -307,7 +303,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // The unreviewed preview uses the active project catalog.
         let config = crate::config::Config::from_toml(&format!(
-            "{}\n[[review_risks.analysis]]\nid = \"R999\"\nproblem = \"Config B risk\"\ndetect = \"Config B check\"\n",
+            "{}\n[own_checks.R999]\nproblem = \"Config B risk\"\ndetect = \"Config B check\"\n[checks.analysis]\nR999 = true\n",
             crate::config::EXAMPLE_TOML
         ))
         .unwrap();
@@ -326,9 +322,9 @@ mod tests {
             serde_json::from_value(preview.spec.clone()).unwrap();
         assert_eq!(
             obligation_ids(&preview),
-            crate::lean::tasks::review_obligations(
+            crate::lean::tasks::obligations_for(
                 &contract,
-                &crate::lean::risks::effective_for_task(&core.config_snapshot(), &contract)
+                crate::lean::risks::effective_for_task(&core.config_snapshot(), &contract)
             )
             .into_iter()
             .map(|(id, _)| id)
@@ -353,10 +349,7 @@ mod tests {
             .get_or_pin_review_risks(&proj.id, 0, 0, &pinned)
             .unwrap();
         let shown = core.task_checks(&plan[0].plan_id, "proj").unwrap();
-        assert_eq!(
-            obligation_ids(&shown),
-            ["goal", "C1", "R900", "R901", "H011"]
-        );
+        assert_eq!(obligation_ids(&shown), ["goal", "C1", "R900", "R901"]);
         let entries = shown.obligations.as_ref().unwrap().as_array().unwrap();
         assert_eq!(
             entries[2]["text"],
@@ -375,7 +368,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             obligation_ids(&core.task_checks(&plan[0].plan_id, "empty").unwrap()),
-            ["goal", "C1", "H011"]
+            ["goal", "C1"]
         );
 
         // A missing required pin (marker survives, payload deleted)

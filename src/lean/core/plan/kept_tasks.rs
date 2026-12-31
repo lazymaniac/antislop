@@ -187,7 +187,7 @@ mod tests {
         ]));
         let finalized = |graph: &[TaskContract]| {
             let agents = AgentSet::NONE.with(OptionalAgent::Options);
-            checked_plan(graph, agents, &Default::default()).unwrap()
+            checked_plan(graph, &agents, &Default::default(), &Default::default()).unwrap()
         };
         let first = finalized(&tasks::planned_graph(first).unwrap());
         assert!(first.iter().any(|s| s.id == "build-options"));

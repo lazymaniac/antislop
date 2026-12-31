@@ -99,8 +99,8 @@ fn planning_waves(kinds: &[WorkKind]) -> Vec<Vec<WorkKind>> {
 impl Core {
     /// The work that specialists do before the planner of this goal drafts.
     fn preparing_kinds(&self, conversation: &str) -> Result<Vec<WorkKind>> {
-        let agents = self.store.agents(conversation)?.iter();
-        let preparing = agents.filter(|agent| agent.prepares_plan());
+        let agents = self.agents(conversation)?;
+        let preparing = agents.iter().filter(|agent| agent.prepares_plan());
         Ok(preparing.filter_map(tasks::OptionalAgent::kind).collect())
     }
 
@@ -266,7 +266,7 @@ impl Core {
             &format!(
                 "kind: {} is not chosen for this goal; chosen: {}",
                 tasks::work_kind_name(kind),
-                self.store.agents(conversation)?
+                self.agents(conversation)?
             ),
         )?;
         let question = if serial.is_some() {
@@ -1133,7 +1133,7 @@ mod tests {
     fn a_finished_ui_design_consultation_is_answered_from_the_cache() {
         let (_dir, core, conversation) = Core::example_session();
         core.store
-            .choose_agents(&conversation, tasks::AgentSet::all())
+            .choose_agents(&conversation, &tasks::AgentSet::all())
             .unwrap();
         core.store
             .db()
@@ -1199,21 +1199,13 @@ mod tests {
         // A provider binary that cannot exist: the specialist turn must fail
         // at launch instead of spawning a real agent, while the consultation
         // event written by the request path stays assertable.
-        let toml = crate::config::EXAMPLE_TOML
-            .replace(
-                "binary = \"agy\"",
-                "binary = \"/nonexistent/antislop-test-agy\"",
-            )
-            .replace(
-                "binary = \"codex\"",
-                "binary = \"/nonexistent/antislop-test-codex\"",
-            );
-        let config = crate::config::Config::from_toml(&toml).unwrap();
+        let missing = "/nonexistent/antislop-test-agy";
+        let config = crate::config::Config::running(crate::config::ProviderKind::Agy, missing);
         let directory = tempfile::tempdir().unwrap();
         let core = Core::open(&directory.path().join("state"), config).unwrap();
         let conversation = core.store.test_conversation(directory.path()).id;
         core.store
-            .choose_agents(&conversation, tasks::AgentSet::all())
+            .choose_agents(&conversation, &tasks::AgentSet::all())
             .unwrap();
         core.store
             .db()
@@ -1338,7 +1330,7 @@ mod tests {
             )
             .unwrap();
         let agents = tasks::AgentSet::NONE.with(tasks::OptionalAgent::Testing);
-        core.store.choose_agents(&conversation, agents).unwrap();
+        core.store.choose_agents(&conversation, &agents).unwrap();
         let turn = core.store.test_turn(&conversation, PLANNER, 0, None);
         let call = |tool: &str, args: Value| {
             core.agent_tool(&conversation, PLANNER, &turn.id, tool, &args)

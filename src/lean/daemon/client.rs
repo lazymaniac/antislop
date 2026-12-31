@@ -371,8 +371,8 @@ fn prepare_client(
         &state.join("core.db"),
         &super::super::paths::project_identity(project)?,
     )?;
-    let config = config.canonicalize()?;
-    Config::load(&config)?;
+    let config = super::super::paths::create_settings(config)?;
+    Settings::load(&config, Some(state))?.config()?;
     let mut client = Client::at(state);
     client.origin = Some((
         project.into(),
@@ -401,9 +401,8 @@ fn reuse_existing(
         return Ok(false);
     };
     let same_build = identity["build"].as_str() == Some(build_identity(executable)?.as_str());
-    if same_daemon_context(&identity, project, config, same_build)
-        && identity["launch_error"].is_null()
-    {
+    let fits = same_build && same_origin(&identity, project, config) && has_checkout(&identity);
+    if fits && identity["launch_error"].is_null() {
         client.notice = identity["leftovers"].as_str().map(str::to_owned);
         return Ok(true);
     }
@@ -417,13 +416,14 @@ fn reuse_existing(
             identity["pid"]
         ),
     )?;
-    client.launch_path = Some(super::activation::replacement_path(
-        project,
-        config,
-        state,
-        executable,
-        identity["launch_path"].as_str(),
-    )?);
+    let path = identity["launch_path"].as_str();
+    let path = super::activation::replacement_path(project, config, state, executable, path);
+    if fits && path.is_err() {
+        // The agent CLIs are not on the PATH of this terminal either. The
+        // settings tell what is missing.
+        return Ok(true);
+    }
+    client.launch_path = Some(path?);
     client.call(&Request::Control(ControlRequest::Shutdown))?;
     wait_unlocked(state)?;
     Ok(false)
@@ -436,10 +436,10 @@ fn same_origin(identity: &Value, project: &Path, config: &Path) -> bool {
         && identity["config"].as_str() == config.to_str()
 }
 
-fn same_daemon_context(identity: &Value, project: &Path, config: &Path, same_build: bool) -> bool {
-    let same_context = same_origin(identity, project, config);
-    let config_current = identity["config_modified"].as_u64() == Some(modified(config));
-    same_context && same_build && config_current
+/// The checkout that a daemon was started in can be removed since.
+fn has_checkout(identity: &Value) -> bool {
+    let checkout = identity["project"].as_str();
+    checkout.is_some_and(|checkout| Path::new(checkout).is_dir())
 }
 
 fn reuse_busy_daemon(
@@ -449,26 +449,17 @@ fn reuse_busy_daemon(
     config: &Path,
     same_build: bool,
 ) -> bool {
-    let same_context = same_origin(identity, project, config);
-    if !same_context || identity["busy"] != true {
+    if identity["busy"] != true || !same_origin(identity, project, config) {
         return false;
     }
-    client.notice = Some(busy_notice(identity, same_build));
-    true
-}
-
-fn busy_notice(identity: &Value, same_build: bool) -> String {
-    if same_build {
-        "antislop.toml changed: running work keeps its configuration, \
-         the new one applies once it finishes and you reopen"
-            .into()
-    } else {
+    client.notice = (!same_build).then(|| {
         format!(
-            "connected to the running daemon (pid {}): running work keeps its build and configuration; \
-             the current build and configuration apply once it finishes and you reopen",
+            "connected to the running daemon (pid {}): running work keeps its build; \
+             the current build applies once it finishes and you reopen",
             identity["pid"]
         )
-    }
+    });
+    true
 }
 
 fn clear_stopped(state: &Path) -> Result<()> {
@@ -719,7 +710,7 @@ mod tests {
             let state = directory.path();
             std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o700)).unwrap();
             std::fs::write(state.join("core.db"), []).unwrap();
-            let config = state.join("antislop.toml");
+            let config = state.join("settings.toml");
             std::fs::write(&config, crate::config::EXAMPLE_TOML).unwrap();
             let executable = state.join("successor");
             if expected == libc::EACCES {

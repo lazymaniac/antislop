@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::Config;
+use crate::config::{Config, ProviderKind};
 use serde_json::json;
 
 /// A core whose planning executor is a fake codex CLI, so planning
@@ -25,19 +25,8 @@ echo '{"type":"turn.completed"}'
     .unwrap();
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     crate::lean::native::fixture::interactive(&script);
-    let config = Config::from_toml(
-        &crate::config::EXAMPLE_TOML
-            .replace(
-                "single_agent = false",
-                &format!("single_agent = {single_agent}"),
-            )
-            .replace(
-                "binary = \"codex\"",
-                &format!("binary = {:?}", script.to_str().unwrap()),
-            )
-            .replace("provider = \"agy\"", "provider = \"codex\""),
-    )
-    .unwrap();
+    let mut config = Config::running(ProviderKind::Codex, script);
+    config.policy.single_agent = single_agent;
     Core::open(&directory.path().join("state"), config).unwrap()
 }
 

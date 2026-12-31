@@ -24,7 +24,7 @@ fn places(findings: &[ReviewFinding]) -> Vec<(&str, &str, usize)> {
 /// it was not reached: no agent starts.
 fn assert_one_result_per_check(project: &Project, resolved: &Resolved, review: &CodeReview) {
     let reviewed = Reviewed::new(&review.scope, &resolved.files);
-    let checks = inventory(&project.config, reviewed).unwrap();
+    let checks = inventory(&project.config, reviewed);
     assert_eq!(review.inventory, checks);
     let mut expected: Vec<&str> = checks.iter().map(|check| check.id.as_str()).collect();
     expected.sort_unstable();

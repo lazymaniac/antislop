@@ -25,8 +25,8 @@ fn task_role_recognizes_only_explicit_worker_and_reviewer_addresses() {
 }
 
 /// The plan as the runtime runs it, with none of its work done yet.
-fn finalized(specs: Vec<TaskContract>, agents: AgentSet) -> Vec<TaskContract> {
-    finalize_plan(specs, agents, &Default::default())
+fn finalized(specs: Vec<TaskContract>, agents: &AgentSet) -> Vec<TaskContract> {
+    finalize_plan(specs, agents, &Default::default(), &Default::default())
 }
 
 fn code_writer() -> TaskContract {
@@ -41,8 +41,8 @@ fn code_writer() -> TaskContract {
 /// The usual agents, all but one of them, only one, and nobody.
 fn selections() -> Vec<AgentSet> {
     let usual = AgentSet::default();
-    let missing = OptionalAgent::ALL.map(|agent| usual.without(agent));
-    let single = OptionalAgent::ALL.map(|agent| AgentSet::NONE.with(agent));
+    let missing = OptionalAgent::SHIPPED.map(|agent| usual.clone().without(&agent));
+    let single = OptionalAgent::SHIPPED.map(|agent| AgentSet::NONE.with(agent));
     missing
         .into_iter()
         .chain(single)
@@ -53,9 +53,9 @@ fn selections() -> Vec<AgentSet> {
 #[test]
 fn a_plan_gets_exactly_the_options_and_gates_that_were_chosen() {
     for agents in selections() {
-        let plan = finalized(vec![code_writer()], agents);
+        let plan = finalized(vec![code_writer()], &agents);
         tasks::validate(&plan).unwrap();
-        assert_eq!(plan, finalized(plan.clone(), agents), "{agents}");
+        assert_eq!(plan, finalized(plan.clone(), &agents), "{agents}");
         let gates: Vec<_> = plan.iter().filter(|task| task.quality_gate).collect();
         let kinds: Vec<_> = gates.iter().map(|gate| gate.kind).collect();
         let chosen = tasks::GATES
@@ -74,7 +74,7 @@ fn a_plan_gets_exactly_the_options_and_gates_that_were_chosen() {
             .collect();
         assert_eq!(
             options.len(),
-            usize::from(agents.has(OptionalAgent::Options))
+            usize::from(agents.has(&OptionalAgent::Options))
         );
         for option in options {
             assert_eq!(option.options_for.as_deref(), Some("writer"));
@@ -88,10 +88,14 @@ fn a_plan_gets_exactly_the_options_and_gates_that_were_chosen() {
 #[test]
 fn another_choice_replaces_the_gates_and_options_of_a_plan() {
     for before in selections() {
-        let plan = finalized(vec![code_writer()], before);
+        let plan = finalized(vec![code_writer()], &before);
         for after in selections() {
-            let fresh = finalized(vec![code_writer()], after);
-            assert_eq!(finalized(plan.clone(), after), fresh, "{before} to {after}");
+            let fresh = finalized(vec![code_writer()], &after);
+            assert_eq!(
+                finalized(plan.clone(), &after),
+                fresh,
+                "{before} to {after}"
+            );
         }
     }
 }
@@ -102,7 +106,7 @@ fn a_plan_that_changes_no_code_gets_neither_gates_nor_options() {
     report.kind = WorkKind::Writing;
     report.change_kind = tasks::ChangeKind::None;
     assert_eq!(
-        finalized(vec![report.clone()], AgentSet::default()),
+        finalized(vec![report.clone()], &AgentSet::default()),
         [report]
     );
 }
@@ -110,7 +114,7 @@ fn a_plan_that_changes_no_code_gets_neither_gates_nor_options() {
 #[test]
 fn static_checks_leave_the_structure_of_the_code_alone() {
     let goal = |agent| {
-        let plan = finalized(vec![code_writer()], AgentSet::NONE.with(agent));
+        let plan = finalized(vec![code_writer()], &AgentSet::NONE.with(agent));
         plan.into_iter()
             .find(|task| task.quality_gate)
             .unwrap()
@@ -150,7 +154,7 @@ fn writer_base_through_options_includes_both_dependency_chains_and_local_user_ch
             .into_iter()
             .map(|spec| serde_json::from_value(spec).unwrap())
             .collect(),
-        AgentSet::default(),
+        &AgentSet::default(),
     );
     let values: Vec<_> = specs
         .iter()
@@ -329,7 +333,7 @@ fn the_owner_goal_reaches_its_generated_options_task() {
         "change_kind": "code", "kind": "implementation", }))
     .unwrap();
     let options_goal = |writer: &TaskContract| {
-        finalized(vec![writer.clone()], AgentSet::default())
+        finalized(vec![writer.clone()], &AgentSet::default())
             .into_iter()
             .find(|spec| spec.options_for.is_some())
             .unwrap()
@@ -338,7 +342,7 @@ fn the_owner_goal_reaches_its_generated_options_task() {
     assert!(!options_goal(&writer).contains("source compatible"));
     assert!(options_goal(&writer).contains("owner task"));
     writer.goal = "Do a different thing entirely".into();
-    let revised = finalized(vec![writer.clone()], AgentSet::default());
+    let revised = finalized(vec![writer.clone()], &AgentSet::default());
     let owner = revised.iter().find(|task| task.id == writer.id).unwrap();
     assert_eq!(owner.goal, writer.goal);
     assert!(!options_goal(&writer).contains("different thing"));
@@ -352,7 +356,7 @@ fn gates_follow_the_checks_that_the_planner_wrote() {
     check.kind = WorkKind::Testing;
     check.depends_on = vec!["writer".into()];
     let agents = AgentSet::NONE.with(OptionalAgent::Testing);
-    let plan = finalized(vec![code_writer(), check], agents);
+    let plan = finalized(vec![code_writer(), check], &agents);
     let ids: Vec<_> = plan.iter().map(|task| task.id.as_str()).collect();
     assert_eq!(ids, ["writer", "tests", "review-testing"]);
     assert_eq!(plan[2].depends_on, ["writer", "tests"]);
@@ -378,21 +382,21 @@ fn a_task_that_waits_for_an_absent_gate_waits_for_the_remaining_ones() {
     };
     let checked = AgentSet::NONE.with(CodeQuality).with(Testing);
     for (agents, expected) in [
-        (checked, vec!["code-quality", "review-testing"]),
+        (checked.clone(), vec!["code-quality", "review-testing"]),
         (
             checked.with(SecurityPerformance),
             vec!["security-performance-audit"],
         ),
         (AgentSet::NONE, vec!["writer"]),
     ] {
-        let plan = finalized(authored.clone(), agents);
+        let plan = finalized(authored.clone(), &agents);
         tasks::validate(&plan).unwrap();
         assert_eq!(waits(&plan), expected, "{agents}");
-        assert_eq!(finalized(plan.clone(), agents), plan);
+        assert_eq!(finalized(plan.clone(), &agents), plan);
     }
     // The gate was there when the plan was made and has been dropped since.
-    let plan = finalized(authored, AgentSet::default());
-    let plan = finalized(plan, AgentSet::default().without(SecurityPerformance));
+    let plan = finalized(authored, &AgentSet::default());
+    let plan = finalized(plan, &AgentSet::default().without(&SecurityPerformance));
     assert_eq!(waits(&plan), ["code-quality", "review-testing"]);
 }
 
@@ -404,7 +408,7 @@ fn a_gate_reference_follows_the_gate_when_its_usual_id_is_taken() {
     let mut taken = after_gates("review-testing-2", "none", &[]);
     taken.title = "Notes".into();
     let authored = vec![context, taken, code_writer(), report];
-    let plan = finalized(authored, AgentSet::default());
+    let plan = finalized(authored, &AgentSet::default());
     tasks::validate(&plan).unwrap();
     let quality = plan.iter().find(|task| task.kind == WorkKind::CodeQuality);
     assert_eq!(quality.unwrap().id, "code-quality-2");
@@ -418,7 +422,12 @@ fn code_that_waits_for_a_gate_is_refused() {
     use crate::lean::core::plan::proposal::checked_plan;
     let late = after_gates("late", "code", &["code-quality"]);
     let authored = [code_writer(), late];
-    let error = checked_plan(&authored, AgentSet::default(), &Default::default());
+    let error = checked_plan(
+        &authored,
+        &AgentSet::default(),
+        &Default::default(),
+        &Default::default(),
+    );
     assert!(error.unwrap_err().contains("cycle"));
 }
 
@@ -454,7 +463,7 @@ fn deferred_future_work_keeps_its_options_and_gates_held_across_finalization() {
             .is_none(),
         "legacy contracts retain their serialized form"
     );
-    let graph = finalized(vec![writer, diagnostic], AgentSet::default());
+    let graph = finalized(vec![writer, diagnostic], &AgentSet::default());
     tasks::validate(&graph).unwrap();
     for task in &graph {
         if task.id == "diagnose" {
@@ -463,7 +472,7 @@ fn deferred_future_work_keeps_its_options_and_gates_held_across_finalization() {
             assert!(task.deferred, "{} must stay held", task.id);
         }
     }
-    assert_eq!(finalized(graph.clone(), AgentSet::default()), graph);
+    assert_eq!(finalized(graph.clone(), &AgentSet::default()), graph);
     let restored: Vec<TaskContract> =
         serde_json::from_value(serde_json::to_value(&graph).unwrap()).unwrap();
     assert_eq!(restored, graph, "holds survive persistence and restart");

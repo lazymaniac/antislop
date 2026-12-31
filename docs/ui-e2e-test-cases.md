@@ -67,7 +67,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 8. [Direct DAG Flow Editor (`UI-FL`)](#8-direct-dag-flow-editor)
 9. [Task Recovery, Unblock Actions & Integration Consent (`UI-RC`)](#9-task-recovery-unblock-actions--integration-consent)
 10. [Command Palette, Pickers, Multi-Session, Multi-Project & Observer Control (`UI-PK`)](#10-command-palette-pickers-multi-session-multi-project--observer-control)
-11. [Configuration Editor & Model Discovery (`UI-CF`)](#11-configuration-editor--model-discovery)
+11. [Settings (`UI-CF`)](#11-settings)
 12. [Modal Isolation, Input Ownership Priority, Mouse Routing & Fault Resilience (`UI-MO`)](#12-modal-isolation-input-ownership-priority-mouse-routing--fault-resilience)
 13. [Code Review Screen (`UI-RV`, additional cases)](#13-code-review-screen)
 
@@ -927,7 +927,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **Component / Surface:** Command Palette (`:`)
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`, `40×12`, `12×5`.
-- **Preconditions:** Active session (test opening from Canvas, Workbench, an Interview option row, and Decision Queue; in text fields such as the Config Editor `:` is typed instead).
+- **Preconditions:** Active session (test opening from Canvas, Workbench, an Interview option row, and Decision Queue; in text fields such as those of the settings `:` is typed instead).
 - **User Actions:**
   1. Press `:` with empty query; observe the concise core actions list.
   2. Type a multi-word substring query (e.g., `"agents goal"`, `"pause"`, `"split"`); use `Backspace` (grapheme-safe), `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End`.
@@ -1003,83 +1003,109 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 
 ---
 
-## 11. Configuration Editor & Model Discovery
+## 11. Settings
 
-### `UI-CF-001`: Configuration Editor (`C`) — Navigation, Editing & Comment-Preserving Save
-- **Component / Surface:** Full-Screen Configuration Editor (`C`)
+### `UI-CF-001`: Settings Panel (`C`): Pages, Scope and Saving at Once
+- **Component / Surface:** Settings Panel (`C`)
 - **Priority:** P0
-- **Configurations:** `160×50`, `80×24`, `40×12`, `39×12` (compact pager), `12×5` (minimum); TOML file containing user `# comments` and custom formatting.
-- **Preconditions:** Project with a valid `antislop.toml` containing comments, providers, profiles, policy, and routing.
+- **Configurations:** `100×30`.
+- **Preconditions:** The profile `agent` does all the work; no project file.
 - **User Actions:**
-  1. Open Config Editor (`C`); navigate sections (`Shift+←`/`Shift+→`) and fields (`↑`/`↓`/`Tab`/`BackTab`).
-  2. Cycle choice fields (`Enter` on `provider`, `effort`, boolean `local_commits` / `single_agent`); observe advisory hint when editing `effort` on a Gemini profile.
-  3. Edit string and JSON array (`args`/`command`) fields; press `Esc` to hide editor, reopen with `C` to verify dirty draft was preserved.
-  4. Press `Ctrl+S` to save.
+  1. Open the settings (`C`), then the pages Agents (`3`) and Project (`5`).
+  2. On `One agent at a time` press `Space`, then `x`.
+  3. Press `o` to choose all projects, then `Space` again.
+  4. Press `Esc`.
 - **Expected Design Results:**
-  1. All config sections and fields render clearly; hiding (`Esc`) preserves unsaved edits per workspace.
-  2. `Ctrl+S` validates and persists changes to disk while **preserving unrelated TOML comments and formatting**.
-  3. Live daemon picks up the updated configuration cleanly without dropping active sessions.
+  1. Each page says what the row with the cursor is for.
+  2. The switch turns on with the note `only here`, and the settings file of the project holds it; `x` removes both, and the shared file stays as it was.
+  3. The shared file now holds the change.
+  4. The panel closes, and `git status` of the project shows no new file.
 
-### `UI-CF-002`: Structural Edits — Adding (`Ctrl+N`) & Deleting (`Ctrl+D`) Entries
-- **Component / Surface:** Config Editor Structural Controls
+### `UI-CF-002`: A New Profile and a Check for One Agent
+- **Component / Surface:** Settings Panel → `2 Profiles`, `3 Agents`
 - **Priority:** P1
-- **Configurations:** `160×50`, `80×24`.
-- **Preconditions:** Config Editor open.
+- **Configurations:** `80×24`.
+- **Preconditions:** The profile `agent` does all the work; no project file.
 - **User Actions:**
-  1. In `profiles`, press `Ctrl+N` to add a new profile, edit its fields, and save (`Ctrl+S`).
-  2. In `providers` and `routing`, press `Ctrl+N` to open the inline Add overlay (`Tab`/`↑`/`↓` choose kind, `Enter` add, `Esc` cancel).
-  3. Select an added entry and press `Ctrl+D` to delete it; also add the route `orchestration`, save, delete it and save again.
+  1. On `2 Profiles`, press `n` on `agent`, type a name, and set the effort to `low`.
+  2. On `3 Agents`, choose only this project (`o`), open `Workers` and give it the new profile.
+  3. On `2 Profiles`, press `x` on the new profile.
+  4. Open `Workers` again, press `n` and write a check: the problem, then how to find it. Switch it off with `Space`.
 - **Expected Design Results:**
-  1. Adding/deleting entries updates the field list immediately and serializes cleanly on save.
-  2. A new route is saved with only the profile that it changes. Every route can be deleted; its work then follows the orchestrator's profile.
+  1. The copy opens as a page of its own and is saved in the shared file.
+  2. The row says `only here`, and only the settings file of the project names the profile.
+  3. The panel refuses and names who uses the profile.
+  4. The check is saved for this project with a number from `R5000` on, switched on for the workers; `Space` saves that it is off.
 
-### `UI-CF-003`: Model Discovery Picker (`Ctrl+O`) — Async Loading, Caching & Error Surfacing
-- **Component / Surface:** Config Editor → Model Discovery Overlay
+### `UI-CF-003`: Models of a Program: Asked, Chosen and Typed
+- **Component / Surface:** Settings Panel → Profile → `Model`
 - **Priority:** P1
-- **Configurations:** `160×50`, `80×24`, `39×12` (compact full-area picker); provider returning models list vs. provider returning discovery error/timeout.
-- **Preconditions:** Config Editor open with cursor on `profiles.<name>.model`.
+- **Configurations:** `100×30`; a program that lists its models slowly, and one that fails.
+- **Preconditions:** The profile `agent` does all the work; no project file.
 - **User Actions:**
-  1. Press `Ctrl+O` to open Model Discovery Picker; observe loading state while discovery runs.
-  2. Navigate discovered models (`↑`/`↓`/`Tab`/`BackTab`), press `Esc` (verify field unchanged), reopen `Ctrl+O` (verify cached result without redundant hang), and press `Enter` to populate model field.
-  3. Change the profile's `provider` or `binary` and navigate away; reopen `Ctrl+O` to verify fresh discovery.
-  4. Trigger discovery on a failing/missing CLI binary.
+  1. Open `agent` on `2 Profiles`, then `Model`.
+  2. Choose a model from the list.
+  3. Change the command to a program that cannot list its models, open `Model` again, choose `another one` and type a name.
 - **Expected Design Results:**
-  1. Discovery runs asynchronously without blocking editor navigation or cancellation (`Esc`), and ignores stale replies if the user switched profile/provider.
-  2. Selecting a model writes it cleanly into the `model` field.
-  3. Discovery failures display the raw error/hint visibly inside the picker while still allowing manual typing of a model name.
+  1. The page says that the program is being asked; the list appears when it has answered.
+  2. The model is saved, and the page of the profile is back.
+  3. The failure does not block the choice: the typed name is saved.
 
-### Additional case `UI-CF-005`: Compact & Full-Panel Configuration, Model Picker & F1 Help
-- **Component / Surface:** Configuration Editor compact pager (`39×12`, `60×8`, `12×5`), full panel at the audited sizes, and context help
-- **Priority:** P1
-- **Configurations:** compact pager `39×12`, `60×8`, `12×5`; full panel `80×24`, `60×20`, `40×12`, `160×50`; `NO_COLOR=1`, `ANTISLOP_ASCII=1` (chrome only, user Unicode intact).
-- **Preconditions:** Project with a valid `antislop.toml` and a deterministic model-discovery provider; the full-panel phase uses a configuration based on `examples/antislop.toml`.
-- **User Actions:**
-  1. Open the editor (`C`); navigate sections (`Shift+←`/`Shift+→`) and fields (`↑`/`↓`) and observe the section-position pager.
-  2. Press `Ctrl+L`, then `?` (in a field `?` is text); scroll to the compact-view help entries; dismiss with `Esc` and confirm the editor and draft survive.
-  3. On a model field, open the picker (`Ctrl+O`), pick a candidate (`Enter`), and save (`Ctrl+S`).
-  4. Open the editor at each full-panel size; at `40×12` view the orchestrator profile choice, then type into the empty profile arguments.
-  5. At `80×24`, make the profile arguments malformed and press `Ctrl+S`.
-- **Expected Design Results:**
-  1. Every section and field is reachable by keyboard at compact sizes; the field window scrolls to the selection and long errors wrap below their field.
-  2. The model picker is a bounded full-area viewport at compact sizes, keeps the selection visible, and picking writes the candidate into the field.
-  3. `Ctrl+S` persists the picked model; the editor closes with `Esc` without discarding unrelated draft state.
-  4. Each full-panel size shows every footer action and help key in full (`Ctrl+S`, `Ctrl+R` with its discard warning, `Ctrl+O`, `Ctrl+N`, `Ctrl+D`, `Ctrl+L`, `Shift+Left/Right`, `Esc close`); at `40×12` the choice reads `[ agent ]` and arguments show `[]`, then the typed text.
-  5. The diagnostic states that a JSON array of strings is expected.
-  6. At `39×12` and `60×8` every action and navigation key is shown whole; at `12×5` the footer shows `^L detail`, whose Actions page and `?` help scroll through every action. Typed text stays visible at the cursor.
-
-### `UI-CF-004`: Config Validation Errors, External Conflict Detection & Explicit Reload
-- **Component / Surface:** Config Editor Safety & Conflict Resolution
+### `UI-CF-004`: Refused Text and Changes From Outside
+- **Component / Surface:** Settings Panel → Text Prompts
 - **Priority:** P0
-- **Configurations:** `160×50`, `80×24`.
-- **Preconditions:** Config Editor open with unsaved dirty edits.
+- **Configurations:** `80×24`.
+- **Preconditions:** The profile `agent` does all the work; no project file.
 - **User Actions:**
-  1. Enter invalid syntax (e.g., malformed JSON array in `args`) or invalid routing profile reference and press `Ctrl+S`.
-  2. Modify `antislop.toml` externally on disk while Config Editor holds unsaved edits, then attempt `Ctrl+S`.
-  3. Press `Ctrl+R` to explicitly reload from daemon.
+  1. Give a new profile the name of one that exists, then correct the name.
+  2. On `5 Project`, set `Lines in a function` to `0`.
+  3. Change the shared settings file outside of the panel, then switch something else in the panel.
 - **Expected Design Results:**
-  1. Validation errors attach to offending fields, jump the cursor to the first errored field, and block saving without losing the user's draft.
-  2. External modification triggers conflict detection (`conflict` state) and blocks `Ctrl+S` from silently clobbering external changes, while preserving the user's dirty draft until they explicitly reload (`Ctrl+R`).
-  3. `Ctrl+R` reloads the latest config cleanly and clears the conflict.
+  1. The panel says that the name is taken and keeps the text; the corrected name works.
+  2. The refusal stays next to the text until it is corrected or dropped with `Esc`.
+  3. Both changes are in the file, and the panel shows both.
+
+### Additional case `UI-CF-005`: Taps on a Phone
+- **Component / Surface:** Settings Panel on narrow screens
+- **Priority:** P1
+- **Configurations:** `40×24`, `12×5`; degraded keyboard.
+- **Preconditions:** The profile `agent` does all the work; no project file.
+- **User Actions:**
+  1. Tap the page `3`, tap `Workers` twice, tap the box of a check, then `← Agents`.
+  2. Make the terminal `12×5` and press `↓`; make it `40×24` again.
+  3. Tap `esc close`.
+- **Expected Design Results:**
+  1. The first tap on a row chooses it, the next one opens it; the box switches the check at once.
+  2. The smallest screen still shows the row with the cursor.
+  3. The panel closes.
+
+### Additional case `UI-CF-006`: The First Start
+- **Component / Surface:** Settings Panel → Welcome
+- **Priority:** P0
+- **Configurations:** `80×24`; no agent CLI, then only one of them.
+- **Preconditions:** No shared settings file with a choice of the orchestrator's profile.
+- **User Actions:**
+  1. Start antislop on a computer without any agent CLI.
+  2. Start it where only Codex is installed, and press `Esc`.
+- **Expected Design Results:**
+  1. The app starts, and the panel says that no agent CLI was found and which ones are not installed.
+  2. The panel says that Codex does all the work for now, and the shared file holds that choice; `Esc` leads to the message field.
+
+### Additional case `UI-CF-007`: An Agent of the User's Own
+- **Component / Surface:** Settings Panel → `3 Agents`; List of Agents (`M`)
+- **Priority:** P1
+- **Configurations:** `100×30`.
+- **Preconditions:** The profile `agent` does all the work; no project file.
+- **User Actions:**
+  1. On `3 Agents`, press `n` and type `testing`, then another name, then what the agent does.
+  2. Press `a`, search a check and switch it on; close the panel.
+  3. Open the list of agents (`M`) and switch the new agent on.
+  4. In the settings, press `x` twice on the agent.
+- **Expected Design Results:**
+  1. The name of a shipped agent is refused; the new agent opens as a page of its own.
+  2. The shared file holds the agent and its check.
+  3. The agent is the last row, with what it does; it is off until it is chosen.
+  4. The first `x` asks, the second one deletes the agent and everything the settings said about it.
 
 ---
 
@@ -1093,17 +1119,17 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
 - **User Actions:**
   1. Open Help (`?`); while Help is open, click Workbench tabs, scroll wheel over background panes/scope preview, paste text, and press global shortcuts (`Space`, `t`, `X`).
   2. Dismiss Help (`Esc`); verify underlying role, focus, and draft are restored, then verify tab click / scope wheel works normally again.
-  3. Open Config Editor (`C`) and edit a field, typing `:` and `?` (they are text there); close it with `Esc`, open the Command Palette (`:`) and Help (`?`) in turn, then reopen the editor.
+  3. Open the settings (`C`) and type `:` and `?` into a new name (they are text there); drop it with `Esc` and close the settings, open the Command Palette (`:`) and Help (`?`) in turn, then reopen the settings.
   4. Open Flow Editor, Filter Menu, Consent Modal, and Unblock Modal in turn and send paste + background clicks.
 - **Expected Design Results:**
   1. Topmost modal exclusively owns keyboard, paste, and mouse events; background tabs, Canvas, scope previews, and native PTY never receive leaked clicks, scrolls, pastes, or keys.
-  2. Layers unwind cleanly one per `Esc` without closing underlying ones or losing drafts; the dirty config draft is still there on reopening.
+  2. Layers unwind cleanly one per `Esc` without closing underlying ones or losing drafts; the settings reopen on the page where they were left.
 
 ### `UI-MO-002`: Live Events Arriving While Modals Are Open
 - **Component / Surface:** Concurrent Daemon Events + Active Modals
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`.
-- **Preconditions:** User is actively editing inside Configuration Editor, Flow Editor, Comment Editor, or Recovery Consent Modal.
+- **Preconditions:** User is actively editing inside the settings, Flow Editor, Comment Editor, or Recovery Consent Modal.
 - **User Actions:**
   1. While typing/navigating inside the open modal, have a CLI approval dialog and an interview question arrive from the daemon.
   2. Complete or cancel the modal.
@@ -1167,7 +1193,7 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Code Review Screen → Scope Step
 - **Priority:** P0
 - **Configurations:** `120×40`.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change and a new untracked file.
 - **User Actions:**
   1. Type `/review` in the composer and press `Enter`.
   2. Press `Esc`.
@@ -1179,7 +1205,7 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Code Review Screen → Scope Step
 - **Priority:** P1
 - **Configurations:** `120×40`.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change and a new untracked file.
 - **User Actions:**
   1. Leave the composer, open the actions menu (`:`), filter for `Code review: look` and press `Enter`.
 - **Expected Design Results:**
@@ -1190,7 +1216,7 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Code Review Screen → Scope Step
 - **Priority:** P0
 - **Configurations:** `120×40`.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/review`).
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change and a new untracked file. The scope step is open (`/review`).
 - **User Actions:**
   1. On the scope step press `Enter`.
   2. Release the key for two seconds and press `Enter` again.
@@ -1202,7 +1228,7 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Code Review Screen → Scope Step
 - **Priority:** P0
 - **Configurations:** `120×40`; keyboard with key repeat.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/review`).
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change and a new untracked file. The scope step is open (`/review`).
 - **User Actions:**
   1. On the scope step hold `Enter` down past the answer of the check.
 - **Expected Design Results:**
@@ -1213,7 +1239,7 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Code Review Screen → Scope Step
 - **Priority:** P1
 - **Configurations:** `120×40`.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/review`).
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change and a new untracked file. The scope step is open (`/review`).
 - **User Actions:**
   1. Choose `Path` with `→`, press `Tab` and type `no/such/dir`.
   2. Press `Enter`, wait two seconds and press `Enter` again.
@@ -1225,7 +1251,7 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Code Review Screen → Scope Step
 - **Priority:** P1
 - **Configurations:** `120×40`.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open (`/review`).
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change and a new untracked file. The scope step is open (`/review`).
 - **User Actions:**
   1. On the scope step type `q 123hspzt`, choose `Path`, press `Tab` and type it again.
   2. Press `Esc` and open the screen with `/review`.
@@ -1237,7 +1263,7 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Code Review Screen → Scope Step
 - **Priority:** P1
 - **Configurations:** `120×40`.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. One review has finished.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change and a new untracked file. One review has finished.
 - **User Actions:**
   1. Press `n`.
   2. Check the scope with `Enter` and start with a second `Enter`.
@@ -1249,7 +1275,7 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Code Review Screen → Scope Step
 - **Priority:** P1
 - **Configurations:** `120×40 → 12×5 → 80×24`.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The scope step is open.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change and a new untracked file. The scope step is open.
 - **User Actions:**
   1. Resize to `12×5`, then to `80×24`.
   2. Press `Esc`.
@@ -1288,7 +1314,7 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Main Screen → Code Review Screen → Scope Step
 - **Priority:** P0
 - **Configurations:** `120×40`.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change and a new untracked file.
 - **User Actions:**
   1. Leave the composer and press `R`.
   2. Choose `Path` with `→` and press `↓`.
@@ -1380,7 +1406,7 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Code Review Screen → `2 Coverage`
 - **Priority:** P0
 - **Configurations:** `120×40`.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. `[verification]` has two commands, and the first one is still running.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change and a new untracked file. The settings have two commands of the project, and the first one is still running.
 - **User Actions:**
   1. Start the review and open `2 Coverage`.
   2. Press `Ctrl+X`.
@@ -1408,7 +1434,7 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Code Review Screen → `2 Coverage`
 - **Priority:** P1
 - **Configurations:** `120×40`.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. `[verification]` has two commands, which pass.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change and a new untracked file. The settings have two commands of the project, which pass.
 - **User Actions:**
   1. Start a review with `/review`, `Enter` to check the scope and `Enter` again, open `2 Coverage` and press `g`.
   2. Press `/`, type `new.rs` and press `Enter`.
@@ -1438,7 +1464,7 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Code Review Screen → `2 Coverage`, Conversation, `antislop chat`
 - **Priority:** P1
 - **Configurations:** `120×40`.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change and a new untracked file.
 - **User Actions:**
   1. Choose `Uncommitted`, check the scope and start.
   2. Attach `antislop chat` through a pipe before the summary is written.
@@ -1453,7 +1479,7 @@ summary and `090–099` first-open offer.
 - **Component / Surface:** Code Review Screen → `2 Coverage`, Conversation, `antislop chat`
 - **Priority:** P1
 - **Configurations:** `120×40`.
-- **Preconditions:** A repository with a committed source file that now has an uncommitted change, a new untracked file and `antislop.toml`. The agent that writes the summary fails.
+- **Preconditions:** A repository with a committed source file that now has an uncommitted change and a new untracked file. The agent that writes the summary fails.
 - **User Actions:**
   1. Review the uncommitted changes and open `2 Coverage` and the conversation.
   2. Restart with an agent that works, open the screen with `/review` and go to `2 Coverage`.
@@ -1540,9 +1566,9 @@ summary and `090–099` first-open offer.
 | Direct DAG Flow Editor | `UI-FL` | 3 | Edit task & save modes, add/split/hold/retire, validation guardrails |
 | Task Recovery & Consent | `UI-RC` | 5 | Context-sensitive unblock menu, retry/restart hints, manual snapshot review & cascade, two-step integration consent, freshness token guard |
 | Palette, Pickers & Multi-Client | `UI-PK` | 6 | Command palette, conversation switcher & isolation, delete confirmation, project switcher & badges, history/agent/recipient pickers, observer lease takeover |
-| Configuration Editor & Discovery | `UI-CF` | 4 | Section/field editing & comment-preserving save, add/delete entries, async model discovery picker, validation/conflict/reload |
+| Settings | `UI-CF` | 4 | Pages, scope and saving at once, profiles and checks, models of a program, refused text and changes from outside |
 | Modal Isolation, Mouse & Resilience | `UI-MO` | 5 | Stacked modal ownership, concurrent arriving events, pause/cancel/resume, daemon restart recovery, complete mouse/wheel matrix |
 | **Total** | | **70** | **All UI components, configurations, and cross-cutting invariants** |
 
 The table and its total count the 70 frozen ids only. Additional cases are not
-counted: `UI-CF-005` and the 28 `UI-RV` cases of section 13.
+counted: `UI-CF-005` to `UI-CF-007` and the 28 `UI-RV` cases of section 13.

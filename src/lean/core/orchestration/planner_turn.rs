@@ -113,7 +113,7 @@ impl Core {
         let project = PathBuf::from(self.store.conversation(conversation)?.project);
         let workflow = self.store.workflow(conversation)?;
         let requirements = workflow.summary.clone();
-        let agents = self.store.agents(conversation)?;
+        let agents = self.agents(conversation)?;
         let (plan_id, revision) = {
             let _graph = self.locks.graph();
             let latest = self.store.latest_plan(conversation)?;
@@ -459,7 +459,7 @@ fn planner_assignment(
         PlannerPrompt {
             project: &context.project,
             requirements: &context.requirements,
-            agents: context.agents,
+            agents: &context.agents,
             asked: &asked,
             retained_history: &request.retained_history,
             replaced: context.replaced.as_deref(),
@@ -829,7 +829,7 @@ mod tests {
     fn planner_blocks_on_mockup_decision_until_answered() {
         let (_dir, core, id) = Core::example_session();
         core.store
-            .choose_agents(&id, tasks::AgentSet::NONE)
+            .choose_agents(&id, &tasks::AgentSet::NONE)
             .unwrap();
         let request = core
             .store
@@ -906,7 +906,7 @@ mod tests {
     fn submit_plan_ignores_foreign_and_superseded_open_decisions() {
         let (_dir, core, id) = Core::example_session();
         core.store
-            .choose_agents(&id, tasks::AgentSet::NONE)
+            .choose_agents(&id, &tasks::AgentSet::NONE)
             .unwrap();
         let request = core
             .store
@@ -1019,7 +1019,7 @@ mod tests {
         let core = crate::lean::agent_tools::tests::fake_cli_core(&directory, false);
         let id = core.store.test_conversation(directory.path()).id;
         core.store
-            .choose_agents(&id, tasks::AgentSet::all())
+            .choose_agents(&id, &tasks::AgentSet::all())
             .unwrap();
         let request = core
             .store

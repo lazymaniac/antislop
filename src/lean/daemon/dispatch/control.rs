@@ -7,11 +7,8 @@ pub(super) fn route(context: &Context<'_>, request: ControlRequest) -> Result<Va
     let project = context.project;
     match request {
         Identity => identity(context),
-        GetConfig => config::get_config(context),
-        SetConfig {
-            toml,
-            expected_revision,
-        } => config::set_config(context, toml, expected_revision),
+        GetSettings => settings::get(context),
+        ChangeSettings { scope, changes } => settings::change(context, scope, &changes),
         Shutdown => {
             require(
                 !core.busy(),
@@ -99,7 +96,6 @@ fn identity(context: &Context<'_>) -> Result<Value> {
         "project": project,
         "project_identity": core.store.repository_id(&project.to_string_lossy())?,
         "config": config,
-        "config_modified": core.config.modified(),
         "launch_path": std::env::var("PATH").ok(),
         "leftovers": core.worktrees.leftovers.get(),
         "launch_error": crate::lean::doctor::preflight(&core.config_snapshot()).err().map(|e|e.to_string()),

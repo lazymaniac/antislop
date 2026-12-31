@@ -87,11 +87,11 @@ fn assert_upgrade_is_planned(agents: &Agents) {
     let all = AgentSet::default();
     assert_eq!(
         advised.agents,
-        all.without(OptionalAgent::SecurityPerformance)
+        all.without(&OptionalAgent::SecurityPerformance)
     );
     let core = &project.core;
     let session = core
-        .fix_findings(&project.conversation, &shown.token, advised.agents)
+        .fix_findings(&project.conversation, &shown.token, advised.agents.clone())
         .unwrap();
     assert_eq!(session, project.conversation);
     let confirmed = core.store.workflow(&session).unwrap().summary;

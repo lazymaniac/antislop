@@ -4099,7 +4099,7 @@ fn confirming_scope_from_the_queue_starts_planning() {
                 .unwrap();
             crate::transport::write(&mut stream, &json!({"data": 2})).unwrap();
             // The list of agents also reads their profiles.
-            if envelope["request"]["op"] != "get_config" {
+            if envelope["request"]["op"] != "get_settings" {
                 return envelope["request"].clone();
             }
         }

@@ -9,53 +9,16 @@ use std::collections::HashSet;
 /// The id of the obligation to meet the task's own goal.
 pub const GOAL_CHECK: &str = "goal";
 
-/// Obligations for a task-review turn: the authored goal, criteria and
-/// risks in their existing order, plus the hygiene checks when the review
-/// applies, or else the one on texts. An authored criterion colliding with a
-/// reserved H id is an error rather than a silent rename or overwrite.
-pub fn task_review_obligations(
-    task: &TaskContract,
-    role: &str,
-    selected_risks: &[(String, String)],
-) -> crate::Result<Vec<(String, String)>> {
-    if let Some(criterion) = task
-        .acceptance_criteria
-        .iter()
-        .find(|criterion| is_hygiene_obligation_id(&criterion.id))
-    {
-        return Err(crate::Error::Invalid(format!(
-            "task {}: acceptance criterion {} collides with reserved hygiene obligation {}",
-            task.id, criterion.id, criterion.id
-        )));
-    }
-    let mut result = obligations_for(task, selected_risks);
-    let hygiene = hygiene_obligations().into_iter();
-    if task_review_applies(task, role) {
-        result.extend(hygiene);
-    } else if role.starts_with("reviewer:") {
-        result.extend(hygiene.filter(|(id, _)| id == CONTEXT_CHECK));
-    }
-    Ok(result)
-}
-
-/// Obligations of the task's own reviewer; without the hygiene checks for a
-/// reserved-id collision, which plan validation rejects.
-pub fn review_obligations(
-    task: &TaskContract,
-    selected_risks: &[(String, String)],
-) -> Vec<(String, String)> {
-    task_review_obligations(task, &format!("reviewer:{}", task.id), selected_risks)
-        .unwrap_or_else(|_| obligations_for(task, selected_risks))
-}
-
-/// The obligations of a task's own reviewer as its prompt lists them, with the
-/// rule for judging code quality where the hygiene checks apply.
+/// What a task's own reviewer accounts for, as its prompt lists it, with the
+/// rule for judging code quality where checks of code are among it.
 pub(super) fn review_checks_text(
     task: &TaskContract,
     selected_risks: &[(String, String)],
 ) -> String {
-    let obligations = obligations_text(&review_obligations(task, selected_risks));
-    if task_review_applies(task, &format!("reviewer:{}", task.id)) {
+    let obligations = obligations_text(&obligations_for(task, selected_risks));
+    let judges_code =
+        |(id, _): &(String, String)| is_hygiene_obligation_id(id) && id != CONTEXT_CHECK;
+    if selected_risks.iter().any(judges_code) {
         format!("{obligations}\n{}", prompts::QUALITY_CHECK_RULES)
     } else {
         obligations
@@ -64,12 +27,7 @@ pub(super) fn review_checks_text(
 
 /// What a task's reviewer must account for in its verdict, with ids: the
 /// task's goal (`goal`), each acceptance criterion assigned to it (by its
-/// task-local id) and its kind's share of the risk catalog (`R001`…). Nothing
-/// else: no generated risks and no checks the runtime adds on its own.
-/// Compose the goal, authored criteria, and an explicitly selected risk list.
-/// Callers own selection: the pinned generation selection for task reviews,
-/// the effective project catalog for fresh previews and independent
-/// requests, and the named shipped defaults only for legacy interpretation.
+/// task-local id) and the checks selected for it (`R001`…, `H001`…).
 pub fn obligations_for<I>(task: &TaskContract, selected_risks: I) -> Vec<(String, String)>
 where
     I: IntoIterator,

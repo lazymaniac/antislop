@@ -457,7 +457,7 @@ mod tests {
             .create_scope(&conversation, "Build tool")
             .unwrap();
         core.store
-            .choose_agents(&conversation, tasks::AgentSet::NONE)
+            .choose_agents(&conversation, &tasks::AgentSet::NONE)
             .unwrap();
         let baseline = core
             .store

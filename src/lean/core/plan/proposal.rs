@@ -5,6 +5,7 @@ use helpers::PreparedPlan;
 use helpers::review::RetainedProposal;
 
 pub(in crate::lean::core) mod helpers;
+use crate::config::OwnAgents;
 use crate::lean::core::plan::helpers::finalize_plan;
 use crate::lean::core::plan::preserved::unchanged_approved_ids;
 use crate::lean::turn_result::TurnResult;
@@ -25,13 +26,14 @@ struct ProposalPublication<'a> {
 /// The plan the runtime runs: `specs` with the options and quality gates of
 /// `agents`, if every task can be carried out as written. The error is what
 /// the planner must change; `submit_plan` returns it at once. The contracts of
-/// `preserved` tasks stay as they are.
+/// `preserved` tasks stay as they are. `own` holds the agents of the user.
 pub(in crate::lean) fn checked_plan(
     authored: &[TaskContract],
-    agents: tasks::AgentSet,
+    agents: &tasks::AgentSet,
+    own: &OwnAgents,
     preserved: &BTreeSet<String>,
 ) -> std::result::Result<Vec<TaskContract>, String> {
-    let mut specs = finalize_plan(authored.to_vec(), agents, preserved);
+    let mut specs = finalize_plan(authored.to_vec(), agents, own, preserved);
     // A gate follows the writers, also those that are new since it ran.
     let kept = |spec: &TaskContract| preserved.contains(&spec.id) && !spec.quality_gate;
     for spec in specs.iter_mut().filter(|spec| kept(spec)) {
@@ -95,8 +97,9 @@ impl Core {
     ) -> Result<Vec<TaskContract>> {
         let history = self.store.approved_task_history(conversation)?;
         let preserved = unchanged_approved_ids(&history, specs, redo);
-        let agents = self.store.agents(conversation)?;
-        let specs = checked_plan(specs, agents, &preserved).map_err(Error::Invalid)?;
+        let agents = self.agents(conversation)?;
+        let own = &self.config_snapshot().agents;
+        let specs = checked_plan(specs, &agents, own, &preserved).map_err(Error::Invalid)?;
         for task in specs.iter().filter(|task| !preserved.contains(&task.id)) {
             self.check_planning_task_inputs(conversation, PLANNER, "", task)?;
         }

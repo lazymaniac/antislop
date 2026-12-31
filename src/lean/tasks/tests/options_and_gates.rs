@@ -309,7 +309,8 @@ fn catalog_risks_are_failures_to_rule_out_and_light_code_quality_uses_static_sub
     .unwrap();
     let small = with_gates(
         vec![writer.clone()],
-        AgentSet::NONE.with(OptionalAgent::StaticChecks),
+        &AgentSet::NONE.with(OptionalAgent::StaticChecks),
+        &Default::default(),
     );
     let small_gate = small
         .iter()
@@ -318,6 +319,7 @@ fn catalog_risks_are_failures_to_rule_out_and_light_code_quality_uses_static_sub
     let small_ids: Vec<_> = crate::lean::risks::default_for_task(small_gate)
         .into_iter()
         .map(|(id, _)| id)
+        .filter(|id| id.starts_with('R'))
         .collect();
     assert_eq!(small_ids, ["R181", "R183", "R184", "R186"]);
     let small_reviewer = reviewer_prompt(
@@ -374,7 +376,7 @@ fn automatically_added_quality_gates_have_distinct_concise_summaries() {
         );
     }
     let light = AgentSet::NONE.with(OptionalAgent::StaticChecks);
-    let static_checks = with_gates(vec![full[1].clone()], light);
+    let static_checks = with_gates(vec![full[1].clone()], &light, &Default::default());
     for task in full
         .iter()
         .chain(static_checks.iter())

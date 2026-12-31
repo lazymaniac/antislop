@@ -56,7 +56,7 @@ pub(super) const GLOBAL: [Binding; 23] = [
     ),
     bind('X', Command::Cancel, "cancel work (asks first)"),
     bind('x', Command::Reject, "reject proposed plan"),
-    bind('C', Command::Config, "configuration"),
+    bind('C', Command::Config, "settings"),
     bind(
         'M',
         Command::ChooseAgents,
@@ -218,11 +218,6 @@ pub(super) fn copy_chord(key: KeyEvent) -> bool {
 /// No function key does: a phone has none.
 pub(super) fn attention_chord(key: KeyEvent) -> bool {
     is_chord(key, 'g')
-}
-
-/// Ctrl+L, which turns the detail pages of the settings editor.
-pub(super) fn detail_chord(key: KeyEvent) -> bool {
-    is_chord(key, 'l')
 }
 
 fn is_chord(key: KeyEvent, letter: char) -> bool {

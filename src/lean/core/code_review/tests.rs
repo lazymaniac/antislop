@@ -10,6 +10,7 @@ mod summary;
 
 use super::desks::Desk;
 use super::job::{Dispatch, Job};
+use crate::config::{ProjectCommand, ProviderKind};
 use crate::lean::code_review::{CheckResult, CheckStatus, Choices, Scope, resolve};
 use crate::lean::store::{CodeReview, PartDone, PartKind, PartState, ReviewFinding};
 use crate::lean::store::{ReviewPart, ReviewState};
@@ -18,8 +19,6 @@ use std::fs;
 use std::sync::mpsc;
 use std::time::Duration;
 use tempfile::TempDir;
-
-const EXAMPLE: &str = crate::config::EXAMPLE_TOML;
 
 /// No agent can start under this name, so no test reaches a model.
 pub(super) const NO_AGENT: &str = "/nonexistent/antislop-test-agent";
@@ -38,11 +37,12 @@ impl Fixture {
         let project = directory.path().join("project");
         fs::create_dir(&project).unwrap();
         commit(&project);
-        let example = EXAMPLE
-            .replace("provider = \"agy\"", "provider = \"codex\"")
-            .replace("binary = \"codex\"", &format!("binary = {NO_AGENT:?}"));
-        let toml = format!("{example}\n[verification]\ncommands = [\"true\"]\n");
-        let config = Config::from_toml(&toml).unwrap();
+        let mut config = Config::running(ProviderKind::Codex, NO_AGENT);
+        let command = ProjectCommand {
+            run: "true".into(),
+            enabled: true,
+        };
+        config.commands.insert("check".into(), command);
         let core = Core::open(&directory.path().join("state"), config).unwrap();
         let conversation = core.store.create_conversation(project.to_str().unwrap());
         Self {

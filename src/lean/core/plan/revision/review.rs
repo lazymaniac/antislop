@@ -101,7 +101,7 @@ impl Core {
         let previous_findings = self
             .store
             .previous_revision_findings(&context.revision.plan, context.revision.base_revision)?;
-        let agents = self.store.agents(context.conversation)?;
+        let agents = self.agents(context.conversation)?;
         let (request_key, _) = self.store.retained_revision(data.request)?;
         let assignment = store::WorkflowAssignment {
             owner_kind: "revision_job".into(),

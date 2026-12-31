@@ -3,6 +3,7 @@ mod backend;
 pub(super) use backend::{key_ctrl, key_press, left_press, mouse_event, terminal_text};
 
 use super::input_owner::{InputKind, InputOwner};
+use super::settings::SettingsScreen;
 use super::*;
 use ratatui::buffer::Buffer;
 use ratatui::{Terminal, backend::TestBackend};
@@ -1515,30 +1516,26 @@ fn global_navigation_shortcuts_route_before_screens_and_keep_editor_ctrl_k() {
 }
 
 #[test]
-fn configuration_types_the_palette_and_help_keys_into_its_fields() {
+fn settings_take_the_palette_and_help_keys_as_text_only_while_one_is_typed() {
     let mut app = test_app();
-    app.config_editor = Some(
-        config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "project.toml".into()).unwrap(),
-    );
+    app.settings = Some(SettingsScreen::typing(""));
     for ch in [':', '?'] {
         assert!(app.key_inner(key_press(KeyCode::Char(ch))));
     }
     assert!(app.picker.is_none() && app.help.is_none());
-    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
-    terminal.draw(|frame| app.draw(frame)).unwrap();
-    let screen = terminal_text(&terminal);
-    for key in ["Ctrl+N add", "Ctrl+D delete"] {
-        assert!(screen.contains(key), "{key} is missing: {screen}");
+    let typed = &app
+        .settings
+        .as_ref()
+        .unwrap()
+        .prompt
+        .as_ref()
+        .unwrap()
+        .input;
+    assert_eq!(typed.text, ":?");
+    for code in [KeyCode::Esc, KeyCode::Char('?')] {
+        assert!(app.key_inner(key_press(code)));
     }
-    assert!(app.key_inner(key_ctrl('l')));
-    assert!(app.key_inner(key_press(KeyCode::Char('?'))));
     assert_eq!(app.help, Some(Help::Config));
-    assert!(
-        Help::Config
-            .lines_for_width(80)
-            .iter()
-            .any(|line| line.contains("Shift+←/→"))
-    );
 }
 
 #[test]
@@ -5144,10 +5141,7 @@ fn modal_input_help_is_visible_over_flow_and_configuration() {
     for configuration in [false, true] {
         let mut app = test_app();
         if configuration {
-            app.config_editor = Some(
-                config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "project.toml".into())
-                    .unwrap(),
-            );
+            app.settings = Some(SettingsScreen::loaded(&[]));
         } else {
             app.flow_editor = Some(flow_editor::FlowEditor::add_dependent(&app.view, "t1"));
         }
@@ -5161,7 +5155,7 @@ fn modal_input_help_is_visible_over_flow_and_configuration() {
         );
         app.key(key_press(KeyCode::Esc));
         assert!(app.help.is_none());
-        assert_eq!(app.config_editor.is_some(), configuration);
+        assert_eq!(app.settings.is_some(), configuration);
         assert_eq!(app.flow_editor.is_some(), !configuration);
     }
 }
@@ -5252,17 +5246,14 @@ fn a_waiting_decision_owns_the_chat_keys_and_blocks_nothing_else() {
     );
 }
 
-/// The configuration editor covers every row it needs, like the flow and
-/// comment editors, so a queued decision must stay indicated on the frame's
+/// The settings cover every row, like the flow and comment editors, so a queued decision must stay indicated on the frame's
 /// last row while it is open — and its Enter answers nothing.
 #[test]
-fn the_queue_is_indicated_while_the_configuration_editor_owns_the_frame() {
+fn the_queue_is_indicated_while_the_settings_own_the_frame() {
     for (color, ascii) in [(true, false), (false, true)] {
         let theme = Theme::new(color, ascii);
         let mut app = test_app();
-        app.config_editor = Some(
-            config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "project.toml".into()).unwrap(),
-        );
+        app.settings = Some(SettingsScreen::typing(""));
         app.view.approvals.push(view::PendingApproval {
             request: "permission".into(),
             seq: 6,
@@ -5279,19 +5270,17 @@ fn the_queue_is_indicated_while_the_configuration_editor_owns_the_frame() {
         let head = theme.chrome("orchestrator question · 1 of 1 · Allow");
         assert!(
             terminal_text(&terminal).contains(&head),
-            "the queued head has to show while the configuration editor is open: color={color} ascii={ascii}"
+            "the queued head has to show while the settings are open: color={color} ascii={ascii}"
         );
         app.key(key_press(KeyCode::Enter));
         assert!(
-            app.config_editor
-                .as_ref()
-                .is_some_and(|editor| editor.visible),
-            "the editor's Enter left the configuration editor"
+            app.settings_visible(),
+            "the Enter of a prompt left the settings"
         );
         assert_eq!(
             app.submission(&decision_queue::QueueId::Approval("permission".into())),
             decision_queue::Submit::Idle,
-            "the editor's Enter answered the approval"
+            "the Enter of a prompt answered the approval"
         );
     }
 }

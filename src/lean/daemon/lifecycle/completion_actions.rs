@@ -205,8 +205,8 @@ echo '{"type":"turn.completed"}'
     let config = crate::config::EXAMPLE_TOML
         .replace("provider = \"agy\"", "provider = \"codex\"")
         .replace(
-            "binary = \"codex\"",
-            &format!("binary = {:?}", executor.to_str().unwrap()),
+            "command = [\"codex\"]",
+            &format!("command = [{executor:?}]"),
         );
     std::fs::write(directory.join("fixture.toml"), config).unwrap();
 }

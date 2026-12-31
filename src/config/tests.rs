@@ -1,12 +1,10 @@
-use super::discovery::{ListingSource, discover_models};
+use super::discovery::{DiscoveryControl, ListingSource, discover_models};
 use super::*;
-use crate::Error;
+use crate::lean::code_size::Rule;
 use crate::lean::process_tree::{MARKER, listing_contains, marker};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use std::{env, fs, iter, thread};
 
@@ -16,79 +14,61 @@ impl Config {
         Self::from_toml(EXAMPLE_TOML).unwrap()
     }
 
+    /// The example with `program` as its only agent, spoken to as `provider`.
+    pub(crate) fn running(provider: ProviderKind, program: impl Into<PathBuf>) -> Self {
+        let mut config = Self::example();
+        let command = program.into().into();
+        config
+            .providers
+            .insert(provider, ProviderConfig { command });
+        config.edit("agent").provider = provider;
+        config.profiles.retain(|name, _| name == "agent");
+        config
+    }
+
     fn every_route() -> Self {
         Self::from_toml(EVERY_ROUTE_TOML).unwrap()
     }
-}
 
-#[test]
-fn configuration_errors_explain_location_and_repair_without_values() {
-    let example = EXAMPLE_TOML;
-    for (source, expected, repair) in [
-        (
-            example.replace("effort = \"high\"", "effort = \"secret-value\""),
-            "unsupported value",
-            "allowed values",
-        ),
-        (
-            example.replace("[policy]", "[policy]\nunknown_setting = \"secret-value\""),
-            "unknown field `unknown_setting`",
-            "remove the unknown field",
-        ),
-        (
-            example.replace("local_commits = true", "local_commits = \"secret-value\""),
-            "incorrect value or type",
-            "expected a boolean",
-        ),
-    ] {
-        let error = Config::from_toml(&source).unwrap_err().to_string();
-        assert!(error.contains(expected), "{error}");
-        assert!(error.contains(repair), "{error}");
-        assert!(!error.contains("secret-value"), "{error}");
+    /// The example with one more profile for each of `names`.
+    fn with_profiles(names: &[&str]) -> Self {
+        let mut config = Self::example();
+        let profile = Profile {
+            provider: ProviderKind::Codex,
+            ..config.profiles["agent"].clone()
+        };
+        let more = names.iter().map(|name| ((*name).into(), profile.clone()));
+        config.profiles.extend(more);
+        config
     }
-    let error = Config::from_toml("schema_version = [")
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("line 1, column"), "{error}");
-    assert!(error.contains("to fix:"), "{error}");
+
+    fn edit(&mut self, name: &str) -> &mut Profile {
+        self.profiles.get_mut(name).unwrap()
+    }
+
+    fn problem(&self) -> String {
+        self.validate().unwrap_err().to_string()
+    }
 }
 
 #[test]
 fn effort_levels_reach_the_cli() {
-    let example = EXAMPLE_TOML;
-    for (name, expected) in [
-        ("low", "low"),
-        ("medium", "medium"),
-        ("high", "high"),
-        ("xhigh", "xhigh"),
-    ] {
-        let config = Config::from_toml(
-            &example.replace("effort = \"high\"", &format!("effort = \"{name}\"")),
-        )
-        .unwrap();
-        for provider in [
-            ProviderKind::Codex,
-            ProviderKind::Agy,
-            ProviderKind::Claude,
-            ProviderKind::Opencode,
-            ProviderKind::Gemini,
-            ProviderKind::Pi,
-        ] {
-            let mut config = config.clone();
-            let provider_config = config.providers[&ProviderKind::Codex].clone();
-            config.providers.insert(provider, provider_config);
-            config.profiles.get_mut("agent").unwrap().provider = provider;
-            let resolved = config
-                .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
-                .unwrap();
-            assert_eq!(
-                resolved.native_effort.as_deref(),
-                (provider != ProviderKind::Gemini).then_some(expected)
-            );
-            assert_eq!(serde_json::to_value(resolved.effort).unwrap(), expected);
+    let mut config = Config::example();
+    let efforts = [
+        (Effort::Low, "low"),
+        (Effort::Medium, "medium"),
+        (Effort::High, "high"),
+        (Effort::Xhigh, "xhigh"),
+    ];
+    for provider in Config::shipped().providers.keys().copied() {
+        config.edit("agent").provider = provider;
+        for (effort, name) in efforts {
+            config.edit("agent").effort = effort;
+            let resolved = config.resolve(WorkKind::Orchestration, RoleKind::Orchestrator);
+            let passed = (provider != ProviderKind::Gemini).then_some(name);
+            assert_eq!(resolved.unwrap().native_effort.as_deref(), passed);
         }
     }
-    assert!(Config::from_toml(&example.replace("effort = \"high\"", "effort = \"typo\"")).is_err());
 }
 
 /// The profiles that do and review a kind of work.
@@ -109,35 +89,28 @@ fn profiles_of(config: &Config, kind: WorkKind) -> [String; 2] {
 fn work_without_a_table_goes_to_the_orchestrators_profile() {
     let config = Config::example();
     assert!(config.routing.is_empty());
-    assert_eq!((config.profiles.len(), config.providers.len()), (1, 6));
     for kind in WorkKind::ALL {
         assert_eq!(profiles_of(&config, kind), ["agent", "agent"]);
     }
     let planner = config.resolve(WorkKind::Planning, RoleKind::Planner);
     assert_eq!(planner.unwrap().profile, "agent");
-
-    let repo_config = Config::from_toml(include_str!("../../antislop.toml")).unwrap();
-    // Which profiles and providers it names is the maintainer's choice; that
-    // every kind of work resolves to a worker and a reviewer is not.
-    for kind in WorkKind::ALL {
-        profiles_of(&repo_config, kind);
-    }
 }
 
 #[test]
 fn a_table_changes_only_the_profiles_it_names() {
-    let profile = |name| format!("[profiles.{name}]\nprovider = \"codex\"\neffort = \"high\"\n");
-    let source = format!(
-        "{EXAMPLE_TOML}\n{}{}{}\
-         [routing.orchestration]\nreviewer = \"review\"\n\
-         [routing.implementation]\nexecutor = \"coder\"\n\
-         [routing.testing]\nreviewer = \"strict\"\n\
-         [routing.writing]\n",
-        profile("review"),
-        profile("coder"),
-        profile("strict"),
-    );
-    let config = Config::from_toml(&source).unwrap();
+    let mut config = Config::with_profiles(&["review", "coder", "strict"]);
+    for (kind, executor, reviewer) in [
+        (WorkKind::Orchestration, None, Some("review")),
+        (WorkKind::Implementation, Some("coder"), None),
+        (WorkKind::Testing, None, Some("strict")),
+        (WorkKind::Writing, None, None),
+    ] {
+        let [executor, reviewer] = [executor, reviewer].map(|name| name.map(str::to_owned));
+        config.routing.insert(
+            work_kind_name(kind).into(),
+            RoleRouting { executor, reviewer },
+        );
+    }
     for kind in WorkKind::ALL {
         let expected = match kind {
             WorkKind::Implementation => ["coder", "review"],
@@ -149,352 +122,124 @@ fn a_table_changes_only_the_profiles_it_names() {
 }
 
 #[test]
-fn profile_command_supports_platform_launchers_for_workers_and_reviewers() {
-    let text = format!(
-        "{}\n\
-         [profiles.execution]\nprovider = \"codex\"\ncommand = \"omlx launch codex\"\neffort = \"high\"\n\
-         [profiles.review]\nprovider = \"codex\"\ncommand = [\"ollama\", \"launch\", \"codex\"]\neffort = \"medium\"\n",
-        EVERY_ROUTE_TOML.replace(
-            "[routing.implementation]\nexecutor = \"agent\"\nreviewer = \"agent\"",
-            "[routing.implementation]\nexecutor = \"execution\"\nreviewer = \"review\"",
-        )
+fn a_profile_starts_with_its_own_command_or_the_one_of_its_program() {
+    let mut config = Config::with_profiles(&["local"]);
+    config.edit("local").command = CommandLine::typed("omlx launch 'my model'");
+    config.orchestrator.profile = "local".into();
+    let started = |config: &Config| {
+        let resolved = config.resolve(WorkKind::Testing, RoleKind::Reviewer);
+        let resolved = resolved.unwrap();
+        (resolved.binary, resolved.args)
+    };
+    let own = (
+        PathBuf::from("omlx"),
+        vec!["launch".into(), "my model".into()],
     );
-    let config = Config::from_toml(&text).unwrap();
-    let orchestrator = config
-        .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
-        .unwrap();
-    assert_eq!(orchestrator.binary, PathBuf::from("agy"));
-    assert!(orchestrator.args.is_empty());
-
-    let worker = config
-        .resolve(WorkKind::Implementation, RoleKind::Executor)
-        .unwrap();
-    assert_eq!(worker.provider, ProviderKind::Codex);
-    assert_eq!(worker.binary, PathBuf::from("omlx"));
-    assert_eq!(worker.args, vec!["launch", "codex"]);
-    assert_eq!(worker.native_effort.as_deref(), Some("high"));
-
-    let reviewer = config
-        .resolve(WorkKind::Implementation, RoleKind::Reviewer)
-        .unwrap();
-    assert_eq!(reviewer.provider, ProviderKind::Codex);
-    assert_eq!(reviewer.binary, PathBuf::from("ollama"));
-    assert_eq!(reviewer.args, vec!["launch", "codex"]);
-    assert_eq!(reviewer.native_effort.as_deref(), Some("medium"));
+    assert_eq!(started(&config), own);
+    config.edit("local").command = None;
+    assert_eq!(started(&config), (PathBuf::from("codex"), Vec::new()));
 }
 
 #[test]
-fn command_resolution_preserves_precedence_and_argument_order() {
-    let provider = ProviderConfig {
-        binary: PathBuf::from("provider"),
-        args: vec!["provider-arg".into()],
-        command: None,
-    };
-    let mut profile = Profile {
-        fallback: vec![],
-        provider: ProviderKind::Pi,
-        binary: None,
-        args: vec!["profile-arg".into()],
-        command: None,
-        model: None,
-        effort: Effort::High,
-    };
-    assert_eq!(
-        resolve_command(&provider, &profile).unwrap(),
-        (
-            PathBuf::from("provider"),
-            vec!["provider-arg".into(), "profile-arg".into()]
-        )
-    );
-
-    let provider = ProviderConfig {
-        command: Some(CommandLine(vec!["provider-wrapper".into(), "base".into()])),
-        ..provider
-    };
-    assert_eq!(
-        resolve_command(&provider, &profile).unwrap(),
-        (
-            PathBuf::from("provider-wrapper"),
-            vec!["base".into(), "provider-arg".into(), "profile-arg".into()]
-        )
-    );
-
-    profile.binary = Some(PathBuf::from("profile-binary"));
-    assert_eq!(
-        resolve_command(&provider, &profile).unwrap(),
-        (PathBuf::from("profile-binary"), vec!["profile-arg".into()])
-    );
-
-    profile.command = Some(CommandLine(vec![
-        "profile-wrapper".into(),
-        "command".into(),
-    ]));
-    assert_eq!(
-        resolve_command(&provider, &profile).unwrap(),
-        (
-            PathBuf::from("profile-wrapper"),
-            vec!["command".into(), "profile-arg".into()]
-        )
-    );
-}
-
-#[test]
-fn a_route_to_a_missing_profile_is_rejected() {
-    let mut config = Config::every_route();
-    config
-        .routing
-        .get_mut(&WorkKind::Research)
-        .unwrap()
-        .executor = Some("nobody".into());
-    assert!(config.validate().is_err());
-}
-
-#[test]
-fn validation_issues_have_precise_paths_and_the_wrapper_remains_compatible() {
-    let mut config = Config::every_route();
-    config
-        .providers
-        .get_mut(&ProviderKind::Codex)
-        .unwrap()
-        .binary = PathBuf::from("");
-    config.profiles.get_mut("agent").unwrap().model = Some(" \n".into());
-    config
-        .routing
-        .get_mut(&WorkKind::Research)
-        .unwrap()
-        .reviewer = Some("missing-reviewer".into());
-
-    let issues = config.validation_issues();
-    let has_issue = |path: &[&str], message: &str| {
-        issues.iter().any(|issue| {
-            issue
-                .path
-                .iter()
-                .map(String::as_str)
-                .eq(path.iter().copied())
-                && issue.message.contains(message)
-        })
-    };
-    assert!(has_issue(
-        &["providers", "codex", "binary"],
-        "provider binary must be a nonempty Unicode path"
-    ));
-    assert!(has_issue(
-        &["profiles", "agent", "model"],
-        "model must be nonempty"
-    ));
-    assert!(has_issue(
-        &["routing", "research", "reviewer"],
-        "routing.research.reviewer refers to a missing profile"
-    ));
-
-    let compatibility = config.validate().unwrap_err().to_string();
-    assert_eq!(compatibility, issues[0].message);
-    assert!(compatibility.contains("provider binary"));
-}
-
-#[test]
-fn validation_issues_locate_missing_sections() {
-    let mut config = Config::example();
-    config.providers.clear();
-    config.profiles.clear();
-
-    let issues = config.validation_issues();
-    for path in [
-        vec!["providers"],
-        vec!["profiles"],
-        vec!["orchestrator", "profile"],
+fn a_command_is_read_as_it_is_shown() {
+    for (text, words) in [
+        ("pi", vec!["pi"]),
+        ("  unsloth   start pi ", vec!["unsloth", "start", "pi"]),
+        ("a 'b c' \"d'e\"", vec!["a", "b c", "d'e"]),
+        ("pi --name ''", vec!["pi", "--name", ""]),
+        ("", vec![]),
     ] {
-        let path = path.into_iter().map(str::to_owned).collect::<Vec<_>>();
-        assert!(
-            issues.iter().any(|issue| issue.path == path),
-            "missing section issue for {path:?} in {issues:?}"
-        );
+        let command = CommandLine::typed(text).unwrap();
+        assert_eq!(command.0, words);
+        assert_eq!(CommandLine::typed(&command.to_string()), Some(command));
+    }
+    assert_eq!(CommandLine::typed("pi 'no end"), None);
+}
+
+#[test]
+fn a_problem_names_the_setting_in_words() {
+    type Break = fn(&mut Config);
+    let cases: [(Break, &str); 10] = [
+        (
+            |config| {
+                let codex = config.providers.get_mut(&ProviderKind::Codex).unwrap();
+                codex.command.0.clear();
+            },
+            "command of codex: it must name at least a program",
+        ),
+        (
+            |config| config.edit("agent").model = Some(" \n".into()),
+            "profile agent: model: a text must not be empty",
+        ),
+        (
+            |config| {
+                config.providers.remove(&ProviderKind::Agy);
+            },
+            "no command is set for agy",
+        ),
+        (
+            |config| {
+                let agent = config.profiles["agent"].clone();
+                config.profiles.insert("a b".into(), agent);
+            },
+            "profile a b: a name has only letters",
+        ),
+        (
+            |config| config.orchestrator.profile = "ghost".into(),
+            "the orchestrator uses the profile ghost, which does not exist",
+        ),
+        (
+            |config| {
+                let ghost = RoleRouting {
+                    executor: Some("ghost".into()),
+                    reviewer: None,
+                };
+                config.routing.insert("research".into(), ghost);
+            },
+            "research uses the profile ghost, which does not exist",
+        ),
+        (
+            |config| {
+                let blank = ProjectCommand {
+                    run: " ".into(),
+                    enabled: true,
+                };
+                config.commands.insert("001".into(), blank);
+            },
+            "project command: a text must not be empty",
+        ),
+        (
+            |config| config.code_size.max_file_lines = 0,
+            "max_file_lines must be at least 1",
+        ),
+        (
+            |config| config.edit("agent").fallback = vec!["ghost".into()],
+            "profile agent: its fallback ghost does not exist",
+        ),
+        (
+            |config| config.edit("agent").fallback = vec!["b".into(), "b".into()],
+            "profile agent: it names the fallback b twice",
+        ),
+    ];
+    for (spoil, problem) in cases {
+        let mut config = Config::with_profiles(&["b"]);
+        config.validate().unwrap();
+        spoil(&mut config);
+        assert!(config.problem().contains(problem), "{}", config.problem());
     }
 }
 
 #[test]
-fn fail_fast_validation_stops_at_the_first_issue_and_matches_full_collection() {
-    let mut config = Config::every_route();
-    // Several independent failures, in traversal order: provider binary,
-    // profile model, then a routing reviewer.
-    config
-        .providers
-        .get_mut(&ProviderKind::Codex)
-        .unwrap()
-        .binary = PathBuf::from("");
-    config
-        .providers
-        .get_mut(&ProviderKind::Claude)
-        .unwrap()
-        .binary = PathBuf::from("");
-    config.profiles.get_mut("agent").unwrap().model = Some(" \n".into());
-    config
-        .routing
-        .get_mut(&WorkKind::Research)
-        .unwrap()
-        .reviewer = Some("missing-reviewer".into());
-
-    let (first, counts) = crate::config::validation::collect_with_counts(&config, true);
-    assert_eq!(
-        first.len(),
-        1,
-        "fail-fast collects exactly one issue: {first:?}"
-    );
-    assert_eq!(first[0].path.len(), 3);
-    assert_eq!(first[0].path[0], "providers");
-    assert_eq!(first[0].path[2], "binary");
-    assert!(
-        first[0].message.contains("provider binary"),
-        "{}",
-        first[0].message
-    );
-    // A provider failed before the remaining providers, so no profile,
-    // or routing entry was visited.
-    assert!(counts.providers < config.providers.len(), "{counts:?}");
-    assert_eq!(counts.profiles, 0, "{counts:?}");
-    assert_eq!(counts.routing, 0, "{counts:?}");
-    // The compatibility wrapper returns the same first error.
-    assert_eq!(config.validate().unwrap_err().to_string(), first[0].message);
-
-    // Full collection visits everything and preserves deterministic order.
-    let (all, full_counts) = crate::config::validation::collect_with_counts(&config, false);
-    assert!(all.len() >= 4, "{all:?}");
-    assert_eq!(all[0], first[0]);
-    assert_eq!(full_counts.providers, config.providers.len());
-    assert_eq!(full_counts.profiles, config.profiles.len());
-    assert_eq!(full_counts.routing, config.routing.len());
-    assert_eq!(all, config.validation_issues());
-}
-
-#[test]
-fn fail_fast_validation_skips_later_sections_for_a_schema_failure() {
-    let mut config = Config::example();
-    config.schema_version = 5;
-    config.providers.clear();
-    let (first, counts) = crate::config::validation::collect_with_counts(&config, true);
-    assert_eq!(first.len(), 1);
-    assert_eq!(first[0].path, vec!["schema_version"]);
-    assert_eq!(counts, crate::config::validation::VisitCounts::default());
-    let all = config.validation_issues();
-    assert_eq!(all[0], first[0]);
-    assert!(all.len() > 1);
-}
-
-#[test]
-fn routing_assigns_a_shared_profile_to_different_work_kinds_and_roles() {
-    let mut config = Config::every_route();
-    let mut shared = config.profiles["agent"].clone();
-    shared.provider = ProviderKind::Pi;
-    config.providers.insert(
-        ProviderKind::Pi,
-        ProviderConfig {
-            binary: "pi".into(),
-            args: vec![],
-            command: None,
-        },
-    );
-    config.profiles = BTreeMap::from([("shared".into(), shared)]);
-    config.orchestrator.profile = "shared".into();
-    for route in config.routing.values_mut() {
-        route.executor = Some("shared".into());
-        route.reviewer = Some("shared".into());
-    }
-    config.validate().unwrap();
-    for kind in config.routing.keys().copied() {
-        let worker_role = if kind == WorkKind::Orchestration {
-            RoleKind::Orchestrator
-        } else {
-            RoleKind::Executor
-        };
-        for role in [worker_role, RoleKind::Reviewer] {
-            let resolved = config.resolve(kind, role).unwrap();
-            assert_eq!(resolved.profile, "shared");
-            assert_eq!(resolved.provider, ProviderKind::Pi);
-            assert_eq!(resolved.work_kind, kind);
-            assert_eq!(resolved.role, role);
-        }
-    }
-    // Profile reuse must not introduce invalid roles.
-    assert!(
-        config
-            .resolve(WorkKind::Implementation, RoleKind::Orchestrator)
-            .is_err()
-    );
-    assert!(
-        config
-            .resolve(WorkKind::Orchestration, RoleKind::Executor)
-            .is_err()
-    );
-}
-
-#[test]
-fn assignments_still_require_existing_profiles_and_consistent_orchestration() {
-    let original = Config::every_route();
-    let mut config = original.clone();
-    config.orchestrator.profile = "missing".into();
-    assert!(config.validate().is_err());
-
-    let mut config = original.clone();
-    config
-        .routing
-        .get_mut(&WorkKind::Research)
-        .unwrap()
-        .reviewer = Some("missing".into());
-    assert!(config.validate().is_err());
-
-    let mut config = original;
-    let other = config.profiles["agent"].clone();
-    config.profiles.insert("other".into(), other);
-    config
-        .routing
-        .get_mut(&WorkKind::Orchestration)
-        .unwrap()
-        .executor = Some("other".into());
-    let error = config.validate().unwrap_err().to_string();
-    assert!(
-        error.contains("routing.orchestration.executor must match orchestrator.profile"),
-        "{error}"
-    );
-}
-
-#[test]
-fn obsolete_configuration_is_rejected_without_echoing_values() {
-    let example = EXAMPLE_TOML;
-    for (header, field) in [
-        ("[providers.codex]", "isolation = \"read_only\""),
-        ("[providers.codex]", "isolation_levels = [\"read_only\"]"),
-        ("[providers.codex]", "managed_home = \"/secret/home\""),
-        ("[providers.codex]", "effort_map = { high = \"secret\" }"),
-        ("[profiles.agent]", "native_effort = \"secret\""),
-        ("[profiles.agent]", "work_kinds = [\"orchestration\"]"),
-        ("[profiles.agent]", "roles = [\"orchestrator\"]"),
-        ("[policy]", "revision = 1"),
-        ("[policy]", "local_checks = true"),
-        ("[orchestrator]", "review_checks_per_part = 24"),
-        ("", "role_providers = { executor = [\"agy\"] }"),
+fn a_profile_does_every_role_but_only_the_roles_of_its_work() {
+    let config = Config::every_route();
+    for (kind, role) in [
+        (WorkKind::Implementation, RoleKind::Orchestrator),
+        (WorkKind::Orchestration, RoleKind::Executor),
+        (WorkKind::Orchestration, RoleKind::Planner),
+        (WorkKind::Implementation, RoleKind::Planner),
     ] {
-        let source = if header.is_empty() {
-            format!("{field}\n{example}")
-        } else {
-            example.replace(header, &format!("{header}\n{field}"))
-        };
-        let error = Config::from_toml(&source).unwrap_err().to_string();
-        assert!(
-            error.contains("invalid TOML configuration"),
-            "{field}: {error}"
-        );
-        assert!(!error.contains("secret"), "{error}");
+        assert!(config.resolve(kind, role).is_err());
     }
-    for effort in ["light", "standard", "deep"] {
-        assert!(
-            Config::from_toml(
-                &example.replace("effort = \"high\"", &format!("effort = \"{effort}\""))
-            )
-            .is_err()
-        );
-    }
-    assert!(Config::from_toml(&format!("{example}\n[workspace]\nmode = \"in-place\"\n")).is_err());
 }
 
 #[test]
@@ -514,307 +259,68 @@ fn ui_design_round_trips_through_serde_and_work_kind_names() {
 }
 
 #[test]
-fn the_planner_resolves_the_planning_executor_and_nothing_else() {
-    let mut config = Config::every_route();
-    let planner_profile = config.profiles["agent"].clone();
-    config
-        .profiles
-        .insert("planner_profile".into(), planner_profile);
-    config
-        .routing
-        .get_mut(&WorkKind::Planning)
-        .unwrap()
-        .executor = Some("planner_profile".into());
-    let planner = config
-        .resolve(WorkKind::Planning, RoleKind::Planner)
-        .unwrap();
-    assert_eq!(planner.profile, "planner_profile");
-    assert_eq!(planner.role, RoleKind::Planner);
-    let provider = config.providers[&ProviderKind::Codex].clone();
-    config.providers.insert(ProviderKind::Pi, provider);
-    config.profiles.get_mut("planner_profile").unwrap().provider = ProviderKind::Pi;
-    assert_eq!(
-        config
-            .resolve(WorkKind::Planning, RoleKind::Planner)
-            .unwrap()
-            .provider,
-        ProviderKind::Pi
-    );
-    for kind in [WorkKind::Orchestration, WorkKind::Implementation] {
-        assert!(config.resolve(kind, RoleKind::Planner).is_err());
-    }
-}
-
-#[test]
-fn retired_policy_fields_and_routing_kinds_are_rejected_with_migration_instructions() {
-    let source = EXAMPLE_TOML;
-    for field in ["required_gates", "local_options"] {
-        let text = source.replace("[policy]", &format!("[policy]\n{field} = false"));
-        let error = Config::from_toml(&text).unwrap_err().to_string();
-        assert!(
-            error.contains("remove policy.required_gates") && error.contains("schema_version = 6"),
-            "{error}"
-        );
-    }
-    for retired in [
-        "refactoring",
-        "static_analysis",
-        "security",
-        "performance",
-        "integration",
-    ] {
-        let text = format!(
-            "{source}\n[routing.{retired}]\nexecutor = \"execution\"\nreviewer = \"review\"\n"
-        );
-        let error = Config::from_toml(&text).unwrap_err().to_string();
-        assert!(
-            error.contains("routing.code_quality")
-                && error.contains("routing.security_performance")
-                && error.contains("schema_version = 6"),
-            "{retired}: {error}"
-        );
-    }
-    let error = Config::from_toml(&source.replace("schema_version = 6", "schema_version = 5"))
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("schema_version = 6"), "{error}");
-}
-
-#[test]
-fn load_and_resolve_preserve_file_error_context_and_role_selection() {
-    let fixture = crate::test_resources::tempdir();
-    let path = fixture.path().join("antislop.toml");
-    fs::write(&path, EXAMPLE_TOML).unwrap();
-    let loaded = Config::load(&path).unwrap();
-    let executor = loaded
-        .resolve(WorkKind::Implementation, RoleKind::Executor)
-        .unwrap();
-    assert_eq!(executor.profile, "agent");
-    assert_eq!(executor.role, RoleKind::Executor);
-    let reviewer = loaded
-        .resolve(WorkKind::Implementation, RoleKind::Reviewer)
-        .unwrap();
-    assert_eq!(reviewer.profile, "agent");
-    assert_eq!(reviewer.role, RoleKind::Reviewer);
-
-    let invalid = fixture.path().join("invalid.toml");
-    fs::write(&invalid, "schema_version = [").unwrap();
-    let error = Config::load(&invalid).unwrap_err().to_string();
-    assert!(error.contains(invalid.to_str().unwrap()), "{error}");
-    assert!(error.contains("line 1, column"), "{error}");
-    assert!(error.contains("to fix:"), "{error}");
-
-    let error = Config::load(&fixture.path().join("missing-config-test.toml"));
-    assert!(matches!(error, Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound));
-}
-
-#[test]
-fn previous_configuration_schemas_are_rejected_without_a_fallback() {
-    for version in [2, 3, 4, 5] {
-        let source =
-            EXAMPLE_TOML.replace("schema_version = 6", &format!("schema_version = {version}"));
-        let error = Config::from_toml(&source).unwrap_err().to_string();
-        assert!(error.contains("schema_version = 6"), "{error}");
-    }
-}
-
-#[test]
-fn removed_permission_and_execution_budget_settings_are_rejected() {
-    let source = EXAMPLE_TOML;
-    for setting in [
-        r#"mode = "supervised""#,
-        "unrestricted = true",
-        "local_write = true",
-        "max_parallel = 4",
-        "max_tasks = 100",
-    ] {
-        let candidate = source.replace("[policy]", &format!("[policy]\n{setting}"));
-        assert!(
-            Config::from_toml(&candidate)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field"),
-            "{setting}"
-        );
-    }
-}
-
-#[test]
-fn legacy_context_route_is_rejected_with_migration_guidance() {
-    let text = format!(
-        "{}\n[routing.context]\nexecutor = \"deleted-context-agent\"\nreviewer = \"deleted-reviewer\"\n",
-        EXAMPLE_TOML
-    );
-    let error = Config::from_toml(&text).unwrap_err().to_string();
-    assert!(error.contains("retired routing work kind"), "{error}");
-    // The same word elsewhere is only a wrong value.
-    let text = EXAMPLE_TOML.replace("provider = \"agy\"", "provider = \"security\"");
-    let error = Config::from_toml(&text).unwrap_err().to_string();
-    assert!(error.contains("unsupported value; expected"), "{error}");
-}
-
-#[test]
-fn a_configuration_error_tells_a_wrong_value_from_wrong_toml() {
-    let example = EXAMPLE_TOML;
-    let message = |text: &str| Config::from_toml(text).unwrap_err().to_string();
-    let command = message(&example.replace("binary = \"agy\"", "command = 5"));
-    assert!(
-        command.contains("command must be a string or an array of strings"),
-        "{command}"
-    );
-    let effort = message(&example.replace("effort = \"high\"", "effort = [\"a, expected b\"]"));
-    assert!(
-        !effort.contains("syntax") && !effort.contains("a, "),
-        "{effort}"
-    );
-    let syntax = message(&example.replace("effort = \"high\"", "effort = \"high"));
-    assert!(syntax.contains("invalid TOML syntax"), "{syntax}");
-}
-
-#[test]
-fn a_syntax_error_names_the_risk_list_it_is_in_and_no_other() {
-    let example = EXAMPLE_TOML;
-    let message = |before: &str| {
-        let text = format!("{before}\n{example}");
-        Config::from_toml(&text).unwrap_err().to_string()
+fn the_planner_is_who_does_the_planning() {
+    let mut config = Config::with_profiles(&["planner"]);
+    let planning = RoleRouting {
+        executor: Some("planner".into()),
+        reviewer: None,
     };
-    let inside = message("review_risks.analysis = [\n  { id = \"R900\", problem = \"SECRET },\n]");
-    assert!(inside.contains("review_risks.analysis"), "{inside}");
-    assert!(!inside.contains("SECRET"), "{inside}");
-    let after = message("review_risks.analysis = []\nlocal = \"SECRET");
-    assert!(after.contains("invalid TOML syntax"), "{after}");
-    assert!(
-        !after.contains("review_risks") && !after.contains("SECRET"),
-        "{after}"
-    );
+    config.routing.insert("planning".into(), planning);
+    let planner = config.resolve(WorkKind::Planning, RoleKind::Planner);
+    let planner = planner.unwrap();
+    assert_eq!(planner.profile, "planner");
+    assert_eq!(planner.role, RoleKind::Planner);
+    assert_eq!(planner.provider, ProviderKind::Codex);
 }
 
 #[test]
-fn an_unreadable_configuration_file_is_named() {
-    let missing = tempfile::tempdir().unwrap().path().join("antislop.toml");
-    let error = Config::load(&missing).unwrap_err().to_string();
-    assert!(error.contains(&missing.display().to_string()), "{error}");
+fn a_file_that_cannot_be_read_is_named() {
+    let directory = tempfile::tempdir().unwrap();
+    let broken = directory.path().join("broken.toml");
+    fs::write(&broken, "[profiles").unwrap();
+    let error = Config::load(&broken).unwrap_err().to_string();
+    assert!(error.contains(broken.to_str().unwrap()), "{error}");
+    let missing = Config::load(&directory.path().join("missing.toml"));
+    assert_eq!(missing.unwrap(), Config::from_toml("").unwrap());
 }
 
 #[test]
-fn settings_that_change_nothing_are_warned_about() {
-    let source = EXAMPLE_TOML.replace(
-        "provider = \"agy\"",
-        "provider = \"gemini\"\nbinary = \"one\"\ncommand = \"two\"",
-    );
-    let source = source.replace(
-        "[providers.gemini]",
-        "[providers.gemini]\ncommand = \"three\"",
-    );
-    let config = Config::from_toml(&source).unwrap();
-    let warned: Vec<String> = config
-        .warnings()
-        .into_iter()
-        .map(|warning| warning.path.join("."))
-        .collect();
+fn only_commands_that_are_switched_on_run_and_in_order() {
+    let command = |run: &str, enabled| ProjectCommand {
+        run: run.into(),
+        enabled,
+    };
+    let mut config = Config::example();
+    assert!(config.commands().is_empty(), "nothing runs unless asked");
+    config.commands = [
+        ("501".into(), command("make", true)),
+        ("002".into(), command("cargo test", false)),
+        ("001".into(), command("cargo fmt --check", true)),
+    ]
+    .into();
+    config.validate().unwrap();
+    assert_eq!(config.commands(), ["cargo fmt --check", "make"]);
+}
+
+#[test]
+fn a_size_rule_is_switched_off_like_any_check_of_every_change() {
+    let mut config = Config::example();
+    assert!(config.limits().off.is_empty());
+    config.code_size.max_function_lines = 50;
+    let off = [(Rule::Nesting.check_id(), false)];
+    config.checks.insert(EVERY_CHANGE.into(), off.into());
+    let limits = config.limits();
+    assert_eq!(limits.off, [Rule::Nesting]);
     assert_eq!(
-        warned,
-        [
-            "profiles.agent.binary",
-            "profiles.agent.effort",
-            "providers.gemini.binary"
-        ]
+        (limits.max_function_lines, limits.max_file_lines),
+        (50, 299)
     );
-}
-
-#[test]
-fn pi_commands_round_trip_without_reinterpreting_wrapper_tokens() {
-    let example = EXAMPLE_TOML.replace("provider = \"agy\"", "provider = \"pi\"");
-    for (command, binary, prefix) in [
-        (r#""pi""#, "pi", vec![]),
-        (r#""unsloth start pi""#, "unsloth", vec!["start", "pi"]),
-        (
-            r#"["unsloth", "launch", "pi"]"#,
-            "unsloth",
-            vec!["launch", "pi"],
-        ),
-    ] {
-        let source = example
-            .replacen(
-                "binary = \"pi\"",
-                &format!("command = {command}\nargs = [\"--custom\", \"wartość ze spacjami 👩‍💻\"]"),
-                1,
-            )
-            .replace(
-                "[profiles.agent]",
-                "[profiles.agent]\nargs = [\"profile-tail\"]\nmodel = \"provider/model\"",
-            );
-        let config = Config::from_toml(&source).unwrap();
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("pi.toml");
-        fs::write(&path, &source).unwrap();
-        assert_eq!(Config::load(&path).unwrap(), config);
-        let saved = serde_json::to_value(&config).unwrap();
-        let loaded: Config = serde_json::from_value(saved).unwrap();
-        loaded.validate().unwrap();
-        assert_eq!(config, loaded);
-        let resolved = loaded
-            .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
-            .unwrap();
-        assert_eq!(resolved.provider, ProviderKind::Pi);
-        assert_eq!(resolved.binary, PathBuf::from(binary));
-        let mut expected = prefix;
-        expected.extend(["--custom", "wartość ze spacjami 👩‍💻", "profile-tail"]);
-        assert_eq!(resolved.args, expected);
-        assert_eq!(resolved.model.as_deref(), Some("provider/model"));
-    }
-}
-
-#[test]
-fn pi_invalid_settings_keep_existing_configuration_diagnostics() {
-    let example = EXAMPLE_TOML.replace("provider = \"agy\"", "provider = \"pi\"");
-    for (before, after, expected) in [
-        (
-            "binary = \"pi\"",
-            "command = []",
-            "command tokens must be nonempty",
-        ),
-        (
-            "effort = \"high\"",
-            "effort = \"secret-value\"",
-            "allowed values",
-        ),
-        (
-            "[profiles.agent]",
-            "[profiles.agent]\nmodel = \"\"",
-            "model must be nonempty",
-        ),
-    ] {
-        let error = Config::from_toml(&example.replace(before, after))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains(expected), "{error}");
-        assert!(!error.contains("secret-value"), "{error}");
-    }
-}
-
-#[test]
-fn single_agent_is_optional_and_rejects_non_boolean_values() {
-    let example = EXAMPLE_TOML;
-    let legacy = example.replace("single_agent = false", "");
-    assert!(!Config::from_toml(&legacy).unwrap().policy.single_agent);
-    let serial = example.replace("single_agent = false", "single_agent = true");
-    let config = Config::from_toml(&serial).unwrap();
-    assert!(config.policy.single_agent);
-    assert_eq!(
-        serde_json::from_value::<Config>(serde_json::to_value(&config).unwrap()).unwrap(),
-        config
-    );
-    let error = Config::from_toml(&example.replace("single_agent = false", "single_agent = 1"))
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("expected a boolean"), "{error}");
 }
 
 /// Another process writes the script: Linux runs no file that is open for
 /// writing, and a child that another test starts meanwhile would hold the file
 /// open if this process wrote it.
-pub(crate) fn discovery_script(directory: &Path, name: &str, body: &str) -> PathBuf {
+fn discovery_script(directory: &Path, name: &str, body: &str) -> PathBuf {
     let path = directory.join(name);
     let written = Command::new("sh")
         .args([
@@ -1406,28 +912,21 @@ fn discovery_child_exit_with_descendant_holding_pipe_returns_and_reaps() {
 }
 
 #[test]
-fn discovery_cancellation_kills_child_and_delivers_nothing() {
+fn a_listing_that_nobody_waits_for_ends_and_delivers_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let script = discovery_script(dir.path(), "cancel-me", "sleep 30.555");
-    let delivered = Arc::new(AtomicBool::new(false));
-    let delivered2 = delivered.clone();
-    let control = Arc::new(DiscoveryControl::new());
-    let mut run = DiscoveryRun::start(
-        control.clone(),
+    let (done, listing) = mpsc::channel();
+    let run = DiscoveryRun::start(
         ProviderKind::Agy,
-        script,
-        vec![],
+        (script, vec![]),
         Duration::from_secs(30),
         None,
-        move |_listing| {
-            delivered2.store(true, Ordering::SeqCst);
-        },
+        move |listing| done.send(listing).unwrap(),
     );
     thread::sleep(Duration::from_millis(300));
-    let start = Instant::now();
-    assert!(run.shutdown(Duration::from_secs(20)));
-    assert!(start.elapsed() < Duration::from_secs(25));
-    assert!(!delivered.load(Ordering::SeqCst));
+    drop(run);
+    let end = listing.recv_timeout(Duration::from_secs(20));
+    assert_eq!(end.unwrap_err(), mpsc::RecvTimeoutError::Disconnected);
     assert!(!listing_contains("sleep 30.555"));
 }
 
@@ -1459,22 +958,17 @@ fn discovery_completed_run_reaps_stragglers_and_forgets_the_child_pid() {
         "straggler",
         &format!("sleep {SLEEP} >/dev/null 2>&1 &\nprintf 'done-model\\n'"),
     );
-    let control = Arc::new(DiscoveryControl::new());
+    let (done, listing) = mpsc::channel();
     let run = DiscoveryRun::start(
-        control.clone(),
         ProviderKind::Agy,
-        script,
-        vec![],
+        (script, vec![]),
         discovery_timeout(),
         None,
-        |_listing| {},
+        move |listing| done.send(listing).unwrap(),
     );
+    listing.recv_timeout(Duration::from_secs(120)).unwrap();
+    assert!(!run.control.owns_child());
     let deadline = Instant::now() + Duration::from_secs(120);
-    while !run.is_finished() {
-        assert!(Instant::now() < deadline, "discovery never finished");
-        thread::sleep(Duration::from_millis(20));
-    }
-    assert!(!control.owns_child());
     while listing_contains(&format!("sleep {SLEEP}")) {
         assert!(Instant::now() < deadline, "straggler survived completion");
         thread::sleep(Duration::from_millis(50));
@@ -1746,88 +1240,35 @@ else:
     );
 }
 
-fn example_with_fallbacks(agent_list: &str, codex_profiles: &[(&str, &str)]) -> String {
-    let mut text = EXAMPLE_TOML.replace(
-        "[profiles.agent]\n",
-        &format!("[profiles.agent]\nfallback = {agent_list}\n"),
-    );
-    for (name, fallback) in codex_profiles {
-        text.push_str(&format!(
-            "\n[profiles.{name}]\nprovider = \"codex\"\neffort = \"high\"\nfallback = {fallback}\n"
-        ));
+/// The example with these profiles, each with its fallbacks.
+fn with_fallbacks(profiles: &[(&str, &[&str])]) -> Config {
+    let names: Vec<&str> = profiles.iter().map(|(name, _)| *name).collect();
+    let mut config = Config::with_profiles(&names);
+    for (name, fallbacks) in profiles {
+        let fallbacks = fallbacks.iter().map(|name| (*name).to_owned());
+        config.edit(name).fallback = fallbacks.collect();
     }
-    text
+    config
 }
 
 #[test]
-fn bad_fallback_entries_are_rejected_on_load_naming_the_entry() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("antislop.toml");
-    for (list, others, entry, problem) in [
-        (
-            r#"["ghost"]"#,
-            vec![],
-            r#"profiles."agent".fallback[0]"#,
-            r#""ghost" is not a profile"#,
-        ),
-        (
-            r#"["agent"]"#,
-            vec![],
-            r#"profiles."agent".fallback[0]"#,
-            "names its own profile",
-        ),
-        (
-            r#"["b", "b"]"#,
-            vec![("b", "[]")],
-            r#"profiles."agent".fallback[1]"#,
-            r#""b" is already listed"#,
-        ),
-        (
-            r#"["b"]"#,
-            vec![("b", r#"["agent"]"#)],
-            r#"profiles."b".fallback[0]"#,
-            "fallback cycle agent -> b -> agent",
-        ),
-    ] {
-        fs::write(&path, example_with_fallbacks(list, &others)).unwrap();
-        let error = Config::load(&path).unwrap_err().to_string();
-        assert!(error.contains(&format!("{entry}: {problem}")), "{error}");
-    }
-}
-
-#[test]
-fn a_fallback_cycle_is_reported_once_with_its_path() {
-    let mut config = Config::from_toml(&example_with_fallbacks(
-        r#"["b", "c"]"#,
-        &[("b", "[]"), ("c", "[]"), ("d", "[]")],
-    ))
-    .unwrap();
-    for (name, next) in [("b", "c"), ("c", "d"), ("d", "b")] {
-        config.profiles.get_mut(name).unwrap().fallback = vec![next.into()];
-    }
-    let issues = config.validation_issues();
-    assert_eq!(issues.len(), 1, "{issues:?}");
-    assert_eq!(issues[0].path, ["profiles", "d", "fallback"]);
-    assert_eq!(
-        issues[0].message,
-        r#"profiles."d".fallback[0]: fallback cycle b -> c -> d -> b; remove one of these entries"#
+fn fallbacks_that_come_back_are_refused_with_their_path() {
+    let itself = with_fallbacks(&[("b", &["b"])]);
+    assert!(
+        itself
+            .problem()
+            .ends_with("its fallbacks come back to it: b → b")
     );
-    let chain = config.resolve_chain(WorkKind::Implementation, RoleKind::Executor);
-    assert_eq!(chain.unwrap_err().to_string(), issues[0].message);
+    let around = with_fallbacks(&[("b", &["c"]), ("c", &["d"]), ("d", &["b"])]);
+    let problem = "profile b: its fallbacks come back to it: b → c → d → b";
+    assert!(around.problem().ends_with(problem), "{}", around.problem());
 }
 
 #[test]
 fn a_fallback_chain_is_depth_first_without_repeats() {
-    let config = Config::from_toml(&example_with_fallbacks(
-        r#"["b", "c"]"#,
-        &[
-            ("b", r#"["d"]"#),
-            ("c", r#"["d", "e"]"#),
-            ("d", "[]"),
-            ("e", "[]"),
-        ],
-    ))
-    .unwrap();
+    let mut config = with_fallbacks(&[("b", &["d"]), ("c", &["d", "e"]), ("d", &[]), ("e", &[])]);
+    config.edit("agent").fallback = vec!["b".into(), "c".into()];
+    config.validate().unwrap();
     for role in [RoleKind::Executor, RoleKind::Reviewer] {
         let chain = config
             .resolve_chain(WorkKind::Implementation, role)
@@ -1848,89 +1289,16 @@ fn a_fallback_chain_is_depth_first_without_repeats() {
 }
 
 #[test]
-fn a_version_6_file_without_fallback_loads_and_serializes_as_before() {
-    let config = Config::example();
-    assert_eq!(config.schema_version, 6);
-    let serialized = serde_json::to_string(&config).unwrap();
-    assert!(!serialized.contains("fallback"), "{serialized}");
-    let resolved = config
-        .resolve(WorkKind::Implementation, RoleKind::Executor)
-        .unwrap();
-    assert_eq!(
-        config
-            .resolve_chain(WorkKind::Implementation, RoleKind::Executor)
-            .unwrap(),
-        ProfileChain::from(resolved)
-    );
-}
+fn what_works_only_in_part_is_warned_about() {
+    let mut config = with_fallbacks(&[("b", &["c"]), ("c", &[])]);
+    config.edit("agent").fallback = vec!["b".into()];
+    config.validate().unwrap();
+    let shared =
+        "profile b: its fallback c also runs on codex, so it may share the same quota or login";
+    assert_eq!(config.warnings(), [shared]);
 
-#[test]
-fn a_same_provider_fallback_warns_without_blocking_the_load() {
-    let config = Config::from_toml(&example_with_fallbacks(
-        r#"["b"]"#,
-        &[("b", r#"["c"]"#), ("c", "[]")],
-    ))
-    .unwrap();
-    assert!(config.validation_issues().is_empty());
-    let warnings = config.warnings();
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert_eq!(warnings[0].path, ["profiles", "b", "fallback"]);
-    assert_eq!(
-        warnings[0].message,
-        r#"profiles."b".fallback[0]: "c" is also on provider codex; it may share the same quota or login"#
-    );
-}
-
-#[test]
-fn code_size_limits_are_optional_and_checked() {
-    let source = EXAMPLE_TOML;
-    let read = |extra: &str| Config::from_toml(&format!("{source}\n{extra}"));
-    let default = read("").unwrap();
-    assert!(default.code_size.enabled);
-    assert!(
-        !serde_json::to_string(&default)
-            .unwrap()
-            .contains("code_size")
-    );
-
-    let changed = read("[code_size]\nmax_function_lines = 50\n").unwrap();
-    assert_eq!(changed.code_size.max_function_lines, 50);
-    assert_eq!(changed.code_size.max_file_lines, 299);
-    for (line, problem) in [
-        (
-            "max_file_lines = 0",
-            "code_size.max_file_lines must be at least 1",
-        ),
-        (
-            "exclude = [\" \"]",
-            "code_size.exclude must not contain a blank pattern",
-        ),
-        ("max_lines = 3", "unknown field"),
-    ] {
-        let error = read(&format!("[code_size]\n{line}\n")).unwrap_err();
-        assert!(error.to_string().contains(problem), "{error}");
-    }
-}
-
-#[test]
-fn verification_commands_are_optional_and_never_blank() {
-    let source = EXAMPLE_TOML;
-    assert!(
-        Config::from_toml(source).unwrap().verification.is_empty(),
-        "nothing runs unless the project asks for it"
-    );
-    let configured = |commands: &str| {
-        Config::from_toml(&format!(
-            "{source}\n[verification]\ncommands = {commands}\n"
-        ))
-    };
-    assert_eq!(
-        configured(r#"["cargo test", "cargo fmt --check"]"#)
-            .unwrap()
-            .verification
-            .commands,
-        ["cargo test", "cargo fmt --check"]
-    );
-    let error = configured(r#"[" "]"#).unwrap_err().to_string();
-    assert!(error.contains("verification.commands"), "{error}");
+    let mut config = Config::example();
+    config.edit("agent").provider = ProviderKind::Gemini;
+    let effort = "profile agent: Gemini has no setting for the effort";
+    assert_eq!(config.warnings(), [effort]);
 }

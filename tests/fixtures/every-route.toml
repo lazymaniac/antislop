@@ -1,27 +1,25 @@
-# The example with a table for every kind of work, for tests that edit routes.
-schema_version = 6
-
+# One profile with a table for every kind of work, for tests that edit routes.
 [policy]
 local_commits = true
 single_agent = false
 
 [providers.agy]
-binary = "agy"
+command = ["agy"]
 
 [providers.codex]
-binary = "codex"
+command = ["codex"]
 
 [providers.claude]
-binary = "claude"
+command = ["claude"]
 
 [providers.gemini]
-binary = "gemini"
+command = ["gemini"]
 
 [providers.opencode]
-binary = "opencode"
+command = ["opencode"]
 
 [providers.pi]
-binary = "pi"
+command = ["pi"]
 
 [profiles.agent]
 provider = "agy"

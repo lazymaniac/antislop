@@ -259,7 +259,7 @@ fn chosen_agents_survive_a_restart_and_leave_with_their_session() {
     let agents = AgentSet::NONE.with(OptionalAgent::StaticChecks);
     let store = Store::open(&path).unwrap();
     let conversation = store.create_conversation("project").unwrap().id;
-    store.choose_agents(&conversation, agents).unwrap();
+    store.choose_agents(&conversation, &agents).unwrap();
     drop(store);
 
     let store = Store::open(&path).unwrap();

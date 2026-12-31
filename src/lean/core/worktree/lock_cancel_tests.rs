@@ -1,6 +1,7 @@
 //! Work that waits for the worktree lock ends when it is cancelled or the
 //! daemon stops.
 
+use crate::config::{Config, ProviderKind};
 use crate::lean::core::worktree::paths::{branch, worktree_path};
 use crate::lean::git::worktree_lock::*;
 use crate::lean::native::fixture;
@@ -29,10 +30,7 @@ fn config(directory: &Path) -> Config {
     let script = directory.join("fake-codex");
     fs::write(&script, AGENT).unwrap();
     fixture::interactive(&script);
-    let text = crate::config::EXAMPLE_TOML
-        .replace("binary = \"codex\"", &format!("binary = {script:?}"))
-        .replace("provider = \"agy\"", "provider = \"codex\"");
-    Config::from_toml(&text).unwrap()
+    Config::running(ProviderKind::Codex, script)
 }
 
 struct Fixture {

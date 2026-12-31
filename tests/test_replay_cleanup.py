@@ -24,7 +24,7 @@ class ReplayCleanupTest(unittest.TestCase):
                 project = active / 'project'
                 project.mkdir()
                 config = active / 'config.toml'
-                config.write_text((SOURCE / 'examples/antislop.toml').read_text())
+                config.write_text((SOURCE / 'tests/fixtures/one-profile.toml').read_text())
                 endpoint = state / 'core.sock'
                 upstream = state / 'core.sock.upstream'
                 with process([str(binary), '__core', str(project), str(config), str(state)],

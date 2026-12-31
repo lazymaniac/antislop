@@ -10,20 +10,16 @@ Before you update from 0.1.0:
 - Its sessions and plans do not carry over. antislop refuses a database from
   before this version (runtime schema 17) and leaves it untouched; move the old
   state directory away to start with a new one.
-- Change `antislop.toml` by hand, because the old format is refused:
-  - merge `[routing.refactoring]` and `[routing.static_analysis]` into
-    `[routing.code_quality]`;
-  - merge `[routing.security]` and `[routing.performance]` into
-    `[routing.security_performance]`;
-  - remove `[routing.integration]`, `policy.required_gates` and
-    `policy.local_options`;
-  - set `schema_version = 6`.
+- `antislop.toml` is no longer read, so you can delete it. Enter once in the
+  settings (`C`) what you need from it: commands that start a CLI in another way,
+  your profiles, your own checks and the commands of your project.
+  `ANTISLOP_CONFIG_DIR` replaces `--config`, and `antislop init` is gone.
 
 What is new. Three words come back in this list. The *quality gates* are the
 agents that check the whole result once it is written. The *hygiene checks*
 (numbers with H) are what every review of written code looks at, such as names,
 comments and duplicates. The *risks* (numbers with R) are failures to rule out for
-one kind of work, and a project can replace them.
+one kind of work, and you can switch each of them on or off.
 
 - antislop explains itself. `?` says on every screen what you see there and which
   keys work, and `←`/`→` or a tap on its title turn the pages to eleven short topics,
@@ -36,11 +32,20 @@ one kind of work, and a project can replace them.
   and the inspector and the Workbench show a portrait of the agent you look at.
   The entry in the actions menu (`:`) is called "Screen style" now, no longer
   "Graph style". The classic look stays as it was.
-- `antislop.toml` needs no `[routing.*]` tables any more. The profile of
-  `[orchestrator]` does and reviews all work, and a table names only what differs
-  from that, for example `[routing.orchestration]` with a `reviewer` for
-  everything. A table for every kind of work still works. The list of agents (`M`)
-  now shows which profile each agent uses, and `p` changes it.
+- Your project needs no settings file any more. antislop finds the agent CLIs by
+  itself, the first one that is ready does the work, and you change the rest in the
+  app. The settings (`C`) are new: five pages with a row for each thing and a
+  sentence about what it is for. A change is saved at once, for all projects or
+  only for the one that is open, and `x` takes it back.
+- You can switch every check of the reviewers on or off, also those that every
+  change of code gets, give one check to several agents, and write your own.
+  Commands of your project and each size limit have a switch too.
+- You can add agents of your own: a name, what it does, whether it may change code,
+  and its checks. It works once the code is written, it is in the list of agents
+  (`M`), and the orchestrator can suggest it.
+- One profile is enough. It does and reviews all work until you give an agent
+  another one. The list of agents (`M`) shows which profile each uses, and `p`
+  changes it.
 - `A` changes who decides what agents may do: you, the orchestrator, or antislop
   itself. The bottom row of the main screen always shows who it is, and a click on it
   does the same. The three entries for it in the actions menu (`:`) are gone.
@@ -90,8 +95,7 @@ one kind of work, and a project can replace them.
   the agent you chose.
 - A comment on an agent says that the orchestrator reads it.
 - No shortcut needs a function key any more, so antislop works from a phone: `Ctrl+G`
-  opens the attention list while you write, which was `F9`, and `Ctrl+L` turns the
-  detail pages of the settings, which was `F2`.
+  opens the attention list while you write, which was `F9`.
 - You can open the terminal of an agent that has finished. `t` opens its session again,
   also of an earlier round, also when its checkout was removed after the approval (it
   comes back from the branch of the task) and when the profile has another provider
@@ -179,9 +183,7 @@ one kind of work, and a project can replace them.
 - The list of models for a profile takes only real rows from a CLI. Before, a
   message such as "No models available" became a model that could be chosen. When
   there is no list, the reason names the program and what it said.
-- Errors in `antislop.toml` name the file and the table to add, and tell a wrong
-  value from wrong TOML. `antislop doctor` warns about settings that change
-  nothing: `binary` beside `command`, and `effort` for Gemini.
+- `antislop doctor` warns about a setting that changes nothing: `effort` for Gemini.
 - The diff of an agent at work shows its new files too. Before, a change that
   only added files looked empty, although its card counted them.
 - On Linux, a file that an agent changed within a second of the last change to the

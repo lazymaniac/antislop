@@ -206,7 +206,7 @@ fn a_scope_without_source_code_is_not_applicable_unless_it_has_a_finding() {
 fn switched_off_rules_measure_nothing() {
     let dir = planted();
     let off = Limits {
-        enabled: false,
+        off: Rule::ALL.to_vec(),
         ..limits()
     };
     let mut scope = resolved(dir.path(), Scope::Project);

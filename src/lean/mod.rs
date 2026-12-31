@@ -17,6 +17,7 @@ pub mod daemon;
 pub mod diff;
 pub mod doctor;
 mod feasibility;
+mod first_start;
 pub mod git;
 pub mod guide;
 pub mod interview;

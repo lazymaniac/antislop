@@ -27,9 +27,7 @@ impl App {
         }
         // Both take keys before the review screen does.
         self.plan_history = None;
-        if let Some(editor) = self.config_editor.as_mut() {
-            editor.visible = false;
-        }
+        self.hide_settings();
         let screen = self.review.get_or_insert_default();
         screen.visible = true;
         screen.form.suggest.forget_all();

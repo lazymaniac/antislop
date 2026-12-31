@@ -373,7 +373,8 @@ mod tests {
                 })).unwrap();
                 let specs = crate::lean::core::plan::helpers::finalize_plan(
                     vec![contract],
-                    agents,
+                    &agents,
+                    &Default::default(),
                     &Default::default(),
                 );
                 let tasks = core
@@ -703,7 +704,7 @@ mod tests {
             PathBuf::from(core.store.conversation(&conversation).unwrap().project),
         );
         let expected = format!(
-            "`antislop activate --binary FILE --conversation {conversation} --task {} --config CONFIG --state {}`",
+            "`antislop activate --binary FILE --conversation {conversation} --task {} --state {}`",
             task.id,
             core.state.display()
         );

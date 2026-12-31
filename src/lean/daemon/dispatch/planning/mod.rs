@@ -28,7 +28,7 @@ pub(super) fn check_plan(
 pub(super) fn choose_agents(
     core: &Arc<Core>,
     conversation: &str,
-    agents: AgentSet,
+    agents: &AgentSet,
 ) -> Result<Value> {
     core.choose_agents(conversation, agents)?;
     Ok(json!({"agents": agents}))

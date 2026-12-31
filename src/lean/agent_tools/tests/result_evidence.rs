@@ -790,7 +790,7 @@ fn a_reviewer_gets_the_scenario_back_and_only_required_proof_is_checked() {
     };
     let spec: tasks::TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
     let checks = |status: &str| {
-        tasks::review_obligations(&spec, &crate::lean::risks::default_for_task(&spec))
+        tasks::obligations_for(&spec, crate::lean::risks::default_for_task(&spec))
             .into_iter()
             .map(|(id, _)| {
                 let status = if id == "C1" { status } else { "ok" };

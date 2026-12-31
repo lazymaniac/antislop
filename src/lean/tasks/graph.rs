@@ -15,7 +15,16 @@ pub fn work_kind_name(kind: WorkKind) -> &'static str {
         WorkKind::Analysis => "analysis",
         WorkKind::Delivery => "delivery",
         WorkKind::UiDesign => "ui_design",
+        WorkKind::Custom => "custom",
     }
+}
+
+/// The kind of work that an agent does, from its name in the settings.
+pub(crate) fn kind_of_agent(name: &str) -> WorkKind {
+    let mut shipped = WorkKind::ALL.into_iter();
+    shipped
+        .find(|kind| work_kind_name(*kind) == name)
+        .unwrap_or(WorkKind::Custom)
 }
 
 /// Whether task `from` depends directly or transitively on `target`.

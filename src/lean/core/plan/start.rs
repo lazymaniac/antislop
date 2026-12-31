@@ -86,15 +86,14 @@ impl Core {
     /// Refuses to start a team whose CLIs cannot be launched, naming the
     /// profiles that could, instead of failing task by task once it runs.
     fn ensure_profiles_launch(&self, plan_id: &str) -> Result<()> {
-        let kinds = self
+        let specs = self
             .store
             .plan_specs(plan_id)?
             .into_iter()
-            .map(serde_json::from_value::<TaskContract>)
-            .collect::<std::result::Result<Vec<_>, _>>()?
-            .into_iter()
-            .map(|spec| spec.kind);
-        let problems = crate::lean::doctor::launch_problems(&self.config_snapshot(), kinds);
+            .map(serde_json::from_value)
+            .collect::<std::result::Result<Vec<TaskContract>, _>>()?;
+        let agents = specs.iter().map(TaskContract::agent);
+        let problems = crate::lean::doctor::launch_problems(&self.config_snapshot(), agents);
         require(problems.is_empty(), &problems.join("; "))
     }
 

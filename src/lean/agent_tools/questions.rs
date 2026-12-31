@@ -1,5 +1,6 @@
 use super::*;
 use crate::lean::code_review::{Choices, Scope};
+use crate::lean::tasks::{OptionalAgent, SuggestedAgent};
 
 impl Core {
     pub(in crate::lean) fn require_open_agent_turn(
@@ -256,10 +257,28 @@ impl Core {
                 note,
             } => {
                 let asked = (scope, wishes.choices(scope), note.as_str());
-                self.review_tool(conversation, turn, asked, &result)
+                return self.review_tool(conversation, turn, asked, &result);
             }
-            _ => self.record_result(turn, result),
+            TurnResult::Requirements { agents, .. } => self.require_known_agents(agents)?,
+            _ => {}
         }
+        self.record_result(turn, result)
+    }
+
+    /// Refuses an agent that neither antislop nor the user has.
+    fn require_known_agents(&self, suggested: &[SuggestedAgent]) -> Result<()> {
+        let own = &self.config_snapshot().agents;
+        let mut agents = suggested.iter().map(|suggested| &suggested.agent);
+        let Some(unknown) = agents.find(|agent| !agent.is_known(own)) else {
+            return Ok(());
+        };
+        let shipped = OptionalAgent::SHIPPED.iter().map(OptionalAgent::name);
+        let names: Vec<_> = shipped.chain(own.keys().map(String::as_str)).collect();
+        Err(Error::Invalid(format!(
+            "agents: unknown agent `{}`; choose from: {}",
+            unknown.name(),
+            names.join(", ")
+        )))
     }
 
     fn require_interview_tool(

@@ -277,7 +277,7 @@ fn run_scenario(
 /// A contained change, with either form of the code quality check.
 fn either_quality_check() -> [AgentSet; 2] {
     let short = support::contained_change();
-    [short, short.with(OptionalAgent::CodeQuality)]
+    [short.clone(), short.with(OptionalAgent::CodeQuality)]
 }
 
 const REPORT: &str = "A: direct; B: index. Criteria: correctness, complexity. B adds needless state. Selected evidence: direct covers required format.\nSelected: A";
@@ -287,7 +287,7 @@ fn orchestrator_plan_is_completed_before_each_writer_runs() {
     for agents in either_quality_check() {
         let (stored, calls, events) = run(
             json!({"tasks":[writer("w")]}),
-            agents,
+            agents.clone(),
             REPORT,
             "selected",
             "",
@@ -298,7 +298,8 @@ fn orchestrator_plan_is_completed_before_each_writer_runs() {
             .collect();
         assert_eq!(tasks::with_options(specs.clone()), specs);
         let input: Vec<TaskContract> = vec![serde_json::from_value(writer("w")).unwrap()];
-        let normalize = |input| tasks::with_options(tasks::with_gates(input, agents));
+        let normalize =
+            |input| tasks::with_options(tasks::with_gates(input, &agents, &Default::default()));
         assert_eq!(normalize(input.clone()), normalize(input));
         assert!(
             specs
@@ -652,7 +653,7 @@ fn a_plan_without_the_options_agent_gives_its_writer_no_selection() {
     let (stored, calls, _) = run_scenario(
         json!({"tasks":[writer("w")]}),
         support::contained_change()
-            .without(OptionalAgent::Options)
+            .without(&OptionalAgent::Options)
             .with(OptionalAgent::SecurityPerformance),
         REPORT,
         "A",
@@ -1314,7 +1315,7 @@ fn approved_review(core: &Core, task: &Task) -> Value {
         .iter()
         .map(|risk| (risk.id.clone(), risk.text.clone()))
         .collect();
-    let coverage = tasks::review_obligations(&spec, &risks)
+    let coverage = tasks::obligations_for(&spec, &risks)
         .into_iter()
         .map(|(id, _)| (id, json!({"status": "ok", "note": "verified"})))
         .collect::<Map<String, Value>>();
@@ -1705,11 +1706,10 @@ fn incompatible_native_identity_continues_retained_same_round_context_and_gates_
             .unwrap();
 
         fixture.force_stop(core, &barrier);
-        // Change execution settings (extra arg on agy profile) to make the recorded native ID incompatible.
-        let incompatible_toml = fixture.config_toml.replace(
-            "[profiles.agent]\nprovider = \"agy\"",
-            "[profiles.agent]\nargs = [\"--extra-flag\"]\nprovider = \"agy\"",
-        );
+        // Another command for agy makes the recorded native ID incompatible.
+        let incompatible_toml = fixture
+            .config_toml
+            .replace("/agy\"]", "/agy\", \"--extra-flag\"]");
         assert_ne!(incompatible_toml, fixture.config_toml);
         let core = fixture.reopen_held(&incompatible_toml);
         assert!(core.store.paused(&fixture.conversation).unwrap());

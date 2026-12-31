@@ -46,13 +46,13 @@ def main():
         subprocess.run(['git', 'init', '-q', '--initial-branch=main'], cwd=project, check=True)
         subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                         'commit', '-q', '--allow-empty', '-m', 'fixture'], cwd=project, check=True)
-        config = r / 'antislop.toml'
-        config.write_text((source / 'examples/antislop.toml').read_text().replace(
-            'binary = "codex"', 'binary = "/usr/bin/true"').replace(
-            'binary = "agy"', 'binary = "/usr/bin/true"'))
+        config = r / 'global-config' / 'settings.toml'
+        config.parent.mkdir(mode=0o700)
+        config.write_text((source / 'tests/fixtures/one-profile.toml').read_text().replace(
+            '["codex"]', '["/usr/bin/true"]').replace('["agy"]', '["/usr/bin/true"]'))
         state = r / 'state'
         env = dict(env, ANTISLOP_STATE_ROOT=str(r / 'global-state'),
-                   ANTISLOP_CONFIG_DIR=str(r / 'global-config'))
+                   ANTISLOP_CONFIG_DIR=str(config.parent))
         protocol = json.loads(subprocess.check_output([str(b), '--version', '--json']))['protocol']
         assert json.loads(subprocess.check_output([str(a), '--version', '--json']))['protocol'] == protocol
         sock = str(state / 'core.sock')
@@ -127,7 +127,7 @@ def main():
             log('binary', dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
                                version=json.loads(subprocess.check_output([str(path), '--version', '--json']))))
         daemon_cleanup.callback(lambda: stop_daemon(command, b, state))
-        front = stack.enter_context(owned_process([str(a), 'chat', '--config', str(config), '--state', str(state)],
+        front = stack.enter_context(owned_process([str(a), 'chat', '--state', str(state)],
                                  cwd=project, env=env, stdin=subprocess.PIPE,
                                  stdout=stack.enter_context(open(r / 'frontend.stdout', 'w')), stderr=stack.enter_context(open(r / 'frontend.stderr', 'w'))))
         continuity_failure = False
@@ -159,7 +159,7 @@ def main():
             # runtime build identity, so this reaches exec rather than check_inputs.
             denied = r / 'exec-denied'
             shutil.copy2(b, denied)
-            assert command([b, 'activate', '--binary', denied, '--config', config, '--state', state, '--request-id', 'fixture-exec-failure']).returncode == 0
+            assert command([b, 'activate', '--binary', denied, '--state', state, '--request-id', 'fixture-exec-failure']).returncode == 0
             wait(lambda: rpc('runtime_activation_status')['state'] == 'waiting_for_idle')
             denied.chmod(0o600)
             failed = wait(lambda: (value if (value := rpc('runtime_activation_status'))['state'] in ['applied', 'failed', 'interrupted'] else None))
@@ -247,7 +247,7 @@ def main():
             observer = threading.Thread(target=observe_switch)
             workers.append(observer)
             observer.start()
-            assert command([b, 'activate', '--binary', a, '--config', config, '--state', state,
+            assert command([b, 'activate', '--binary', a, '--state', state,
                             '--request-id', request_id]).returncode == 0
             observer.join(60)
             assert not observer.is_alive() and release.is_set()
@@ -267,10 +267,10 @@ def main():
                 assert args.loss_phase == 'switching', 'unexpected frontend failure after successor start'
                 previous_frontend = front
                 continued_conversation = (r / 'frontend.stderr').read_text().split('conversation ')[1].splitlines()[0]
-                front = stack.enter_context(owned_process([str(a), 'chat', '--config', str(config), '--state', str(state), '--conversation', continued_conversation], cwd=project, env=env, stdin=subprocess.PIPE, stdout=stack.enter_context(open(r / 'continuation.stdout', 'w')), stderr=stack.enter_context(open(r / 'continuation.stderr', 'w'))))
+                front = stack.enter_context(owned_process([str(a), 'chat', '--state', str(state), '--conversation', continued_conversation], cwd=project, env=env, stdin=subprocess.PIPE, stdout=stack.enter_context(open(r / 'continuation.stdout', 'w')), stderr=stack.enter_context(open(r / 'continuation.stderr', 'w'))))
                 wait(lambda: 'conversation ' in (r / 'continuation.stderr').read_text())
                 assert rpc('identity')['pid'] == original['pid']
-                log('supported-continuation', dict(argv=[str(a), 'chat', '--config', str(config), '--state', str(state), '--conversation', continued_conversation], frontend_pid=front.pid, daemon_pid=original['pid'], old_frontend_exit=previous_frontend.returncode))
+                log('supported-continuation', dict(argv=[str(a), 'chat', '--state', str(state), '--conversation', continued_conversation], frontend_pid=front.pid, daemon_pid=original['pid'], old_frontend_exit=previous_frontend.returncode))
             assert front.poll() is None
             contender = command([b, '__core', project, config, state])
             assert contender.returncode == 1 and 'another antislop process owns' in contender.stderr

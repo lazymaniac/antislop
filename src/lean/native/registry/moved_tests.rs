@@ -28,12 +28,7 @@ impl Moved {
 }
 
 fn config(binary: &Path) -> Config {
-    let toml = crate::config::EXAMPLE_TOML;
-    let mut config = Config::from_toml(toml).unwrap();
-    let provider = config.providers.get_mut(&ProviderKind::Opencode).unwrap();
-    provider.binary = binary.into();
-    config.profiles.get_mut("agent").unwrap().provider = ProviderKind::Opencode;
-    config
+    Config::running(ProviderKind::Opencode, binary)
 }
 
 /// Records a finished turn in `cwd`, resuming by id or by `session_file`.

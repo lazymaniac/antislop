@@ -84,7 +84,7 @@ pub(super) fn preview(
         .pending_review_changes(conversation, &scope, &resolved)?;
     let repository = shown_in(context, conversation, &resolved.commit)?;
     let reviewed = Reviewed::new(&scope, &resolved.files).about(topic);
-    let checks = inventory(&context.core.config_snapshot(), reviewed)?;
+    let checks = inventory(&context.core.config_snapshot(), reviewed);
     let reply = view::preview(context.core, &resolved, pending, (topic, &checks));
     let shown = Preview { scope, resolved };
     context

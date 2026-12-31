@@ -398,7 +398,7 @@ mod tests {
         // The reviewer retains its original snapshot while the user picks a
         // different set of generated checks. Publication must use current rows.
         let agents = tasks::AgentSet::NONE.with(tasks::OptionalAgent::StaticChecks);
-        core.choose_agents(&conversation, agents).unwrap();
+        core.choose_agents(&conversation, &agents).unwrap();
         let review: Verdict = serde_json::from_value(json!({"approved":true})).unwrap();
         core.publish_plan(
             &conversation,

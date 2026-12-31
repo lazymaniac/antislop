@@ -153,7 +153,7 @@ fn conclude(
     fixed: &[String],
 ) -> Result<Stored> {
     let selected_risks = core.pin_review_risks(&work.task, &work.spec)?;
-    let obligations = tasks::review_obligations(&work.spec, &selected_risks);
+    let obligations = tasks::obligations_for(&work.spec, &selected_risks);
     tasks::settle(&mut verdict, &obligations);
     let review = ManualReview {
         stat: git::diff_stat(&work.project, &subject.base, &subject.snapshot)?,
@@ -250,7 +250,7 @@ fn update_review_state(work: &mut RecoveryWork, review: &ManualReview) -> Result
 
 fn feedback(review: &ManualReview, spec: &TaskContract, fixed: &[String], round: u32) -> Value {
     let (effect, effect_cut) = tasks::effect(&review.stat, fixed);
-    let obligations = tasks::review_obligations(spec, &review.selected_risks);
+    let obligations = tasks::obligations_for(spec, &review.selected_risks);
     json!({ "round": round, "effect": effect, "effect_cut": effect_cut,
         "coverage": tasks::coverage(&review.verdict, &obligations),
         "manual_snapshot": { "result": review.snapshot, "round": round } })

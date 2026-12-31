@@ -1,8 +1,10 @@
 //! Configuration types shared by routing and runtime setup.
 
+use super::OwnCheck;
 use crate::lean::code_size::Limits;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -54,9 +56,12 @@ pub enum WorkKind {
     Delivery,
     /// Designs user-interface layouts, interaction flows and visual structure for the brief.
     UiDesign,
+    /// Does what the user wrote for an agent of their own.
+    Custom,
 }
 
 impl WorkKind {
+    /// The kinds that antislop ships an agent for.
     pub const ALL: [WorkKind; 13] = [
         WorkKind::Orchestration,
         WorkKind::Options,
@@ -102,55 +107,72 @@ impl ProviderKind {
     }
 }
 
-/// Command line tokens for launching an agent CLI, specified either as a
-/// whitespace-separated string (`"omlx launch codex"`) or an explicit array
-/// (`["omlx", "launch", "codex"]`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// What starts an agent CLI: the program, then its arguments.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct CommandLine(pub Vec<String>);
 
 impl CommandLine {
-    pub(super) const EXPECTED: &'static str = "command must be a string or an array of strings";
+    /// The program and its arguments; `None` for a command of nothing.
+    pub fn split(&self) -> Option<(PathBuf, Vec<String>)> {
+        let (program, arguments) = self.0.split_first()?;
+        Some((program.into(), arguments.to_vec()))
+    }
+
+    /// Reads a command as the user types it in a shell: spaces part the words,
+    /// and quotes keep them together. `None` when a quote has no end.
+    pub fn typed(text: &str) -> Option<Self> {
+        let mut words = Vec::new();
+        let mut word: Option<String> = None;
+        let mut quote = None;
+        for letter in text.chars() {
+            match quote {
+                Some(end) if letter == end => quote = None,
+                None if matches!(letter, '\'' | '"') => {
+                    quote = Some(letter);
+                    word.get_or_insert_default();
+                }
+                None if letter.is_whitespace() => words.extend(word.take()),
+                _ => word.get_or_insert_default().push(letter),
+            }
+        }
+        words.extend(word);
+        quote.is_none().then_some(Self(words))
+    }
 }
 
-impl<'de> Deserialize<'de> for CommandLine {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Raw {
-            Text(String),
-            Args(Vec<String>),
-        }
-        let expected = |_| serde::de::Error::custom(Self::EXPECTED);
-        match Raw::deserialize(deserializer).map_err(expected)? {
-            Raw::Text(text) => Ok(Self(text.split_whitespace().map(str::to_owned).collect())),
-            Raw::Args(args) => Ok(Self(args)),
-        }
+/// As [`CommandLine::typed`] reads it.
+impl fmt::Display for CommandLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let words = self.0.iter().map(|word| {
+            let special = |letter: char| letter.is_whitespace() || matches!(letter, '\'' | '"');
+            match word.is_empty() || word.contains(special) {
+                true => format!("'{}'", word.replace('\'', r#"'"'"'"#)),
+                false => word.clone(),
+            }
+        });
+        f.write_str(&words.collect::<Vec<_>>().join(" "))
+    }
+}
+
+#[cfg(test)]
+impl From<PathBuf> for CommandLine {
+    fn from(program: PathBuf) -> Self {
+        Self(vec![program.to_str().unwrap().to_owned()])
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderConfig {
-    #[serde(default)]
-    pub binary: PathBuf,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub args: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub command: Option<CommandLine>,
+    pub command: CommandLine,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub provider: ProviderKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binary: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub args: Vec<String>,
+    /// Starts the CLI in place of the provider's command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<CommandLine>,
     pub model: Option<String>,
@@ -159,7 +181,7 @@ pub struct Profile {
     pub fallback: Vec<String>,
 }
 
-/// The exceptions for one kind of work. What it leaves out follows the default.
+/// The profiles of one agent. What it leaves out follows the default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoleRouting {
@@ -184,98 +206,61 @@ pub struct Policy {
     pub single_agent: bool,
 }
 
-/// Checks the runtime runs on every committed code result before its review.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Verification {
-    /// Shell commands, run in order from the root of the task's checkout.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub commands: Vec<String>,
-}
-
-impl Verification {
-    pub fn is_empty(&self) -> bool {
-        self.commands.is_empty()
-    }
-}
-
+/// A shell command that the runtime runs on every committed code result before
+/// its review, from the root of the task's checkout.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RiskCheck {
-    pub id: String,
-    pub problem: String,
-    pub detect: String,
-    /// What a code review judges with it; without a value the shipped entry of
-    /// the same id decides, then the work kind.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub code_review: Option<CodeReviewUse>,
+pub struct ProjectCommand {
+    pub run: String,
+    #[serde(default = "switched_on")]
+    pub enabled: bool,
 }
 
-/// What a code review, which has no task and no report, judges with a check.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CodeReviewUse {
-    Never,
-    /// Every file that is no document.
-    Code,
-    /// As `Code`, but only in the review of a change.
-    Change,
-    Documents,
-    #[default]
-    All,
+fn switched_on() -> bool {
+    true
 }
 
-impl CodeReviewUse {
-    /// The use of the checks of a work kind that do not name one. The other
-    /// kinds judge a plan, a report or how a task went.
-    pub fn of_kind(kind: WorkKind) -> Self {
-        match kind {
-            WorkKind::Architecture
-            | WorkKind::Implementation
-            | WorkKind::CodeQuality
-            | WorkKind::Testing
-            | WorkKind::SecurityPerformance
-            | WorkKind::UiDesign => Self::Code,
-            WorkKind::Writing => Self::Documents,
-            WorkKind::Options
-            | WorkKind::Planning
-            | WorkKind::Research
-            | WorkKind::Analysis
-            | WorkKind::Delivery
-            | WorkKind::Orchestration => Self::Never,
-        }
-    }
-
-    /// Whether a code review judges the risk in documents (`true`), or in the
-    /// files that are no documents (`false`).
-    pub fn concerns(self, documents: bool) -> bool {
-        match self {
-            Self::Never => false,
-            Self::Code | Self::Change => !documents,
-            Self::Documents => documents,
-            Self::All => true,
-        }
-    }
+/// An agent that the user added. It gets a task of its own once the code of a
+/// plan is written. Like every agent it has its profiles in `Config::routing`
+/// and its checks in `Config::checks`, under its name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnAgent {
+    /// What it does, in the words of the user.
+    pub task: String,
+    #[serde(default)]
+    pub changes_code: bool,
 }
 
+/// By name.
+pub type OwnAgents = BTreeMap<String, OwnAgent>;
+
+/// What holds for one project: the shipped settings with those of the user on
+/// top. [`super::Settings`] puts them together.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    pub schema_version: u32,
     pub providers: BTreeMap<ProviderKind, ProviderConfig>,
     pub profiles: BTreeMap<String, Profile>,
     pub orchestrator: OrchestratorConfig,
-    /// The kinds of work whose profiles are not the default ones.
     #[serde(default)]
-    pub routing: BTreeMap<WorkKind, RoleRouting>,
+    pub agents: OwnAgents,
+    /// The profiles of the agents that do not have the default ones. An agent is
+    /// a kind of work or one of `agents`; other names mean nobody.
+    #[serde(default)]
+    pub routing: BTreeMap<String, RoleRouting>,
     pub policy: Policy,
-    #[serde(default, skip_serializing_if = "Verification::is_empty")]
-    pub verification: Verification,
-    /// Whole-list overrides keyed by work kind. An omitted key inherits the
-    /// shipped catalog; an explicitly empty vector disables that kind.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub review_risks: BTreeMap<WorkKind, Vec<RiskCheck>>,
+    /// By number, in the order they run.
+    #[serde(default)]
+    pub commands: BTreeMap<String, ProjectCommand>,
+    /// By id, like the shipped checks.
+    #[serde(default)]
+    pub own_checks: BTreeMap<String, OwnCheck>,
+    /// The checks that are switched on or off for an agent, as in `routing`, or
+    /// for [`super::EVERY_CHANGE`]. What is not named here is as shipped.
+    #[serde(default)]
+    pub checks: BTreeMap<String, BTreeMap<String, bool>>,
     /// How large the code a task writes may get before it is sent back.
-    #[serde(default, skip_serializing_if = "Limits::is_default")]
+    #[serde(default)]
     pub code_size: Limits,
 }

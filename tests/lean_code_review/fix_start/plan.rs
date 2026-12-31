@@ -26,9 +26,9 @@ fn with_planner(cli: &Path) -> Project {
     } = project;
     drop(core);
     let text = common::fixture_config_toml(cli, None);
-    fs::write(directory.path().join("antislop.toml"), &text).unwrap();
+    fs::write(directory.path().join("settings.toml"), &text).unwrap();
     let mut planned = Config::from_toml(&text).unwrap();
-    planned.verification = config.verification;
+    planned.commands = config.commands;
     let core = Core::open(&directory.path().join("state"), planned.clone()).unwrap();
     Project {
         directory,
@@ -84,7 +84,7 @@ fn served(project: Project, request: Value) -> antislop::Result<Value> {
         Arc::strong_count(&project.core) == 1
     });
     drop(project.core);
-    let config = project.directory.path().join("antislop.toml");
+    let config = project.directory.path().join("settings.toml");
     let daemon = common::Daemon::start(&project.root, &config, &state, None);
     daemon
         .client

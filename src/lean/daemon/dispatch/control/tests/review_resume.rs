@@ -37,7 +37,7 @@ pub(super) fn continue_session(fixture: &Fixture) {
     handle(
         &fixture.core,
         &project,
-        &fixture.directory.path().join("antislop.toml"),
+        &fixture.directory.path().join("settings.toml"),
         Request::Conversation(ConversationRequest::Pause {
             conversation: fixture.conversation.clone(),
             paused: false,
@@ -744,7 +744,7 @@ fn a_recorded_requested_audit_is_published_without_another_review() {
         let (fixture, _) = recorded_audit();
         fixture
             .core
-            .choose_agents(&fixture.conversation, agents)
+            .choose_agents(&fixture.conversation, &agents)
             .unwrap();
         for _ in 0..2 {
             continue_session(&fixture);

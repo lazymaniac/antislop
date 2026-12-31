@@ -1,6 +1,7 @@
 //! A finished review has a status for every check that fits what it reviewed. The
 //! checks are collected here from their definitions, not from the inventory.
 
+use crate::common;
 use crate::judged::fixture::Agents;
 use crate::project::{run, write};
 use antislop::config::{Config, WorkKind};
@@ -9,7 +10,6 @@ use antislop::lean::code_review::{CheckStatus, Scope};
 use antislop::lean::code_size::Rule;
 use antislop::lean::store::CodeReview;
 use antislop::lean::{risks, tasks};
-use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
 const COMMANDS: [&str; 2] = ["true", "echo checked"];
@@ -35,14 +35,10 @@ const OF_EVERYTHING: [&str; 1] = ["R260"];
 
 /// The shipped risks, a custom one, a kind without any, and two commands.
 fn configure(config: &mut Config) {
-    config.review_risks.clear();
-    let custom = json!(
-        [{"id": "R900", "problem": "A planted problem.", "detect": "Read the file."}]
-    );
-    let custom = serde_json::from_value(custom).unwrap();
-    config.review_risks.insert(WorkKind::Implementation, custom);
-    config.review_risks.insert(OFF, Vec::new());
-    config.verification.commands = COMMANDS.map(String::from).into();
+    let planted = ["R900", "A planted problem.", "Read the file."];
+    common::review_only_for(config, WorkKind::Implementation, &[planted], &[]);
+    common::review_only_for(config, OFF, &[], &[]);
+    common::run_commands(config, &COMMANDS);
 }
 
 fn ids(pairs: Vec<(String, String)>) -> impl Iterator<Item = String> {
@@ -58,7 +54,7 @@ fn fits(id: &str, kind: WorkKind, change: bool) -> bool {
 /// Every fitting check id and whether the configuration switched it off.
 fn defined(config: &Config, change: bool) -> BTreeMap<String, bool> {
     let mut on: BTreeSet<String> = Rule::ALL.map(|rule| format!("size:{}", rule.name())).into();
-    let commands = config.verification.commands.iter();
+    let commands = config.commands().into_iter();
     on.extend(commands.map(|command| format!("cmd:{}", &hash(command)[..16])));
     let of_kind = |risks: fn(&Config, WorkKind) -> Vec<(String, String)>, kind| {
         let ids = ids(risks(config, kind));

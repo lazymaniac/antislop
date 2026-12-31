@@ -19,7 +19,6 @@ pub fn run(options: &Options, client: Client) -> Result<()> {
     enable_capture();
     app.enhanced_keyboard = enhanced_keyboard();
     let result = run_loop(&mut app, &mut terminal, &received, rendering);
-    app.shutdown_discovery();
     app.save_place();
     app.stop_poller.store(true, Ordering::SeqCst);
     disable_capture();
@@ -93,6 +92,7 @@ fn initialize(options: &Options, client: &Client) -> Result<(App, super::UpdateR
         client.clone(),
     ));
     app.open(conversation);
+    app.begin_first_start();
     Ok((app, received))
 }
 
@@ -204,18 +204,9 @@ fn show_rendering_error(app: &mut App) {
     let Some(raw) = app.rendering_error.clone() else {
         return;
     };
-    // The current raw reason replaces (never concatenates onto) the global
-    // notice, and the owning editor retains distinct failures in its bounded
-    // diagnostic history. A latched conflict keeps its recovery guidance.
+    // The current raw reason replaces (never concatenates onto) the notice.
     let rendered = format!("Render error: {raw}");
-    app.notice = Some(rendered.clone());
-    if let Some(editor) = app.config_editor.as_mut() {
-        editor.push_diagnostic_history(&rendered);
-        editor.status = rendered;
-        if editor.conflict {
-            editor.status = super::config::conflict_status(editor);
-        }
-    }
+    app.notice = Some(rendered);
 }
 
 fn copy_clipboard(app: &mut App) {
@@ -394,186 +385,13 @@ mod tests {
     }
 
     #[test]
-    fn rendering_failure_preserves_unsaved_config_draft() {
-        let source = crate::config::EXAMPLE_TOML;
-        let path = "/project/antislop.toml".to_owned();
+    fn failed_drawings_keep_typed_text_and_the_latest_one_is_told() {
         let mut app = App::test_app();
-        app.config_editor =
-            Some(crate::lean::tui::config::ConfigEditor::new(source, path.clone()).unwrap());
-        let editor = app.config_editor.as_mut().unwrap();
-        let index = editor
-            .fields
-            .iter()
-            .position(|field| field.path == ["policy", "local_commits"])
-            .unwrap();
-        editor.fields[index].input = InputBuffer::with_text("false");
-        editor.selected = index;
-        editor.fields[index].error = Some("stale field diagnostic".into());
-        let expected_inputs = editor.inputs();
-        let expected_baseline = editor.baseline.clone();
-        let expected_base = editor.base_source.clone();
-        let rendering = Rendering {
-            no_color: true,
-            truecolor: false,
-        };
-
-        handle_draw_result(&mut app, Err("raw terminal draw failure")).unwrap();
-        {
-            let editor = app.config_editor.as_ref().unwrap();
-            assert_eq!(editor.inputs(), expected_inputs);
-            assert_eq!(editor.baseline, expected_baseline);
-            assert_eq!(editor.base_source, expected_base);
-            assert!(editor.is_dirty());
-        }
-        assert!(app.config_editor.is_some());
-        assert!(
-            app.notice
-                .as_deref()
-                .is_some_and(|notice| notice.contains("raw terminal draw failure"))
-        );
-
-        // A later real TestBackend draw recovers and exposes the raw reason,
-        // without replacing the editor or its fields.
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
-        draw_frame(&mut app, &mut terminal, &rendering).unwrap();
-        assert!(
-            app.config_editor
-                .as_ref()
-                .unwrap()
-                .status
-                .contains("raw terminal draw failure")
-        );
-        let text: String = terminal_text(&terminal);
-        assert!(
-            text.contains("raw terminal draw failure"),
-            "the recovered rendering error must be visible, not hidden by a field diagnostic: {text}"
-        );
-
-        // The same dirty draft can still be emitted and accepted by the normal
-        // save reply path after rendering has recovered.
-        let saved = app.config_editor.as_mut().unwrap().source().unwrap();
-        let project = app.client.state_dir().to_string_lossy().into_owned();
-        app.apply_update(Update::Config {
-            project,
-            save: true,
-            reply: Ok(serde_json::json!({
-                "toml": saved,
-                "path": path,
-                "status": "applied",
-                "warnings": []
-            })),
-        });
-        let editor = app.config_editor.as_ref().unwrap();
-        assert_eq!(editor.inputs(), expected_inputs);
-        assert_eq!(editor.status, "Saved and applied live.");
-    }
-
-    #[test]
-    fn pending_save_is_verified_against_the_stored_toml_without_reemitting() {
-        let source = crate::config::EXAMPLE_TOML;
-        let path = "/project/antislop.toml".to_owned();
-        let mut app = App::test_app();
-        app.config_editor =
-            Some(crate::lean::tui::config::ConfigEditor::new(source, path.clone()).unwrap());
-        let editor = app.config_editor.as_mut().unwrap();
-        let index = editor
-            .fields
-            .iter()
-            .position(|field| field.path == ["policy", "local_commits"])
-            .unwrap();
-        editor.fields[index].input = InputBuffer::with_text("false");
-        let submitted = editor.source().unwrap();
-        assert!(submitted.contains("local_commits = false"));
-        let editor = app.config_editor.as_mut().unwrap();
-        editor.pending_source = Some(submitted.clone());
-        editor.pending = true;
-        let expected_inputs = editor.inputs();
-        let expected_baseline = editor.baseline.clone();
-        let project = app.client.state_dir().to_string_lossy().into_owned();
-
-        // A mismatched echo is rejected without re-emitting the draft:
-        // inputs, baseline and field diagnostics are untouched.
-        let other = submitted.replace("local_commits = false", "local_commits = true");
-        app.apply_update(Update::Config {
-            project: project.clone(),
-            save: true,
-            reply: Ok(serde_json::json!({
-                "toml": other,
-                "path": path.clone(),
-                "status": "applied",
-                "warnings": []
-            })),
-        });
-        let editor = app.config_editor.as_ref().unwrap();
-        assert!(editor.status.contains("mismatch"), "{}", editor.status);
-        assert_eq!(editor.inputs(), expected_inputs);
-        assert_eq!(editor.baseline, expected_baseline);
-        assert!(editor.pending_source.is_none(), "stored payload consumed");
-
-        // The exact stored payload verifies and applies.
-        app.config_editor.as_mut().unwrap().pending_source = Some(submitted);
-        app.apply_update(Update::Config {
-            project,
-            save: true,
-            reply: Ok(serde_json::json!({
-                "toml": app.config_editor.as_ref().unwrap().pending_source.clone().unwrap(),
-                "path": path,
-                "status": "applied",
-                "warnings": []
-            })),
-        });
-        let editor = app.config_editor.as_ref().unwrap();
-        assert_eq!(editor.status, "Saved and applied live.");
-        assert!(!editor.is_dirty());
-    }
-
-    #[test]
-    fn distinct_render_failures_keep_a_bounded_history_and_the_latest_reason() {
-        let source = crate::config::EXAMPLE_TOML;
-        let mut app = App::test_app();
-        app.config_editor = Some(
-            crate::lean::tui::config::ConfigEditor::new(source, "antislop.toml".into()).unwrap(),
-        );
-        let editor = app.config_editor.as_mut().unwrap();
-        let index = editor
-            .fields
-            .iter()
-            .position(|field| field.path == ["policy", "local_commits"])
-            .unwrap();
-        editor.fields[index].input = InputBuffer::with_text("false");
-        let expected_inputs = editor.inputs();
-
-        for number in 0..8 {
+        app.settings = Some(crate::lean::tui::settings::SettingsScreen::typing("fast"));
+        for number in 0..3 {
             handle_draw_result(&mut app, Err(format!("raw failure {number}"))).unwrap();
         }
-        let editor = app.config_editor.as_ref().unwrap();
-        assert_eq!(editor.inputs(), expected_inputs, "draft preserved");
-        assert!(editor.is_dirty());
-        assert!(
-            editor.diagnostic_history.len() <= crate::lean::tui::config::DIAGNOSTIC_HISTORY_LIMIT,
-            "history must stay bounded: {:?}",
-            editor.diagnostic_history
-        );
-        assert!(
-            editor.status.contains("raw failure 7"),
-            "current raw reason: {}",
-            editor.status
-        );
-        assert!(
-            !editor.status.contains("raw failure 0"),
-            "oldest distinct failures are dropped: {}",
-            editor.status
-        );
-        assert!(
-            app.notice
-                .as_deref()
-                .is_some_and(|notice| notice.contains("raw failure 7")),
-            "notice carries only the latest reason: {:?}",
-            app.notice
-        );
-        // Recovery after later draws clears the transient error but keeps
-        // the retained draft and its bounded history.
+        assert_eq!(app.notice.as_deref(), Some("Render error: raw failure 2"));
         let rendering = Rendering {
             no_color: true,
             truecolor: false,
@@ -582,10 +400,8 @@ mod tests {
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
         draw_frame(&mut app, &mut terminal, &rendering).unwrap();
         assert!(app.rendering_error.is_none());
-        assert_eq!(
-            app.config_editor.as_ref().unwrap().inputs(),
-            expected_inputs
-        );
+        let text = terminal_text(&terminal);
+        assert!(text.contains("fast"), "{text}");
     }
 
     #[test]

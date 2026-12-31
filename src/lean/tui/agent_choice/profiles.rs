@@ -1,97 +1,66 @@
-//! The profiles that do the work, as the configuration says and as the user
-//! changes them in the popup.
+//! The profiles that do the work, as the settings say and as the user changes
+//! them in the popup.
 
-use super::super::config::{ConfigEditor, with_routing};
-use crate::config::{Config, RoleKind, RoleRouting, WorkKind};
-use serde_json::Value;
-
-/// The work of an agent, whose profile the user can change.
-pub(super) type Seat = (WorkKind, RoleKind);
+use super::rows::{Seat, profile_of, setting};
+use crate::config::{Change, Config, OwnAgents, Settings};
+use crate::lean::doctor;
+use std::collections::BTreeMap;
 
 #[derive(Debug)]
 pub(super) struct Profiles {
-    source: String,
-    /// The file that `source` is the text of.
-    pub(super) path: String,
-    saved: Config,
-    wanted: Config,
-}
-
-/// The new text of the configuration, and the revision it replaces.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::lean::tui) struct ProfileEdit {
-    pub toml: String,
-    pub revision: String,
+    config: Config,
+    /// The names of the profiles to choose from.
+    offered: Vec<String>,
+    changed: BTreeMap<Seat, String>,
 }
 
 impl Profiles {
-    pub(super) fn read(reply: Value) -> Result<Self, String> {
-        let editor = ConfigEditor::from_reply(reply)?;
-        let saved = Config::from_toml(&editor.base_source).map_err(|error| error.to_string())?;
+    pub(super) fn read(settings: &Settings) -> Result<Self, String> {
+        let config = settings.config().map_err(|error| error.to_string())?;
         Ok(Self {
-            source: editor.base_source,
-            path: editor.path,
-            wanted: saved.clone(),
-            saved,
+            offered: doctor::usable_profiles(&config),
+            config,
+            changed: BTreeMap::new(),
         })
     }
 
-    pub(super) fn of(&self, seat: Seat) -> &str {
-        in_effect(&self.wanted, seat)
+    /// The agents that the user added.
+    pub(super) fn own_agents(&self) -> &OwnAgents {
+        &self.config.agents
     }
 
-    pub(super) fn is_changed(&self, seat: Seat) -> bool {
-        self.of(seat) != in_effect(&self.saved, seat)
+    pub(super) fn of(&self, seat: &Seat) -> &str {
+        let changed = self.changed.get(seat);
+        changed.map_or_else(|| profile_of(&self.config, seat), String::as_str)
+    }
+
+    pub(super) fn is_changed(&self, seat: &Seat) -> bool {
+        self.changed.contains_key(seat)
     }
 
     /// Gives the seat the profile that follows in the order of names. Returns
     /// whether there is another one.
     pub(super) fn next(&mut self, seat: Seat) -> bool {
-        let names: Vec<_> = self.wanted.profiles.keys().cloned().collect();
-        let at = names.iter().position(|name| name == self.of(seat));
-        let next = &names[at.map_or(0, |at| at + 1) % names.len()];
-        self.name(seat, None);
-        // A name that the file has beside the same default stays there.
-        let own = named(&self.saved, seat) == Some(next);
-        if own || self.of(seat) != next {
-            self.name(seat, Some(next.clone()));
-        }
-        names.len() > 1
-    }
-
-    fn name(&mut self, (kind, role): Seat, profile: Option<String>) {
-        let mut route = self.wanted.routing.remove(&kind).unwrap_or_default();
-        if role == RoleKind::Reviewer {
-            route.reviewer = profile;
+        let next = following(&self.offered, self.of(&seat));
+        if next == profile_of(&self.config, &seat) {
+            self.changed.remove(&seat);
         } else {
-            route.executor = profile;
+            self.changed.insert(seat, next);
         }
-        if route != RoleRouting::default() {
-            self.wanted.routing.insert(kind, route);
-        }
+        self.offered.len() > 1
     }
 
-    /// What to save, if the user changed a profile.
-    pub(super) fn edit(&self) -> Result<Option<ProfileEdit>, String> {
-        let toml = with_routing(&self.source, &self.saved.routing, &self.wanted.routing)?;
-        let revision = crate::hash(&self.source);
-        Ok((toml != self.source).then_some(ProfileEdit { toml, revision }))
+    /// What to save.
+    pub(super) fn changes(&self) -> Vec<Change> {
+        let changed = self.changed.iter();
+        let changes = changed.map(|(seat, name)| Change::set(&setting(seat), name.as_str()));
+        changes.collect()
     }
 }
 
-fn in_effect(config: &Config, (kind, role): Seat) -> &str {
-    if role == RoleKind::Reviewer {
-        config.reviewer_profile(kind)
-    } else {
-        config.executor_profile(kind)
-    }
-}
-
-fn named(config: &Config, (kind, role): Seat) -> Option<&String> {
-    let route = config.routing.get(&kind)?;
-    if role == RoleKind::Reviewer {
-        route.reviewer.as_ref()
-    } else {
-        route.executor.as_ref()
-    }
+/// The name after `current`, and after the last one the first.
+pub(in crate::lean::tui) fn following(names: &[String], current: &str) -> String {
+    let at = names.iter().position(|name| name == current);
+    let next = names.get(at.map_or(0, |at| at + 1)).or(names.first());
+    next.map_or(current, String::as_str).to_owned()
 }

@@ -68,6 +68,7 @@ pub(super) fn extract_task_meta(task: &Value) -> TaskMeta {
         result_inputs: serde_json::from_value(task["result_inputs"].clone()).unwrap_or_default(),
         quality_gate: task["quality_gate"].as_bool().unwrap_or(false),
         options_for: task["options_for"].as_str().map(clean_line),
+        own_agent: task["own_agent"].as_str().map(clean_line),
         open_decisions: serde_json::from_value(task["open_decisions"].clone()).unwrap_or_default(),
         planning_inputs: serde_json::from_value(task["planning_inputs"].clone())
             .unwrap_or_default(),
@@ -109,7 +110,7 @@ fn proposed_task(task: &Value, peers: &Value) -> TaskRow {
         }),
         reviewer_summary: task["reviewer"]["summary"].as_str().map(clean_line),
         section: optional("section"),
-        kind: line("kind"),
+        kind: optional("own_agent").unwrap_or_else(|| line("kind")),
         goal: clean(task["goal"].as_str().unwrap_or_default()),
         depends_on: strings(&task["depends_on"]),
         parallel_with: strings(peers),

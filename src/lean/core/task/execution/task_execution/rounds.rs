@@ -225,7 +225,7 @@ impl Execution<'_> {
     /// Runs the project checks on the round's commit; stops the task when they
     /// were cancelled.
     fn verify_commit(&mut self) -> Result<Verification> {
-        let commands = self.core.config_snapshot().verification.commands.clone();
+        let commands = self.core.config_snapshot().commands();
         let (Some(worktree), Some(base), Some(result)) =
             (&self.worktree, &self.task.base, &self.task.result)
         else {
@@ -486,7 +486,7 @@ impl Execution<'_> {
         started: SystemTime,
         selected_risks: &[(String, String)],
     ) -> Result<bool> {
-        let obligations = tasks::review_obligations(&self.spec, selected_risks);
+        let obligations = tasks::obligations_for(&self.spec, selected_risks);
         let incomplete = !tasks::settle(&mut verdict, &obligations).is_empty();
         self.save_round_verdict(&verdict, finished.summary, &obligations)?;
         self.sweep_runtime(&finished.report, &verdict, started);

@@ -98,7 +98,7 @@ impl App {
         };
     }
 
-    pub(super) fn press_hint(
+    pub(in crate::lean::tui) fn press_hint(
         &mut self,
         code: KeyCode,
         modifiers: KeyModifiers,
@@ -675,9 +675,9 @@ impl App {
             InputOwner::Picker => self.picker_mouse(mouse),
             InputOwner::AgentChoice => self.agent_choice_mouse(mouse),
             InputOwner::Review => self.review_mouse(mouse, highlight_only),
+            InputOwner::Config => self.settings_mouse(mouse, highlight_only),
             InputOwner::Confirm
             | InputOwner::History
-            | InputOwner::Config
             | InputOwner::Flow
             | InputOwner::Consent
             | InputOwner::Editor => {}

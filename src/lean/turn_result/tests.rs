@@ -125,8 +125,8 @@ mod tests {
         .unwrap();
         assert!(validate_default_review(&result, &task()).is_err());
         // With an explicit pinned selection, a complete verdict over
-        // exactly goal + criteria + the pinned ids + hygiene validates, while a
-        // verdict over the shipped defaults (or with an extra/unknown
+        // exactly goal + criteria + the pinned ids validates, while a verdict
+        // over the shipped defaults (or with an extra/unknown
         // check, a missing note, or an issue without a blocking
         // finding) is rejected.
         let pinned = vec![
@@ -137,17 +137,7 @@ mod tests {
             "goal": {"status": "ok", "note": "goal checked"},
             "C1": {"status": "ok", "note": "criteria checked"},
             "R9001": {"status": "ok", "note": "custom checked"},
-            "R086": {"status": "ok", "note": "edited checked"},
-            "H001": {"status": "ok", "note": "imports checked"},
-            "H003": {"status": "ok", "note": "cleanup checked"},
-            "H004": {"status": "ok", "note": "clarity checked"},
-            "H005": {"status": "ok", "note": "sizes checked"},
-            "H006": {"status": "ok", "note": "quality checked"},
-            "H007": {"status": "ok", "note": "quality checked"},
-            "H008": {"status": "ok", "note": "quality checked"},
-            "H009": {"status": "ok", "note": "quality checked"},
-            "H010": {"status": "ok", "note": "quality checked"},
-            "H011": {"status": "ok", "note": "quality checked"}
+            "R086": {"status": "ok", "note": "edited checked"}
         }});
         let result: TurnResult = serde_json::from_value(json!({
             "type": "review", "report": "Reviewed", "verdict": verdict
@@ -171,17 +161,7 @@ mod tests {
             "goal": {"status": "ok", "note": "goal checked"},
             "C1": {"status": "ok", "note": "criteria checked"},
             "R9001": {"status": "ok"},
-            "R086": {"status": "ok", "note": "edited checked"},
-            "H001": {"status": "ok", "note": "imports checked"},
-            "H003": {"status": "ok", "note": "cleanup checked"},
-            "H004": {"status": "ok", "note": "clarity checked"},
-            "H005": {"status": "ok", "note": "sizes checked"},
-            "H006": {"status": "ok", "note": "quality checked"},
-            "H007": {"status": "ok", "note": "quality checked"},
-            "H008": {"status": "ok", "note": "quality checked"},
-            "H009": {"status": "ok", "note": "quality checked"},
-            "H010": {"status": "ok", "note": "quality checked"},
-            "H011": {"status": "ok", "note": "quality checked"}
+            "R086": {"status": "ok", "note": "edited checked"}
         }});
         let result: TurnResult = serde_json::from_value(json!({
             "type": "review", "report": "Reviewed", "verdict": verdict
@@ -201,22 +181,12 @@ mod tests {
         assert!(result
             .validate_task_with_selection(&task(), true, &pinned)
             .is_err());
-        // An explicit empty pin requires only goal, authored criteria and hygiene.
+        // An explicit empty pin requires only the goal and the authored criteria.
         let result: TurnResult = serde_json::from_value(json!({
             "type": "review", "report": "Reviewed",
             "verdict": {"approved": true, "findings": [], "coverage": {
                 "goal": {"status": "ok", "note": "goal checked"},
-                "C1": {"status": "ok", "note": "criteria checked"},
-                "H001": {"status": "ok", "note": "imports checked"},
-                "H003": {"status": "ok", "note": "cleanup checked"},
-                "H004": {"status": "ok", "note": "clarity checked"},
-                "H005": {"status": "ok", "note": "sizes checked"},
-                "H006": {"status": "ok", "note": "quality checked"},
-                "H007": {"status": "ok", "note": "quality checked"},
-                "H008": {"status": "ok", "note": "quality checked"},
-                "H009": {"status": "ok", "note": "quality checked"},
-                "H010": {"status": "ok", "note": "quality checked"},
-                "H011": {"status": "ok", "note": "quality checked"}
+                "C1": {"status": "ok", "note": "criteria checked"}
             }}
         }))
         .unwrap();
@@ -338,7 +308,7 @@ mod tests {
         let mut spec = task();
         spec.kind = crate::config::WorkKind::Options;
         spec.change_kind = crate::lean::tasks::ChangeKind::None;
-        let checks: serde_json::Map<String, serde_json::Value> = crate::lean::tasks::review_obligations(&spec, &crate::lean::risks::default_for_task(&spec))
+        let checks: serde_json::Map<String, serde_json::Value> = crate::lean::tasks::obligations_for(&spec, crate::lean::risks::default_for_task(&spec))
             .into_iter().map(|(id, _)| (id, json!({"status":"ok","note":"Selection satisfies this obligation"}))).collect();
         let mut args = json!({"report":"Chosen approach is feasible; a regression test can confirm its premise.","checks":checks,"findings":[{"check":"goal","severity":"low","issue":"Optional test recommendation","where":"rationale"}]});
         let accepted = task_tool_result("review", &args).unwrap();
@@ -354,9 +324,8 @@ mod tests {
         assert!(matches!(failure, TurnResult::Review { verdict, .. } if !verdict.approved));
     }
 
-    fn scoped_checks(spec: &TaskContract, role: &str) -> serde_json::Map<String, serde_json::Value> {
-        crate::lean::tasks::task_review_obligations(spec, role, &crate::lean::risks::default_for_task(spec))
-            .unwrap()
+    fn scoped_checks(spec: &TaskContract) -> serde_json::Map<String, serde_json::Value> {
+        crate::lean::tasks::obligations_for(spec, crate::lean::risks::default_for_task(spec))
             .into_iter()
             .map(|(id, _)| (id.clone(), json!({"status": "ok", "note": format!("inspected {id}")})))
             .collect()
@@ -365,14 +334,14 @@ mod tests {
     #[test]
     fn reviewer_admission_uses_ordinary_rules_for_h_issues() {
         let spec = task();
-        let obligations = crate::lean::tasks::task_review_obligations(&spec, "reviewer:local", &crate::lean::risks::default_for_task(&spec)).unwrap();
-        let clean = task_tool_result("review", &json!({"report": "Reviewed", "checks": scoped_checks(&spec, "reviewer:local"), "findings": []})).unwrap();
+        let obligations = crate::lean::tasks::obligations_for(&spec, crate::lean::risks::default_for_task(&spec));
+        let clean = task_tool_result("review", &json!({"report": "Reviewed", "checks": scoped_checks(&spec), "findings": []})).unwrap();
         clean.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).unwrap();
         assert!(matches!(clean, TurnResult::Review { ref verdict, .. } if verdict.approved));
         // A non-reviewer role keeps the authored list and rejects H keys.
         assert!(clean.validate_task(&spec, false).is_err());
 
-        let mut missing = scoped_checks(&spec, "reviewer:local");
+        let mut missing = scoped_checks(&spec);
         missing.remove("H003");
         let incomplete = task_tool_result("review", &json!({"report": "Reviewed", "checks": missing, "findings": []})).unwrap();
         assert!(incomplete.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).is_err());
@@ -385,7 +354,7 @@ mod tests {
         ];
         assert_eq!(AFTER[1], "   ");
         assert!(AFTER[2].ends_with(' '));
-        let mut violating = scoped_checks(&spec, "reviewer:local");
+        let mut violating = scoped_checks(&spec);
         violating["H005"] = json!({"status": "issue", "note": "src/lib.rs:2 is a space-only blank line and src/lib.rs:3 ends with a trailing space"});
         // Note-only: admitted by ordinary coverage/consistency, but not approved;
         // ordinary settlement supplies the blocking check finding.
@@ -404,12 +373,12 @@ mod tests {
         crate::lean::tasks::settle(&mut verdict, &obligations);
         assert!(!verdict.approved && verdict.findings.len() == 1 && verdict.findings[0]["severity"] == "high");
         // Generic consistency still rejects an issue whose only finding is low.
-        let mut low = scoped_checks(&spec, "reviewer:local");
+        let mut low = scoped_checks(&spec);
         low["H005"] = json!({"status": "issue", "note": "src/lib.rs:2 is a space-only blank line"});
         let low_only = task_tool_result("review", &json!({"report": "Reviewed", "checks": low, "findings": [{"check": "H005", "severity": "low", "issue": "tidy whitespace", "where": "src/lib.rs:2"}]} )).unwrap();
         assert!(low_only.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).unwrap_err().to_string().contains("all low"));
         // Blocked cannot approve, either by derivation or by settlement.
-        let mut blocked = scoped_checks(&spec, "reviewer:local");
+        let mut blocked = scoped_checks(&spec);
         blocked["H001"] = json!({"status": "blocked", "note": "could not inspect src/lib.rs"});
         let result = task_tool_result("review", &json!({"report": "Reviewed", "checks": blocked, "findings": []})).unwrap();
         result.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).unwrap();
@@ -418,7 +387,7 @@ mod tests {
         crate::lean::tasks::settle(&mut verdict, &obligations);
         assert!(!verdict.approved && verdict.findings.iter().any(|finding| finding["check"] == "H001"));
         // An empty note is rejected when the review is built.
-        let mut empty = scoped_checks(&spec, "reviewer:local");
+        let mut empty = scoped_checks(&spec);
         empty["H005"] = json!({"status": "ok", "note": " "});
         assert!(task_tool_result("review", &json!({"report": "Reviewed", "checks": empty, "findings": []})).is_err());
     }
@@ -426,7 +395,7 @@ mod tests {
     #[test]
     fn reviewer_admission_admits_a_reasoned_h_na() {
         let spec = task();
-        let mut checks = scoped_checks(&spec, "reviewer:local");
+        let mut checks = scoped_checks(&spec);
         checks["H005"] = json!({"status": "n/a", "note": "only assets/logo.bin changed: Binary files a/assets/logo.bin and b/assets/logo.bin differ; no added or changed text lines"});
         let na = task_tool_result("review", &json!({"report": "Reviewed", "checks": checks, "findings": []})).unwrap();
         na.validate_task_with_selection(&spec, true, &crate::lean::risks::default_for_task(&spec)).unwrap();

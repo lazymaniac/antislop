@@ -272,17 +272,8 @@ impl App {
         if self.client.state_dir() == conn.client.state_dir() {
             return;
         }
-        self.config_opening = false;
-        if let Some(mut editor) = self.config_editor.take() {
-            editor.visible = false;
-            self.config_drafts.insert(
-                self.client.state_dir().to_string_lossy().into_owned(),
-                editor,
-            );
-        }
-        self.config_editor = self
-            .config_drafts
-            .remove(conn.client.state_dir().to_string_lossy().as_ref());
+        self.settings = None;
+        self.model_run = None;
     }
 
     fn open_project_items(&self) -> Vec<palette::ProjectItem> {

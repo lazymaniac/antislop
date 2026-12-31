@@ -10,7 +10,7 @@
 use super::daemon::{Client, Request};
 use super::paths::ProjectState;
 use crate::Result;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 mod activation;
 mod bootstrap;
@@ -20,42 +20,12 @@ mod presentation;
 mod setup;
 pub use activation::activate;
 pub use presentation::{describe, review_lines, summary_card};
+pub(in crate::lean) use setup::set_up_agy;
 pub use setup::setup;
-
-/// Select the configuration without creating files or directories.
-/// An explicit path or an existing project file never falls back on error.
-pub fn resolve_config(project: &Path, explicit: Option<&Path>) -> Result<PathBuf> {
-    if let Some(path) = explicit {
-        return checked_config(&project.join(path));
-    }
-    let local = project.join("antislop.toml");
-    match std::fs::symlink_metadata(&local) {
-        Ok(_) => return checked_config(&local),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-    }
-    let global = super::paths::config_dir()?.join("antislop.toml");
-    match std::fs::symlink_metadata(&global) {
-        Ok(_) => checked_config(&global),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Err(crate::Error::Invalid(format!(
-                "no configuration at {} or {} (use --config FILE to select another file)",
-                local.display(),
-                global.display()
-            )))
-        }
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn checked_config(path: &Path) -> Result<PathBuf> {
-    path.canonicalize().map_err(|error| {
-        crate::Error::Invalid(format!("configuration {}: {error}", path.display()))
-    })
-}
 
 pub struct Options {
     pub project: PathBuf,
+    /// The file with the settings for every project; it may not be there yet.
     pub config: PathBuf,
     /// The directory given with `--state`; none selects the project's own.
     pub state: Option<PathBuf>,
@@ -69,7 +39,7 @@ impl Options {
         let project = std::env::current_dir()?.canonicalize()?;
         let parsed = ParsedArgs::parse(args)?;
         let state = parsed.state.map(|state| project.join(state));
-        let config = resolve_config(&project, parsed.config.as_deref())?;
+        let config = super::paths::shared_settings()?;
         Ok(Self {
             project,
             config,
@@ -135,7 +105,6 @@ impl Options {
 
 #[derive(Default)]
 struct ParsedArgs {
-    config: Option<PathBuf>,
     state: Option<PathBuf>,
     conversation: Option<String>,
     new: bool,
@@ -154,7 +123,6 @@ impl ParsedArgs {
 
     fn apply(&mut self, arg: &str, args: &mut std::slice::Iter<'_, String>) -> Result<()> {
         match arg {
-            "--config" => self.config = Some(PathBuf::from(option_value(arg, args)?)),
             "--state" => self.state = Some(PathBuf::from(option_value(arg, args)?)),
             "--conversation" => self.conversation = Some(option_value(arg, args)?),
             "--new" => self.new = true,
@@ -173,8 +141,8 @@ fn option_value(flag: &str, args: &mut std::slice::Iter<'_, String>) -> Result<S
         .ok_or_else(|| crate::Error::Invalid(format!("{flag} requires a value")))
 }
 
-/// `antislop doctor`: whether the configuration loads and every profile's
-/// CLI can be launched.
+/// `antislop doctor`: whether the settings load and the CLI of every profile in
+/// use can be launched.
 pub fn doctor(args: &[String]) -> Result<()> {
     let options = Options::parse(args)?;
     let state = match options.state {
@@ -187,26 +155,11 @@ pub fn doctor(args: &[String]) -> Result<()> {
         state.as_deref(),
         &mut std::io::stdout(),
     )?;
-    crate::require(healthy, "some profiles cannot be launched")
-}
-
-/// `antislop init [--force]`: a first `antislop.toml` for this project.
-pub fn init(args: &[String]) -> Result<()> {
-    let force = match args {
-        [] => false,
-        [flag] if flag == "--force" => true,
-        _ => {
-            return Err(crate::Error::Invalid(
-                "usage: antislop init [--force]".into(),
-            ));
-        }
-    };
-    super::doctor::init(&std::env::current_dir()?, force, &mut std::io::stdout())?;
-    Ok(())
+    crate::require(healthy, "some profiles in use cannot be launched")
 }
 
 /// `antislop stop`: stops the existing daemon without starting one or loading
-/// the configuration.
+/// the settings.
 pub fn stop(args: &[String]) -> Result<()> {
     let mut state = None;
     let mut force = false;

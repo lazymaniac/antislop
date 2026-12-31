@@ -154,7 +154,11 @@ mod tests {
             "kind":"implementation", "change_kind":"code",
             "acceptance_criteria":[{"id":"C1","text":"Session actions preserve completed work"}]
         })).unwrap();
-        let tasks = with_options(with_gates(vec![writer.clone()], AgentSet::default()));
+        let tasks = with_options(with_gates(
+            vec![writer.clone()],
+            &AgentSet::default(),
+            &Default::default(),
+        ));
         for task in &tasks {
             let row = TaskRow {
                 id: task.id.clone(),

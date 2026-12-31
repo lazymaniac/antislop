@@ -5,12 +5,13 @@ pub mod fixture;
 
 use crate::common;
 use crate::project::control_file;
-use antislop::config::{Config, ProviderKind};
+use antislop::config::{CommandLine, Config, ProviderKind};
 use antislop::lean::code_review::{CheckStatus, FindingState, Origin, Severity};
 use antislop::lean::store::{CodeReview, FindingDetail, PartKind, PartState, ReviewState};
 use fixture::{Agents, big, judged_parts, ran, result, status};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::path::Path;
 
 const FAILS: &str = "the fixture fails this";
 const LIMIT: &str = "■ You've hit your usage limit. Try again at 4:00 PM.\n›";
@@ -105,14 +106,14 @@ fn a_defect_that_several_agents_report_is_one_finding() {
 /// Gives every profile a CLI that only shows a provider limit, and the working
 /// one as its fallback.
 fn behind_a_limit(config: &mut Config) {
-    let working = config.providers[&ProviderKind::Codex].binary.clone();
-    let limited = working.with_file_name("codex-limited");
+    let working = config.providers[&ProviderKind::Codex].command.clone();
+    let limited = Path::new(&working.0[0]).with_file_name("codex-limited");
     common::install_probe_cli(&limited, include_str!("judged/checker.py"));
     fs::write(control_file(&limited, ".after_prompt"), LIMIT).unwrap();
     let mut backup = config.profiles.values().next().unwrap().clone();
-    backup.binary = Some(working);
+    backup.command = Some(working);
     for profile in config.profiles.values_mut() {
-        profile.binary = Some(limited.clone());
+        profile.command = Some(CommandLine(vec![limited.to_str().unwrap().into()]));
         profile.fallback = vec!["backup".into()];
     }
     config.profiles.insert("backup".into(), backup);

@@ -5,6 +5,7 @@ use super::{Check, Source, manifests::ecosystem_of};
 use crate::config::review_risks::{code_review_use, effective, render_check, shipped};
 use crate::config::{CodeReviewUse, Config, RiskCheck, WorkKind};
 use crate::lean::prompts;
+use crate::lean::tasks::work_kind_name;
 use std::collections::HashSet;
 
 /// The check that follows the code of the whole scope across its files.
@@ -138,13 +139,8 @@ pub(super) fn security_checks(config: &Config) -> Vec<Check> {
 }
 
 /// The checks of a review for quality and security in one, each question once.
-/// A risk that the project worded anew stays beside the weaknesses.
 pub(super) fn with_security(mut checks: Vec<Check>, config: &Config) -> Vec<Check> {
-    let shipped = shipped().get(&KIND).into_iter().flatten().map(render_check);
-    let repeated: HashSet<(String, String)> = shipped
-        .filter(|(id, _)| ASKED_ANYWAY.contains(&id.as_str()))
-        .collect();
-    checks.retain(|check| !repeated.contains(&(check.id.clone(), check.text.clone())));
+    checks.retain(|check| !ASKED_ANYWAY.contains(&check.id.as_str()));
     let combined = |check: &&mut Check| check.source == Source::Gate(KIND);
     for gate in checks.iter_mut().filter(combined) {
         gate.id = PERFORMANCE_GATE.into();
@@ -177,13 +173,13 @@ fn check(&(id, problem, detect): &Asked, source: Source) -> Check {
     Check::new(id, source, text)
 }
 
-/// The risks of this kind that the project wrote or worded anew. The shipped
-/// ones ask about speed as well, and what they ask about security is among the
+/// The risks that the user gave to this kind of work. The shipped ones of its
+/// own ask about speed as well, and what they ask about security is among the
 /// weaknesses.
 fn own_checks(config: &Config) -> Vec<Check> {
     let known = shipped().get(&KIND).map_or(&[][..], Vec::as_slice);
-    let risks = effective(config, KIND).into_iter();
-    let own = risks.filter(|risk| !known.contains(risk));
+    let risks = effective(config, work_kind_name(KIND)).into_iter();
+    let own = risks.filter(|risk| known.iter().all(|known| known.id != risk.id));
     own.map(|risk| {
         let (id, text) = render_check(&risk);
         Check {

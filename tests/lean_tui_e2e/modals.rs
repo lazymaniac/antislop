@@ -68,7 +68,7 @@ const QUIT: &[u8] = b"\x03";
 const DRAFT: &str = "dock draft marker";
 const HELP_MARKER: &str = "help ·";
 const PALETTE_MARKER: &str = "Actions";
-const CONFIG_MARKER: &str = "Configuration (project)";
+const CONFIG_MARKER: &str = "1 Programs";
 const EDITOR_MARKER: &str = "Enter send · Alt+Enter newline · Esc cancel";
 const FLOW_MARKER: &str = "Flow Editor";
 const FILTER_MARKER: &str = "Graph filters";
@@ -89,10 +89,6 @@ fn settle(tui: &mut Foreground) {
 /// next character byte.
 fn escape(tui: &mut Foreground) {
     tui.key(ESC);
-    settle(tui);
-}
-
-fn settle_config_reload(tui: &mut Foreground) {
     settle(tui);
 }
 
@@ -405,8 +401,8 @@ fn help_ownership() {
     quit(tui, &mut fixture);
 }
 
-/// Command letters are plain text in a config field and a palette query. Each
-/// layer unwinds with one Escape, and the hidden editor keeps its dirty draft.
+/// Command letters are plain text in a question of the settings and a palette
+/// query. Each layer unwinds with one Escape.
 fn stacked_unwind() {
     let mut fixture = plan_fixture();
     let mut tui = fixture.foreground(100, 30, Keyboard::Enhanced);
@@ -416,24 +412,18 @@ fn stacked_unwind() {
     }
     tui.wait_text("i type");
 
+    // The palette and Help keys are typed into the text, opening nothing.
     tui.key(b"C");
     tui.wait_text(CONFIG_MARKER);
-    // A text key edits the selected field, which makes the editor dirty.
-    tui.key(b"X");
-    settle(&mut tui);
-    // The fixture's base config is `examples/antislop.toml`, whose first
-    // editable field is `[orchestrator].profile = "agent"`.
-    assert!(
-        tui.display.text().contains("agentX"),
-        "the config field did not take the edit: {}",
-        tui.display.text()
-    );
-
-    // The palette and Help keys are typed into the field, opening nothing.
-    tui.key(b":?");
-    tui.wait_text("agentX:?");
+    tui.key(b"2n");
+    tui.wait_text("Name of the new profile");
+    tui.key(b"X:?");
+    tui.wait_text("X:?");
     assert!(tui.display.find(PALETTE_MARKER).is_none());
     assert!(tui.display.find(HELP_MARKER).is_none());
+    escape(&mut tui);
+    gone(&mut tui, "X:?");
+    tui.wait_text(CONFIG_MARKER);
     escape(&mut tui);
     gone(&mut tui, CONFIG_MARKER);
 
@@ -451,12 +441,6 @@ fn stacked_unwind() {
     escape(&mut tui);
     gone(&mut tui, HELP_MARKER);
 
-    tui.key(b"C");
-    tui.wait_text(CONFIG_MARKER);
-    tui.wait_text("agentX:?");
-    settle_config_reload(&mut tui);
-    escape(&mut tui);
-    gone(&mut tui, CONFIG_MARKER);
     quit(tui, &mut fixture);
 }
 
@@ -663,7 +647,7 @@ fn arriving_interview_behind_comment_editor() {
     quit(tui, &mut fixture);
 }
 
-/// Approvals and interviews delivered while Config, Flow and the recovery
+/// Approvals and interviews delivered while the settings, Flow and the recovery
 /// Consent modal are active: Enter and other input stay with the modal, the
 /// queue keeps indicating underneath, and nothing is answered until the user
 /// reaches the dock.
@@ -695,17 +679,18 @@ fn queue_behind_config_flow_and_consent() {
     tui.wait_text("1 of 2");
     escape(&mut tui);
 
-    // Config editor: the indicator stays, keys and Enter change nothing in
-    // the queue.
+    // Settings: the indicator stays, keys and Enter change nothing in the
+    // queue. Enter asks for a text, which the first Escape ends.
     tui.key(b"C");
     tui.wait_text(CONFIG_MARKER);
     settle(&mut tui);
-    assert!(queue_indicated(&tui, "2"), "config hides the queue");
+    assert!(queue_indicated(&tui, "2"), "the settings hide the queue");
     tui.key(b"z");
     tui.key(ENTER);
     settle(&mut tui);
     assert!(tui.display.find(CONFIG_MARKER).is_some());
     assert!(queue_indicated(&tui, "2"));
+    escape(&mut tui);
     escape(&mut tui);
     gone(&mut tui, CONFIG_MARKER);
 
@@ -765,7 +750,7 @@ fn queue_behind_config_flow_and_consent() {
 // UI-DQ-005 · the queue indicator persists behind overlays
 // ---------------------------------------------------------------------------
 
-/// While Plan View, the Comment Editor, the Flow Editor and the Config editor
+/// While Plan View, the Comment Editor, the Flow Editor and the settings
 /// are open over a waiting decision, each keeps its own Enter and keybindings
 /// and the `1 of N` indicator stays on the frame's reserved row.
 fn indicator_under_overlay_editors() {
@@ -843,7 +828,7 @@ fn indicator_under_overlay_editors() {
     escape(&mut tui);
     gone(&mut tui, EDITOR_MARKER);
 
-    // The Flow editor and the Config editor keep the indicator too.
+    // The Flow editor and the settings keep the indicator too.
     helpers::run_action(&mut tui, "add dependent");
     tui.wait_text(FLOW_MARKER);
     settle(&mut tui);
@@ -857,11 +842,12 @@ fn indicator_under_overlay_editors() {
     tui.key(b"C");
     tui.wait_text(CONFIG_MARKER);
     settle(&mut tui);
-    assert!(queue_indicated(&tui, "2"), "config hides the queue");
+    assert!(queue_indicated(&tui, "2"), "the settings hide the queue");
     tui.key(ENTER);
     settle(&mut tui);
     assert!(tui.display.find(CONFIG_MARKER).is_some());
     assert!(queue_indicated(&tui, "2"));
+    escape(&mut tui);
     escape(&mut tui);
     gone(&mut tui, CONFIG_MARKER);
 
@@ -1067,7 +1053,7 @@ fn pointer_matrix_at(cols: u16, rows: u16) {
 // UI-MO-003 · workflow controls (pause/continue, cancel, resume, single-agent)
 // ---------------------------------------------------------------------------
 
-const DEFAULT_CONFIG_TOML: &str = include_str!("../../examples/antislop.toml");
+const DEFAULT_CONFIG_TOML: &str = include_str!("../fixtures/one-profile.toml");
 
 fn seed_tasks_plan(
     store: &antislop::lean::store::Store,

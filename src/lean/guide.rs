@@ -43,7 +43,6 @@ pub const TOPICS: &[Topic] = topics![
     "settings",
     "checks",
     "fallback",
-    "risks",
     "look"
 ];
 

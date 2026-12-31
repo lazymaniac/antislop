@@ -64,7 +64,7 @@ impl Execution<'_> {
             self.reviewer.clone(),
             self.core
                 .config_snapshot()
-                .resolve_chain(self.spec.kind, RoleKind::Reviewer),
+                .task_chain(&self.spec, RoleKind::Reviewer),
             &self.workdir,
             self.add_dirs.clone(),
             origin,

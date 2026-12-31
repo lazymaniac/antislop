@@ -137,11 +137,7 @@ impl TurnResult {
         selected_risks: &[(String, String)],
     ) -> Result<()> {
         if matches!(self, Self::Review { .. }) && reviewer {
-            let obligations = crate::lean::tasks::task_review_obligations(
-                spec,
-                &format!("reviewer:{}", spec.id),
-                selected_risks,
-            )?;
+            let obligations = crate::lean::tasks::obligations_for(spec, selected_risks);
             return self.validate_checks(&obligations);
         }
         self.validate_task(spec, reviewer)

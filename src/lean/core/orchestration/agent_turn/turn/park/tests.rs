@@ -1,4 +1,4 @@
-use crate::config::{Config, ProviderConfig, ProviderKind, RoleKind, WorkKind};
+use crate::config::{Config, ProviderKind, RoleKind, WorkKind};
 use crate::lean::agent::{self, SubmissionState};
 use crate::lean::native::fixture;
 use crate::lean::native::reset_time::ParkTiming;
@@ -58,22 +58,8 @@ print(json.dumps({{"type": "text", "part": {{"text": "double answer"}}}}))
         std::fs::set_permissions(&binary, Permissions::from_mode(0o755)).unwrap();
         fixture::interactive(&binary);
         let binary = binary.canonicalize().unwrap();
-        let mut config = Config::example();
+        let mut config = Config::running(provider, &binary);
         config.policy.single_agent = single_agent;
-        config.providers.insert(
-            provider,
-            ProviderConfig {
-                binary: binary.clone(),
-                args: vec![],
-                command: None,
-            },
-        );
-        let profile = config.profiles.get_mut("agent").unwrap();
-        profile.provider = provider;
-        profile.binary = Some(binary.clone());
-        profile.command = None;
-        profile.args.clear();
-        profile.model = None;
         let core = Core::open(&directory.path().join("state"), config.clone()).unwrap();
         *core.native.park.timing.lock().unwrap() = Some(ParkTiming::new(
             Duration::from_millis(200),

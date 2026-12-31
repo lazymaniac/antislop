@@ -934,7 +934,7 @@ fn real_cli_permission_policy_smoke() {
 
 #[test]
 fn a_provider_limit_parks_without_blocking_later_launches_or_restart() {
-    use crate::config::{ProviderConfig, RoleKind, WorkKind};
+    use crate::config::{RoleKind, WorkKind};
     let directory = test_tempdir();
     let binary = claude_double(
         directory.path(),
@@ -943,21 +943,7 @@ fn a_provider_limit_parks_without_blocking_later_launches_or_restart() {
     );
     let mut prompts = binary.as_os_str().to_owned();
     prompts.push(".prompts");
-    let mut config = crate::config::Config::example();
-    config.providers.insert(
-        ProviderKind::Claude,
-        ProviderConfig {
-            binary: binary.clone(),
-            args: vec![],
-            command: None,
-        },
-    );
-    let profile = config.profiles.get_mut("agent").unwrap();
-    profile.provider = ProviderKind::Claude;
-    profile.binary = Some(binary);
-    profile.command = None;
-    profile.args.clear();
-    profile.model = None;
+    let config = crate::config::Config::running(ProviderKind::Claude, binary);
     let state = directory.path().join("state");
     let core = Core::open(&state, config.clone()).unwrap();
     let conversation = core.store.test_conversation(directory.path()).id;

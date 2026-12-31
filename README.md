@@ -12,6 +12,12 @@ You need no manual next to it. The app says on every screen what you see and wha
 you can do: press `?` (after `Esc` if you are in the text field) and turn the pages
 with `←` and `→`. The same texts are in the terminal under `antislop help`.
 
+## Motivation
+
+- **Why pixel art?** Coding today is less like typing and more like playing an RPG:
+  you look for the best path through the dialogue to reach the best possible ending.
+  So antislop can look like one.
+
 ## What you can expect
 
 - **You decide.** Agents ask about product decisions instead of guessing. The
@@ -117,12 +123,12 @@ Two CLIs need one more command, once per machine:
 
 ```sh
 cd your-project    # a Git repository with a branch named main
-antislop init      # writes antislop.toml for the CLIs it finds
-antislop doctor    # checks the settings and that every CLI starts
 antislop           # opens the app
 ```
 
-Then write what you want:
+antislop finds the agent CLIs by itself and lets the first one that is ready do the
+work. Your project gets no file from it. `antislop doctor` tells what is missing if
+nothing starts. Then write what you want:
 
 ```
 Add rate limiting to the public API, with tests for the 429 responses.
@@ -133,30 +139,19 @@ it again where you left.
 
 ## Settings
 
-`C` opens the settings in the app. They are kept in `antislop.toml` in your project.
-One profile is enough:
+`C` opens the settings. Every row says what it is for, and every change is saved at
+once, for all projects or only for the one that is open.
 
-```toml
-schema_version = 6
+- **Programs:** the agent CLIs on your computer. New ones appear by themselves.
+- **Profiles:** a program with a model and an effort, and who takes over when its
+  quota is used up.
+- **Agents:** the profile of each agent and of its reviewer. You can add agents of
+  your own, such as one that reads every text or tries every screen without a mouse.
+- **Checks:** what reviewers look for. Switch each one on or off, give it to more
+  agents, or write your own.
+- **Project:** the commands that must pass, and limits for the size of the code.
 
-[policy]
-local_commits = true
-
-[providers.claude]
-binary = "claude"
-
-[profiles.main]
-provider = "claude"
-effort = "high"
-
-[orchestrator]
-profile = "main"
-```
-
-You can add other profiles for some of the work, a replacement for a provider that
-stops, the commands that must pass, limits for the size of code and your own checks
-for reviewers. [The example](examples/antislop.toml) shows all of it, and
-`antislop help settings` explains it.
+`antislop help settings` explains more.
 
 ## Development
 

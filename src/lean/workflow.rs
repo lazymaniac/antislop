@@ -462,7 +462,7 @@ fn choose_answered_agents(
     conversation: &str,
     answer: &str,
 ) -> Result<()> {
-    answered_agents(answer)?.map_or(Ok(()), |agents| choose_agents(tx, conversation, agents))
+    answered_agents(answer)?.map_or(Ok(()), |agents| choose_agents(tx, conversation, &agents))
 }
 
 fn is_latest_user_decision(

@@ -3,6 +3,7 @@ use super::daemon::state_lock_owner;
 use super::git;
 use super::names::is_sha256_hex;
 use super::process_tree::{kill_leftovers, terminate_validation_leftovers};
+use crate::config::SETTINGS_FILE;
 use crate::{Error, Result, hash, require};
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -41,14 +42,42 @@ pub(in crate::lean) fn read_user_file<T: serde::de::DeserializeOwned>(file: &Pat
 
 /// Replaces a small file of the user as a whole.
 pub(in crate::lean) fn write_user_file(file: &Path, content: &impl serde::Serialize) -> Result<()> {
+    write_user_text(file, &serde_json::to_string_pretty(content)?)
+}
+
+/// As `write_user_file`, for a file that is no JSON. A reader finds the old
+/// text or the new one, also after a crash.
+pub(crate) fn write_user_text(file: &Path, text: &str) -> Result<()> {
+    private_parent(file)?;
+    let temporary = file.with_extension("tmp");
+    let mut written = File::create(&temporary)?;
+    written.write_all(text.as_bytes())?;
+    written.sync_all()?;
+    std::fs::rename(&temporary, file)?;
+    Ok(())
+}
+
+fn private_parent(file: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let dir = file.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    let temporary = file.with_extension("json.tmp");
-    std::fs::write(&temporary, serde_json::to_string_pretty(content)?)?;
-    std::fs::rename(&temporary, file)?;
     Ok(())
+}
+
+/// The file with the settings for every project.
+pub fn shared_settings() -> Result<PathBuf> {
+    Ok(config_dir()?.join(SETTINGS_FILE))
+}
+
+/// Makes sure that the file with the shared settings is there, so that every
+/// process knows it by one path. An empty one changes nothing.
+pub(crate) fn create_settings(file: &Path) -> Result<PathBuf> {
+    if !file.exists() {
+        private_parent(file)?;
+        File::options().create(true).append(true).open(file)?;
+    }
+    Ok(file.canonicalize()?)
 }
 
 /// The global runtime root; project state is always derived from stable identity.
@@ -998,7 +1027,7 @@ mod tests {
         claim_directory(&explicit).unwrap();
         let options = crate::lean::cli::Options {
             project: mine,
-            config: temp.path().join("antislop.toml"),
+            config: temp.path().join("settings.toml"),
             state: Some(explicit.clone()),
             conversation: None,
             new: false,

@@ -135,7 +135,7 @@ fn options_task(task: &TaskContract, ids: &mut BTreeSet<String>) -> TaskContract
         depends_on: task.depends_on.clone(),
         result_inputs: task.result_inputs.clone(),
         kind: WorkKind::Options,
-
+        own_agent: None,
         reviewer: ReviewerSpec {
             summary: Some(prompts::OPTIONS_REVIEWER_SUMMARY.into()),
         },

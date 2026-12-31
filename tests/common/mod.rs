@@ -1,8 +1,8 @@
 //! Helpers shared by the integration tests.
 #![allow(dead_code)]
 
-use antislop::config::Config;
-use antislop::lean::{Core, Startup};
+use antislop::config::{Config, OwnCheck, ProjectCommand, WorkKind};
+use antislop::lean::{Core, Startup, risks, tasks};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -63,7 +63,7 @@ impl Drop for ReleaseOnDrop {
     }
 }
 
-/// A `[verification]` command that holds a real review: it writes its process
+/// A command of the project that holds a real review: it writes its process
 /// id to `started` in `directory` and waits until `release` exists there. It
 /// also ends once the directory is gone, so that a failed test leaves nothing.
 pub fn held_command(directory: &Path) -> String {
@@ -315,18 +315,47 @@ pub fn install_probe_cli(path: &Path, source: &str) {
     interactive(path);
 }
 
-/// Adapts the configuration with every route for integration tests that supply a fake
-/// `codex` CLI for orchestration/planning and an optional fake `agy` CLI for
+/// Commands that every change of code has to pass.
+pub fn run_commands(config: &mut Config, commands: &[&str]) {
+    let named = commands.iter().enumerate().map(|(at, command)| {
+        let run = (*command).to_owned();
+        (at.to_string(), ProjectCommand { run, enabled: true })
+    });
+    config.commands = named.collect();
+}
+
+/// Lets the work of `kind` be reviewed for `own` checks, each with its id, its
+/// problem and how to find it, and for no shipped ones but `kept`.
+pub fn review_only_for(config: &mut Config, kind: WorkKind, own: &[[&str; 3]], kept: &[&str]) {
+    let shipped = risks::default_for_kind(kind).into_iter().map(|(id, _)| id);
+    let off = shipped.filter(|id| !kept.contains(&id.as_str()));
+    let off = off.map(|id| (id, false));
+    let own_ones = own.iter().map(|[id, ..]| ((*id).to_owned(), true));
+    let group = tasks::work_kind_name(kind).to_owned();
+    config.checks.insert(group, off.chain(own_ones).collect());
+    config
+        .own_checks
+        .extend(own.iter().map(|[id, problem, detect]| {
+            let check = OwnCheck {
+                problem: (*problem).to_owned(),
+                detect: (*detect).to_owned(),
+            };
+            ((*id).to_owned(), check)
+        }));
+}
+
+/// Settings with every route for integration tests that supply a fake `codex`
+/// CLI for orchestration and planning, and an optional fake `agy` CLI for
 /// workers and reviewers.
 pub fn fixture_config_toml(codex: &Path, agy: Option<&Path>) -> String {
     let mut text = include_str!("../fixtures/every-route.toml").replace(
-        "binary = \"codex\"",
-        &format!("binary = {:?}", codex.to_string_lossy()),
+        "command = [\"codex\"]",
+        &format!("command = [{:?}]", codex.to_string_lossy()),
     );
     if let Some(agy) = agy {
         text = text.replace(
-            "binary = \"agy\"",
-            &format!("binary = {:?}", agy.to_string_lossy()),
+            "command = [\"agy\"]",
+            &format!("command = [{:?}]", agy.to_string_lossy()),
         );
         text.push_str("\n[profiles.orchestrator]\nprovider = \"codex\"\neffort = \"high\"\n");
         text = text

@@ -1,7 +1,7 @@
 mod common;
 mod support;
 use antislop::{
-    config::Config,
+    config::{Config, WorkKind},
     lean::{Core, Startup},
 };
 use serde_json::Value;
@@ -42,12 +42,16 @@ def plan(*tasks):
 /// Fake codex (orchestrator) and agy (everyone else) whose answers are the
 /// given Python statements; each sets `answer` from `prompt`.
 fn open(dir: &Path, orchestrator: &str, agent: &str) -> Arc<Core> {
-    open_with_risks(dir, orchestrator, agent, "")
+    open_with(dir, orchestrator, agent, |_| ())
 }
 
-/// `open` with extra TOML appended to the project configuration, such
-/// as a replacement `[[review_risks.*]]` catalog.
-fn open_with_risks(dir: &Path, orchestrator: &str, agent: &str, extra: &str) -> Arc<Core> {
+/// `open` with changed settings.
+fn open_with(
+    dir: &Path,
+    orchestrator: &str,
+    agent: &str,
+    change: impl FnOnce(&mut Config),
+) -> Arc<Core> {
     let write = |name: &str, body: String| {
         let path = dir.join(name);
         std::fs::write(&path, body).unwrap();
@@ -76,14 +80,11 @@ if 'independent plan reviewer' in prompt and os.path.exists(os.path.join(os.path
     while not os.path.exists(os.path.join(root,'plan-only-release')):time.sleep(0.01)
 "#;
     let agy = write("agy", format!("{header}{plan_gate}{agent}\n"));
-    let text = format!("{}{extra}", common::fixture_config_toml(&codex, Some(&agy)));
+    let text = common::fixture_config_toml(&codex, Some(&agy));
     std::fs::create_dir_all(dir.join("project")).unwrap();
     let mut configuration = Config::from_toml(&text).unwrap();
-    configuration
-        .routing
-        .get_mut(&antislop::config::WorkKind::Planning)
-        .unwrap()
-        .executor = Some("orchestrator".into());
+    configuration.routing.get_mut("planning").unwrap().executor = Some("orchestrator".into());
+    change(&mut configuration);
     Core::open(&dir.join("state"), configuration).unwrap()
 }
 
@@ -804,27 +805,18 @@ fn obligation_ids_of(core: &Core, plan: &str, id: &str) -> Vec<String> {
 
 #[test]
 fn configured_catalog_drives_review_and_reporting() {
-    // Two independent projects with differing replacement catalogs.
-    let cases: [(&str, &str, &str); 2] = [
+    // Two projects whose analysis is reviewed for different checks.
+    let cases: [([&str; 3], &[&str]); 2] = [
         (
-            "R9001",
-            "[[review_risks.analysis]]\nid = \"R9001\"\nproblem = \"Custom A problem\"\ndetect = \"Custom A detection\"\n[[review_risks.analysis]]\nid = \"R086\"\nproblem = \"Edited A problem\"\ndetect = \"Edited A detection\"\n",
-            "[[review_risks.analysis]]\nid = \"R9002\"\nproblem = \"Custom B problem\"\ndetect = \"Custom B detection\"\n",
+            ["R9001", "Custom A problem", "Custom A detection"],
+            &["R086"],
         ),
-        (
-            "R9002",
-            "[[review_risks.analysis]]\nid = \"R9001\"\nproblem = \"Custom A problem\"\ndetect = \"Custom A detection\"\n[[review_risks.analysis]]\nid = \"R086\"\nproblem = \"Edited A problem\"\ndetect = \"Edited A detection\"\n",
-            "[[review_risks.analysis]]\nid = \"R9002\"\nproblem = \"Custom B problem\"\ndetect = \"Custom B detection\"\n",
-        ),
+        (["R9002", "Custom B problem", "Custom B detection"], &[]),
     ];
-    for (custom, _a, _b) in cases {
+    for (own, kept) in cases {
+        let [custom, problem, _] = own;
         let dir = tempfile::tempdir().unwrap();
-        let extra = if custom == "R9001" {
-            "[[review_risks.analysis]]\nid = \"R9001\"\nproblem = \"Custom A problem\"\ndetect = \"Custom A detection\"\n[[review_risks.analysis]]\nid = \"R086\"\nproblem = \"Edited A problem\"\ndetect = \"Edited A detection\"\n"
-        } else {
-            "[[review_risks.analysis]]\nid = \"R9002\"\nproblem = \"Custom B problem\"\ndetect = \"Custom B detection\"\n"
-        };
-        let core = open_with_risks(
+        let core = open_with(
             dir.path(),
             r#"answer = "done" if "The plan finished. Results of each task follow." in prompt else plan(task("t1", "Analyse"))"#,
             r#"
@@ -841,7 +833,7 @@ elif "independent Task Reviewer" in prompt:
 else:
     say("worker", "analysis report")
 "#,
-            extra,
+            |config| common::review_only_for(config, WorkKind::Analysis, &[own], kept),
         );
         let conversation = ask(&core, dir.path(), "analyze");
         let task = core.store.latest_plan(&conversation).unwrap().remove(0);
@@ -850,15 +842,14 @@ else:
         assert!(!prompts.is_empty());
         let last = prompts.last().unwrap();
         assert!(last.contains(&format!("- {custom}:")), "{last:.400}");
-        if custom == "R9001" {
-            assert!(last.contains("Edited A problem"), "{last:.400}");
-            assert!(last.contains("- R086:"), "{last:.400}");
-            assert!(!last.contains("- R9002:"), "{last:.400}");
+        assert!(last.contains(problem), "{last:.400}");
+        assert_eq!(last.contains("- R086:"), !kept.is_empty(), "{last:.400}");
+        let others = if custom == "R9001" {
+            "- R9002:"
         } else {
-            assert!(last.contains("Custom B problem"), "{last:.400}");
-            assert!(!last.contains("- R086:"), "{last:.400}");
-            assert!(!last.contains("- R9001:"), "{last:.400}");
-        }
+            "- R9001:"
+        };
+        assert!(!last.contains(others), "{last:.400}");
         assert!(!last.contains("- R001:"), "{last:.400}");
         // Retained projections decode by check rows with the custom ids.
         let ids = obligation_ids_of(&core, &task.plan_id, "t1");
@@ -868,17 +859,8 @@ else:
         let shown = core.task_checks(&task.plan_id, "t1").unwrap();
         let entries = shown.obligations.unwrap().as_array().unwrap().clone();
         let custom_entry = entries.iter().find(|e| e["id"] == custom).unwrap();
-        assert!(
-            custom_entry["text"]
-                .as_str()
-                .unwrap()
-                .contains(if custom == "R9001" {
-                    "Custom A problem"
-                } else {
-                    "Custom B problem"
-                }),
-            "{custom_entry}"
-        );
+        let text = custom_entry["text"].as_str().unwrap();
+        assert!(text.contains(problem), "{custom_entry}");
         // Exact stored counts/status/note over the pinned obligations.
         let feedback = task.feedback.unwrap();
         assert_eq!(feedback["coverage"]["total"], ids.len());
@@ -900,7 +882,7 @@ else:
 #[test]
 fn review_catalog_is_pinned_across_updates_and_restarts() {
     let dir = tempfile::tempdir().unwrap();
-    let core = open_with_risks(
+    let core = open_with(
         dir.path(),
         r#"answer = "done" if "The plan finished. Results of each task follow." in prompt else plan(task("t1", "Analyse"))"#,
         r#"
@@ -916,7 +898,10 @@ elif "independent Task Reviewer" in prompt:
 else:
     say("worker", "analysis report")
 "#,
-        "[[review_risks.analysis]]\nid = \"R9001\"\nproblem = \"Catalog A problem\"\ndetect = \"Catalog A detection\"\n[[review_risks.analysis]]\nid = \"R086\"\nproblem = \"Edited A problem\"\ndetect = \"Edited A detection\"\n",
+        |config| {
+            let own = ["R9001", "Problem A", "Detection A"];
+            common::review_only_for(config, WorkKind::Analysis, &[own], &["R086"]);
+        },
     );
     std::fs::write(dir.path().join("review-hold"), "").unwrap();
     let conversation = support::fixture_conversation(&core, &dir.path().join("project"))
@@ -945,22 +930,9 @@ else:
         std::thread::sleep(Duration::from_millis(20));
     }
     let mut config_b = (*core.config_snapshot()).clone();
-    let toml_b = format!(
-        "{}\n[[review_risks.analysis]]\nid = \"R9002\"\nproblem = \"Catalog B problem\"\ndetect = \"Catalog B detection\"\n",
-        include_str!("../examples/antislop.toml")
-    );
-    // Keep the fixture binaries: rebuild from the current config's
-    // profile binaries by reusing the A config's routing and only
-    // replacing the risk catalog through a fresh parse of A plus B.
-    let _ = &mut config_b;
-    let mut parsed_b = Config::from_toml(&toml_b).unwrap();
-    // Preserve the fixture codex/agy binaries from config A.
-    let a_config = core.config_snapshot();
-    parsed_b.providers = a_config.providers.clone();
-    parsed_b.profiles = a_config.profiles.clone();
-    parsed_b.routing = a_config.routing.clone();
-    parsed_b.orchestrator = a_config.orchestrator.clone();
-    core.replace_config(parsed_b);
+    let own = ["R9002", "Problem B", "Detection B"];
+    common::review_only_for(&mut config_b, WorkKind::Analysis, &[own], &[]);
+    core.replace_config(config_b);
     std::fs::write(dir.path().join("review-released"), "").unwrap();
     wait_idle(&core, &conversation);
     let task = core.store.latest_plan(&conversation).unwrap().remove(0);
@@ -974,7 +946,7 @@ else:
     );
     assert_eq!(
         obligation_ids_of(&core, &task.plan_id, "t1"),
-        ["goal", "C1", "R9001", "R086", "H011"]
+        ["goal", "C1", "R086", "R9001", "H011"]
     );
     // A stale generation cannot register a review turn.
     assert!(
@@ -995,7 +967,7 @@ else:
     let reopened = common::reopen(&dir.path().join("state"), &config, Startup::Resume);
     assert_eq!(
         obligation_ids_of(&reopened, &task.plan_id, "t1"),
-        ["goal", "C1", "R9001", "R086", "H011"]
+        ["goal", "C1", "R086", "R9001", "H011"]
     );
     // A new generation under B previews B, not A.
     let fresh = reopened

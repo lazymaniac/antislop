@@ -554,8 +554,6 @@ fn current_profile<'a>(
 fn provider_defaults(context: &store::RunContext) -> Result<crate::config::Profile> {
     Ok(crate::config::Profile {
         provider: agent::provider(&context.provider)?,
-        binary: None,
-        args: Vec::new(),
         command: None,
         model: None,
         effort: crate::config::Effort::Medium,

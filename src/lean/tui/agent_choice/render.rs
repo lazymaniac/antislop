@@ -3,7 +3,7 @@
 
 use super::super::theme::Theme;
 use super::super::view::wrap;
-use super::rows::{PARTS, ROWS, Row};
+use super::rows::{PARTS, Row};
 use super::{AgentChoice, Purpose};
 use crate::lean::tasks::OptionalAgent;
 use ratatui::Frame;
@@ -65,7 +65,7 @@ impl AgentChoice {
 
     fn keys(&self) -> &'static str {
         match self.purpose {
-            _ if self.saving.is_some() => "Saving the profiles… · Esc close",
+            _ if self.saving => "Saving the profiles… · Esc close",
             Purpose::Scope(_) => {
                 "Space toggle · p profile · a all · 0 none · Enter start · Esc back"
             }
@@ -93,13 +93,14 @@ impl AgentChoice {
     fn lines(&self, width: usize, theme: &Theme) -> Lines {
         let text = |text: String, style| (Line::styled(format!(" {text}"), style), None);
         let mut lines = Lines::new();
-        for (at, row) in ROWS.into_iter().enumerate() {
+        let rows = self.rows();
+        for (at, row) in rows.iter().enumerate() {
             let part = PARTS.iter().find(|(first, _)| *first == at);
             lines.extend(part.map(|(_, heading)| text((*heading).into(), theme.accent())));
             lines.push((self.row(at, row, width, theme), Some(at)));
         }
         lines.push(text(theme.fit(&self.saves(), width), theme.dim()));
-        let notes = ROWS.map(|row| self.note(row, width));
+        let notes: Vec<_> = rows.iter().map(|row| self.note(row, width)).collect();
         // The popup keeps its height while the cursor moves.
         let height = notes.iter().map(Vec::len).max().unwrap_or(0);
         let (note, style) = match &self.problem {
@@ -116,15 +117,18 @@ impl AgentChoice {
         let Some(Ok(profiles)) = &self.profiles else {
             return String::new();
         };
-        let changed = ROWS.iter().any(|row| profiles.is_changed(row.seat()));
+        let changed = self
+            .rows()
+            .iter()
+            .any(|row| profiles.is_changed(&row.seat()));
         if changed {
-            format!("Enter saves the profiles in {}", profiles.path)
+            "Enter saves the profiles for this project only".into()
         } else {
             String::new()
         }
     }
 
-    fn row(&self, at: usize, row: Row, width: usize, theme: &Theme) -> Line<'static> {
+    fn row(&self, at: usize, row: &Row, width: usize, theme: &Theme) -> Line<'static> {
         let mark = match self.form(row) {
             None if row.optional().is_some() => "[ ]",
             Some(OptionalAgent::StaticChecks) => "[~]",
@@ -149,11 +153,11 @@ impl AgentChoice {
         }
     }
 
-    fn detail(&self, row: Row) -> String {
+    fn detail(&self, row: &Row) -> String {
         if self.locked(row) {
             return PLANNED.into();
         }
-        let light = self.form(row) == Some(OptionalAgent::StaticChecks);
+        let light = self.form(row) == Some(&OptionalAgent::StaticChecks);
         let light = if light { "static checks only" } else { "" };
         let profile = self.profile(row);
         let parts = [profile.as_str(), light, self.reason(row)];
@@ -162,12 +166,12 @@ impl AgentChoice {
     }
 
     /// The profile that the agent of a row uses, marked when it is a new one.
-    fn profile(&self, row: Row) -> String {
+    fn profile(&self, row: &Row) -> String {
         let Some(Ok(profiles)) = &self.profiles else {
             return String::new();
         };
-        let name = profiles.of(row.seat());
-        if profiles.is_changed(row.seat()) {
+        let name = profiles.of(&row.seat());
+        if profiles.is_changed(&row.seat()) {
             format!("→ {name}")
         } else {
             name.to_owned()
@@ -175,9 +179,12 @@ impl AgentChoice {
     }
 
     /// What the agent of a row does, and the reason that its row cuts off.
-    fn note(&self, row: Row, width: usize) -> Vec<String> {
-        let form = self.form(row).map(OptionalAgent::purpose);
-        let mut note = wrap(form.unwrap_or(row.purpose()), width);
+    fn note(&self, row: &Row, width: usize) -> Vec<String> {
+        let purpose = match self.form(row) {
+            Some(light @ OptionalAgent::StaticChecks) => light.purpose(),
+            _ => row.purpose(self.own_agents()),
+        };
+        let mut note = wrap(purpose, width);
         let reason = self.reason(row);
         if !reason.is_empty() && TITLE_WIDTH + self.detail(row).width() > width {
             note.extend(wrap(&format!("Suggested: {reason}"), width));

@@ -105,6 +105,7 @@ impl Core {
             result_inputs: Vec::new(),
             depends_on: Vec::new(),
             kind: WorkKind::Implementation,
+            own_agent: None,
 
             reviewer: tasks::ReviewerSpec {
                 summary: Some("Verify that the direct change satisfies the request.".into()),

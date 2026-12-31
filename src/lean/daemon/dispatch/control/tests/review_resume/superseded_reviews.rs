@@ -185,7 +185,7 @@ fn an_audit_that_is_no_longer_chosen_leaves_no_claim() {
     let conversation = &fixture.conversation;
     fixture
         .core
-        .choose_agents(conversation, AgentSet::NONE)
+        .choose_agents(conversation, &AgentSet::NONE)
         .unwrap();
     release(&fixture);
     continue_session(&fixture);

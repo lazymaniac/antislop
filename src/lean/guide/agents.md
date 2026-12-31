@@ -16,11 +16,21 @@ Those that the orchestrator suggests are switched on, with the reason.
 
 More agents find more, and take more time and more of your quota.
 
+## Agents of your own
+
+In the settings, `C`, `n` on the page Agents makes one: a name and what it does,
+such as "Try every screen without a mouse". It works once the code is written. It
+only reports, unless you switch on `May change code`. It starts without checks;
+`a` adds some from the list and `n` writes one. It and its reviewer go through the
+same checks. It comes last in the list of agents, and the orchestrator can suggest
+it. `x` twice deletes it.
+
 ## In the list
 
 - `Space` switches an agent on or off, `a` all on, `0` all off.
-- `p` gives it the next profile: another CLI or model. `Enter` saves that in the
-  settings file, so it also holds for later goals.
+- `p` gives it the next profile: another CLI or model. `Enter` saves that for
+  this project, so it also holds for later goals. The settings, `C`, can do it
+  for all projects.
 - `Esc` goes back to the scope and confirms nothing.
 - `M` opens the list again later. Agents that prepare the plan cannot change
   once planning has started, and tasks that have started stay.

@@ -14,7 +14,7 @@ fn verdict_with(coverage: serde_json::Map<String, serde_json::Value>) -> Verdict
 }
 
 fn default_gates(tasks: Vec<TaskContract>) -> Vec<TaskContract> {
-    with_gates(tasks, AgentSet::default())
+    with_gates(tasks, &AgentSet::default(), &Default::default())
 }
 
 /// A plan as `submit_plan` receives it, checked as the tool checks it.
@@ -29,6 +29,7 @@ mod card_outcomes;
 mod coverage;
 mod hygiene_obligations;
 mod options_and_gates;
+mod own_agents;
 mod parsing_and_validation;
 mod plans_and_messages;
 mod requirements_and_graph;

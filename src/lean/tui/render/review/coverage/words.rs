@@ -76,7 +76,7 @@ pub(super) fn short_reason(note: &str) -> &str {
 pub(super) fn note(status: CheckStatus, reason: &str, counted: &str) -> String {
     let reason = short_reason(reason);
     match status {
-        CheckStatus::SwitchedOff => "in antislop.toml".into(),
+        CheckStatus::SwitchedOff => "in the settings".into(),
         CheckStatus::NotReached if reason.is_empty() => "not run yet".into(),
         CheckStatus::Failed => {
             let said = [counted, reason].into_iter();

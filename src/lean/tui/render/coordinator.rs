@@ -1,4 +1,3 @@
-use super::super::input_owner::InputOwner;
 use super::super::*;
 use super::overlays::draw_over_review;
 use super::review::draw_review;
@@ -87,6 +86,9 @@ impl App {
         if let Some(review) = &mut self.review {
             review.hits.clear();
         }
+        if let Some(settings) = &mut self.settings {
+            settings.hits.clear();
+        }
         self.direction_actions = None;
         self.direction_area = Rect::default();
         self.direction_input_area = Rect::default();
@@ -116,32 +118,11 @@ impl App {
         // formats a decision's text a second time.
         let head = super::direction::Head::docked(self);
         let head = head.as_ref();
-        let config_project = self
-            .projects
-            .get(self.active_project)
-            .map(|project| project.path.clone())
-            .unwrap_or_else(|| std::path::PathBuf::from(&self.project));
-        let held = self.is_held(InputOwner::Config);
-        if let Some(editor) = self.config_editor.as_mut().filter(|e| e.visible) {
-            self.text_selection = Default::default();
-            editor.held = held;
-            let shared = editor.draw_themed_for_project(frame, theme, Some(&config_project));
-            // The editor covers every row it needs, so a queued decision shows
-            // on the frame's last row, the one sign it waits while editing.
-            if let Some(head) = head {
-                let last = frame.area();
-                super::direction::paint_head_line(
-                    frame,
-                    Rect::new(last.x, last.bottom().saturating_sub(1), last.width, 1),
-                    head,
-                    theme,
-                );
-            }
-            super::chrome::settings_attention_badge(frame, self, shared, theme);
+        // Settings take the keys ahead of the review screen, so they come first.
+        if super::settings::draw_settings(self, frame, theme, head) {
             super::overlays::draw_foreground(self, frame, theme);
             return;
         }
-        // Settings take the keys ahead of the review screen, so they come first.
         if draw_review(self, frame, theme, head) {
             draw_over_review(self, frame, theme);
             return;

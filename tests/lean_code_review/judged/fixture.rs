@@ -8,7 +8,6 @@ use antislop::lean::store::{
     CodeReview, FindingDetail, PartKind, PartState, ReviewPart, ReviewState,
 };
 use serde::Deserialize;
-use serde_json::json;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -236,12 +235,10 @@ fn config(cli: &Path) -> Config {
     );
     let second = "[profiles.second]\nprovider = \"codex\"\neffort = \"low\"";
     let mut config = Config::from_toml(&format!("{base}\n{second}\n")).unwrap();
-    let none = WorkKind::ALL.map(|kind| (kind, Vec::new()));
-    config.review_risks = none.into();
-    let risk = json!(
-        [{"id": "R900", "problem": "A planted problem.", "detect": "Read the file."}]
-    );
-    let risk = serde_json::from_value(risk).unwrap();
-    config.review_risks.insert(WorkKind::Implementation, risk);
+    for kind in WorkKind::ALL {
+        common::review_only_for(&mut config, kind, &[], &[]);
+    }
+    let planted = ["R900", "A planted problem.", "Read the file."];
+    common::review_only_for(&mut config, WorkKind::Implementation, &[planted], &[]);
     config
 }

@@ -14,6 +14,7 @@
 //! registered under, in the same transaction as `turn_scopes`/`turn_inputs`.
 
 use super::*;
+use crate::config::Config;
 
 pub const REVIEW_RISK_BINDING_FORMAT: &str = "v1";
 
@@ -75,12 +76,7 @@ fn validate_candidate(candidate: &[ReviewRiskSelection]) -> Result<()> {
             .iter()
             .map(|risk| (risk.id.as_str(), risk.text.as_str())),
     )
-    .map(|_| ())
-    .map_err(|error| {
-        Error::Invalid(format!(
-            "invalid new review risk selection: {error}; use unique R-plus-digits IDs, nonblank control-free rendered text, and the documented byte limits"
-        ))
-    })
+    .map_err(|error| Error::Invalid(format!("invalid new review risk selection: {error}")))
 }
 
 fn encode_risks(risks: &[ReviewRiskSelection]) -> Result<String> {
@@ -492,7 +488,7 @@ impl Store {
     }
 
     /// Ordered obligation/selected-risk projection for one generation of
-    /// `task`, composed with `review_obligations` against the supplied (saved)
+    /// `task`, composed with `obligations_for` against the supplied (saved)
     /// contract. Pinned generations use the retained selection exactly;
     /// genuine legacy and genuinely unreviewed generations use the
     /// shipped-default preview selection for the saved contract. A missing
@@ -505,27 +501,29 @@ impl Store {
         generation: i64,
         contract: &crate::lean::tasks::TaskContract,
     ) -> Result<Value> {
-        self.obligation_projection_with_preview(task, generation, contract, || {
-            Ok(crate::lean::risks::default_for_task(contract))
-        })
+        self.obligation_projection_with(Config::shipped(), task, generation, contract)
     }
 
-    pub(in crate::lean) fn obligation_projection_with_preview(
+    /// As [`Self::obligation_projection`], with what `config` selects for a
+    /// task that nobody reviewed yet.
+    pub(in crate::lean) fn obligation_projection_with(
         &self,
+        config: &Config,
         task: &str,
         generation: i64,
         contract: &crate::lean::tasks::TaskContract,
-        unreviewed: impl FnOnce() -> Result<Vec<(String, String)>>,
     ) -> Result<Value> {
         let selected: Vec<(String, String)> = match self.review_risk_binding(task, generation)? {
             ReviewRiskBinding::Pinned(risks) => risks.into_iter().map(Into::into).collect(),
             // Legacy derivations use the saved contract, independently of
             // project overrides or the preview supplied by the caller.
             ReviewRiskBinding::Legacy(_) => crate::lean::risks::default_for_task(contract),
-            ReviewRiskBinding::Unreviewed => unreviewed()?,
+            ReviewRiskBinding::Unreviewed => {
+                crate::lean::risks::effective_for_task(config, contract)
+            }
         };
         Ok(serde_json::to_value(
-            crate::lean::tasks::review_obligations(contract, &selected)
+            crate::lean::tasks::obligations_for(contract, &selected)
                 .into_iter()
                 .map(|(id, text)| serde_json::json!({"id": id, "text": text}))
                 .collect::<Vec<_>>(),

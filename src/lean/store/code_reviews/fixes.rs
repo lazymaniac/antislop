@@ -59,7 +59,7 @@ impl Store {
             begin_planning(tx, fix.conversation, &fix.scope.summary, &request)?;
             let started = record_start(tx, fix)?;
             forget_agents(tx, fix.conversation)?;
-            choose_agents(tx, fix.conversation, fix.agents)?;
+            choose_agents(tx, fix.conversation, &fix.agents)?;
             take_findings(tx, fix, started)
         })
     }

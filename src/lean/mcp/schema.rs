@@ -1,4 +1,5 @@
 //! Small role-specific schemas keep process control out of task prompts.
+use crate::config::OwnAgents;
 use crate::lean::prompts;
 use crate::lean::tasks::OptionalAgent;
 use serde_json::{Value, json};
@@ -50,9 +51,18 @@ pub(super) fn question() -> Value {
     })
 }
 
-/// `submit_requirements`: the optional agents the work needs, and why.
-pub(super) fn suggested_agents() -> Value {
-    let purposes = OptionalAgent::ALL.map(|agent| format!("{}: {}", agent.name(), agent.purpose()));
+/// `submit_requirements`: the optional agents the work needs, and why. `own`
+/// holds those that the user added.
+pub(super) fn suggested_agents(own: &OwnAgents) -> Value {
+    let shipped = OptionalAgent::SHIPPED.iter();
+    let shipped = shipped.map(|agent| (agent.name(), agent.purpose()));
+    let own = own
+        .iter()
+        .map(|(name, agent)| (name.as_str(), agent.task.as_str()));
+    let (names, purposes): (Vec<_>, Vec<_>) = shipped
+        .chain(own)
+        .map(|(name, purpose)| (name, format!("{name}: {purpose}")))
+        .unzip();
     let description = format!(
         "{}:\n{}",
         prompts::TOOL_SUBMIT_REQUIREMENTS_AGENTS,
@@ -61,7 +71,7 @@ pub(super) fn suggested_agents() -> Value {
     let reason = prompts::TOOL_SUBMIT_REQUIREMENTS_AGENT_REASON;
     let suggested = object(
         json!({
-            "agent":{"enum":OptionalAgent::ALL.map(OptionalAgent::name)},
+            "agent":{"enum":names},
             "reason":{"type":"string","description":reason}
         }),
         &["agent", "reason"],

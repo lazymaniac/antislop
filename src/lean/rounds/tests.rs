@@ -1270,8 +1270,8 @@ fn an_earlier_round_opened_for_reading_gives_way_to_the_round_that_continues_it(
     let profile = fake_profile(&core, &fake_cli(dir.path()));
     let mut config = (*core.config_snapshot()).clone();
     let provider = config.providers.get_mut(&profile.provider).unwrap();
-    provider.binary = profile.binary.clone();
-    provider.args = profile.args.clone();
+    provider.command = profile.binary.clone().into();
+    provider.command.0.extend(profile.args.clone());
     config.profiles.get_mut(&profile.profile).unwrap().provider = profile.provider;
     core.replace_config(config);
     let profile = core

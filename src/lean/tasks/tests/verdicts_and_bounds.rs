@@ -21,10 +21,8 @@ fn a_reviewer_owes_the_goal_the_assigned_criteria_and_the_kind_catalog_only() {
     assert!(!catalog.is_empty());
     let mut expected = vec![GOAL_CHECK.to_owned(), "C2".to_owned()];
     expected.extend(catalog);
-    assert_eq!(
-        ids, expected,
-        "no planner risks, common checks or checklist"
-    );
+    expected.push("H011".to_owned());
+    assert_eq!(ids, expected, "no planner risks and no checks of code");
 }
 
 #[test]

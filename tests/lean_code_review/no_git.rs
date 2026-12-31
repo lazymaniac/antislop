@@ -79,7 +79,7 @@ fn planted() -> [(&'static str, String); 3] {
 #[test]
 fn a_directory_without_git_is_reviewed_and_stays_as_it_is() {
     let commands = |config: &mut Config| {
-        config.verification.commands = vec![PLACED.into(), CHECKOUT.into()];
+        common::run_commands(config, &[PLACED, CHECKOUT]);
     };
     let agents = Agents::opened(&planted(), commands, false);
     let project = &agents.project;

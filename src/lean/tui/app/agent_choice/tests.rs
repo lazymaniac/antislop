@@ -19,7 +19,7 @@ fn connected() -> (tempfile::TempDir, App, Receiver<Value>) {
             let mut reader = BufReader::new(stream.unwrap());
             let request: Value = crate::transport::read(&mut reader).unwrap().unwrap();
             crate::transport::write(reader.get_mut(), &json!({"data": {}})).unwrap();
-            if request["request"]["op"] == "get_config" {
+            if request["request"]["op"] == "get_settings" {
                 continue;
             }
             if requests.send(request["request"].clone()).is_err() {
@@ -58,10 +58,8 @@ fn only_a_changed_choice_for_the_goal_is_sent() {
 
 /// The popup of an app with two profiles, after `p` and Enter.
 fn save_a_profile(app: &mut App) {
-    let backup = "[profiles.backup]\nprovider = \"codex\"\neffort = \"high\"\n";
-    let toml = format!("{}\n{backup}", crate::config::EXAMPLE_TOML);
-    let reply = Ok(json!({"toml": toml, "path": "/project/antislop.toml"}));
-    app.apply_agent_profiles(app.active_conversation_key(), None, reply);
+    let settings = Settings::with_profiles(&["backup"]);
+    app.apply_agent_profiles(app.active_conversation_key(), false, Ok(settings));
     let keys = [' ', 'p'].map(KeyCode::Char);
     press(app, &keys);
     press(app, &[KeyCode::Enter]);
@@ -74,19 +72,20 @@ fn the_choice_applies_only_after_its_profiles_are_saved() {
     press(&mut app, &[KeyCode::Char('M')]);
     save_a_profile(&mut app);
     let save = received.recv_timeout(Duration::from_secs(120)).unwrap();
-    assert_eq!(save["op"], "set_config");
-    let toml = save["toml"].as_str().unwrap().to_owned();
-    assert!(toml.contains("[routing.analysis]\nexecutor = \"backup\"\n"));
+    let change = json!({"path": ["routing", "analysis", "executor"], "value": "backup"});
+    assert_eq!(save["op"], "change_settings");
+    assert_eq!(save["scope"], "project", "other projects keep their agents");
+    assert_eq!(save["changes"], json!([change]));
     let here = app.active_conversation_key();
     let failed = Err("changed elsewhere".into());
-    app.apply_agent_profiles(here.clone(), Some(toml.clone()), failed);
+    app.apply_agent_profiles(here.clone(), true, failed);
     assert!(app.agent_choice.is_some(), "the choice waits for a new try");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(
         received.recv_timeout(Duration::from_secs(120)).unwrap(),
         save
     );
-    app.apply_agent_profiles(here, Some(toml), Ok(json!({"warnings": []})));
+    app.apply_agent_profiles(here, true, Ok(Settings::default()));
     assert!(app.agent_choice.is_none());
     let request = received.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(request["op"], "choose_agents");
@@ -98,7 +97,7 @@ fn a_save_that_fails_after_the_popup_closed_is_told() {
     let mut app = test_app();
     let here = app.active_conversation_key();
     let failed = Err("changed elsewhere".into());
-    app.apply_agent_profiles(here, Some(String::new()), failed);
+    app.apply_agent_profiles(here, true, failed);
     let notice = "The profiles were not saved: changed elsewhere";
     assert_eq!(app.notice.as_deref(), Some(notice));
 }
@@ -137,6 +136,6 @@ fn a_wheel_and_a_click_reach_the_popup() {
     send_mouse(&mut app, MouseEventKind::ScrollDown, at);
     let press = MouseEventKind::Down(MouseButton::Left);
     send_mouse(&mut app, press, at);
-    let chosen = app.agent_choice.as_ref().unwrap().agents;
+    let chosen = app.agent_choice.as_ref().unwrap().agents.clone();
     assert_eq!(chosen, AgentSet::NONE.with(OptionalAgent::FinalAudit));
 }

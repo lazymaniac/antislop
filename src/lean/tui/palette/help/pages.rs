@@ -23,7 +23,9 @@ impl Help {
             Help::Comment => "Your comment goes to the agents with the place it is about.",
             Help::Plan => "The tasks and what each must reach. The work starts when you accept.",
             Help::History => "Earlier plans of this session, to read only.",
-            Help::Config => "The settings of this project. Nothing changes before you save.",
+            Help::Config => {
+                "How antislop works, for all projects or only for this one. Every change is saved at once."
+            }
             Help::Review => {
                 "A review lists what is wrong with code that exists. It changes nothing until you create a fix plan."
             }
@@ -36,8 +38,8 @@ impl Help {
             Help::Chat | Help::Graph | Help::Comment => &["start", "agents"],
             Help::Details | Help::Diff => &["start", "checks", "approvals", "fallback"],
             Help::Plan | Help::History => &["start", "agents", "checks"],
-            Help::Config => &["settings", "fallback", "checks", "risks"],
-            Help::Review => &["review", "fix", "security", "risks"],
+            Help::Config => &["settings", "checks", "fallback"],
+            Help::Review => &["review", "fix", "security", "checks"],
         }
     }
 

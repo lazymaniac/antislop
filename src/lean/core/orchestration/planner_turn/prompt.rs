@@ -9,7 +9,7 @@ use std::path::Path;
 pub(super) struct PlannerPrompt<'a> {
     pub(super) project: &'a Path,
     pub(super) requirements: &'a str,
-    pub(super) agents: AgentSet,
+    pub(super) agents: &'a AgentSet,
     pub(super) asked: &'a [Message],
     pub(super) retained_history: &'a RetainedHistory,
     /// The task contracts of the plan to replace or correct.
@@ -59,14 +59,14 @@ pub(super) fn planner_prompt_text(context: PlannerPrompt<'_>, inputs: &mut TurnI
     }
     prompt.push_str(&format_messages(context.asked, inputs));
     prompt.push_str(&context.agents.plan_note());
-    if context.agents.has(OptionalAgent::Options) {
+    if context.agents.has(&OptionalAgent::Options) {
         prompt.push_str(prompts::PLANNER_OPEN_DECISIONS_GUIDANCE);
     }
     if !context.agents.prepares_plan() {
         prompt.push_str(prompts::PLANNER_WITHOUT_PREPARATION);
     }
     // Another sketch cannot be asked for beside a planner that works alone.
-    if context.agents.has(OptionalAgent::UiDesign) && !context.single_agent {
+    if context.agents.has(&OptionalAgent::UiDesign) && !context.single_agent {
         prompt.push_str(prompts::PLANNER_MOCKUP_DECISION);
     }
     if let Some(contracts) = context.replaced {
@@ -95,7 +95,7 @@ mod tests {
         left_out: 0,
     };
 
-    fn context(agents: AgentSet) -> PlannerPrompt<'static> {
+    fn context(agents: &AgentSet) -> PlannerPrompt<'_> {
         PlannerPrompt {
             project: Path::new("project"),
             requirements: "Preserve drafts",
@@ -116,12 +116,12 @@ mod tests {
     #[test]
     fn the_planner_learns_who_works_and_what_the_runtime_adds() {
         let all = AgentSet::default();
-        for agents in OptionalAgent::ALL.map(|agent| all.without(agent)) {
-            let prompt = prompt(context(agents));
+        for agents in OptionalAgent::SHIPPED.map(|agent| all.clone().without(&agent)) {
+            let prompt = prompt(context(&agents));
             assert!(prompt.contains(&agents.plan_note()), "{agents}");
             assert_eq!(
                 prompt.contains(prompts::PLANNER_OPEN_DECISIONS_GUIDANCE),
-                agents.has(OptionalAgent::Options),
+                agents.has(&OptionalAgent::Options),
                 "{agents}"
             );
             assert_eq!(
@@ -130,7 +130,7 @@ mod tests {
                 "{agents}"
             );
         }
-        let alone = prompt(context(AgentSet::NONE));
+        let alone = prompt(context(&AgentSet::NONE));
         assert!(alone.contains("AGENTS OF THIS GOAL: none."));
         assert!(alone.contains(prompts::PLANNER_WITHOUT_PREPARATION));
     }
@@ -145,7 +145,7 @@ mod tests {
                 requirements,
                 replaced,
                 keepable: Some(approved),
-                ..context(AgentSet::NONE)
+                ..context(&AgentSet::NONE)
             });
             assert!(prompt.contains(tasks::PLAN_DECOMPOSITION));
             assert_eq!(prompt.matches("TASK DECOMPOSITION:").count(), 1);
@@ -182,11 +182,12 @@ mod tests {
     fn only_a_chosen_ui_design_asks_the_user_about_its_sketch() {
         let sketched = AgentSet::NONE.with(OptionalAgent::UiDesign);
         let asks = |context| prompt(context).contains(prompts::PLANNER_MOCKUP_DECISION);
-        assert!(asks(context(sketched)));
-        assert!(!asks(context(AgentSet::default())));
+        assert!(asks(context(&sketched)));
+        let usual = AgentSet::default();
+        assert!(!asks(context(&usual)));
         assert!(!asks(PlannerPrompt {
             single_agent: true,
-            ..context(sketched)
+            ..context(&sketched)
         }));
     }
 
@@ -229,7 +230,7 @@ mod tests {
         for scope_context in [None, Some("Original request document text.")] {
             let prompt = prompt(PlannerPrompt {
                 scope_context,
-                ..context(AgentSet::default())
+                ..context(&AgentSet::default())
             });
             assert_eq!(prompt.matches("SESSION PHASE:").count(), 1);
             assert!(!prompt.contains("SESSION PHASE: planning. Scope:"));

@@ -467,7 +467,7 @@ impl Execution<'_> {
                 self.worker.clone(),
                 self.core
                     .config_snapshot()
-                    .resolve_chain(self.spec.kind, RoleKind::Executor),
+                    .task_chain(&self.spec, RoleKind::Executor),
                 self.workdir.clone(),
             )
         };
@@ -475,7 +475,10 @@ impl Execution<'_> {
         let continuation = failure
             .map(str::to_owned)
             .or_else(|| continuation(round, state, &self.spec));
-        let notice = announced_checks(self.core, &self.spec);
+        let notices = [
+            announced_checks(self.core, &self.spec),
+            self.own_agent_checks()?,
+        ];
         self.core.turn(setup, self.cancel, |_, inputs| {
             let spec = inputs.task_contract(
                 &self.spec,
@@ -487,12 +490,24 @@ impl Execution<'_> {
                 continuation.as_deref(),
                 &self.upstream,
             );
-            if !notice.is_empty() {
+            for notice in notices.iter().filter(|notice| !notice.is_empty()) {
                 prompt.push_str("\n\n");
-                prompt.push_str(&notice);
+                prompt.push_str(notice);
             }
             Ok(prompt)
         })
+    }
+}
+
+impl Execution<'_> {
+    /// An agent that the user added goes through the same checks as its
+    /// reviewer. The others find out what they were checked for afterwards.
+    fn own_agent_checks(&self) -> Result<String> {
+        if self.spec.own_agent.is_none() {
+            return Ok(String::new());
+        }
+        let checks = self.core.pin_review_risks(self.task, &self.spec)?;
+        Ok(tasks::own_agent_checks(&checks))
     }
 }
 
@@ -501,7 +516,7 @@ fn announced_checks(core: &Core, spec: &TaskContract) -> String {
     if !spec.changes_code() {
         return String::new();
     }
-    verification::announced_checks(&core.config_snapshot().verification.commands)
+    verification::announced_checks(&core.config_snapshot().commands())
 }
 
 fn worker_dirs(spec: &TaskContract, add_dirs: &[PathBuf]) -> Vec<PathBuf> {

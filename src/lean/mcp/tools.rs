@@ -3,6 +3,7 @@ use super::gateway::{
     State, TOOL, WAIT,
 };
 use super::{judged, schema};
+use crate::config::OwnAgents;
 use crate::lean::prompts;
 use serde_json::{Value, json};
 
@@ -208,6 +209,12 @@ pub(super) fn scoped_tool_list(state: &State) -> Vec<Value> {
     if names.contains(&SUBMIT_REFRAMING) {
         list.push(tool_json(SUBMIT_REFRAMING, &state.role, true));
     }
+    if let Some(submit) = list
+        .iter_mut()
+        .find(|tool| tool["name"] == SUBMIT_REQUIREMENTS)
+    {
+        submit["inputSchema"]["properties"]["agents"] = schema::suggested_agents(&state.own_agents);
+    }
     if matches!(state.role.as_str(), "orchestrator" | "comment-orchestrator") && state.interviewing
     {
         // The interview has no plan report to answer and no comments to
@@ -248,10 +255,10 @@ pub(super) fn scoped_tool_list(state: &State) -> Vec<Value> {
         // registered binding (legacy fixtures only) fall back to the
         // explicitly named shipped defaults.
         let obligations = match &state.review_selection {
-            Some(selected) => crate::lean::tasks::review_obligations(task, selected),
-            None => crate::lean::tasks::review_obligations(
+            Some(selected) => crate::lean::tasks::obligations_for(task, selected),
+            None => crate::lean::tasks::obligations_for(
                 task,
-                &crate::lean::risks::default_for_task(task),
+                crate::lean::risks::default_for_task(task),
             ),
         };
         checks["properties"] = obligations
@@ -320,7 +327,7 @@ pub(super) fn validate_review_transport(
     }))?;
     super::transport::ensure_body(prompt.len(), "serialized review prompt")?;
 
-    let obligations = crate::lean::tasks::review_obligations(contract, selection);
+    let obligations = crate::lean::tasks::obligations_for(contract, selection);
     let checks = obligations
         .iter()
         .map(|(id, _)| (id.clone(), json!({"status":"ok", "note":"x"})))
@@ -567,7 +574,7 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
                 "markdown":{"type":"string","description":prompts::TOOL_SUBMIT_REQUIREMENTS_MARKDOWN},
                 "title":{"type":"string","description":prompts::TOOL_SUBMIT_REQUIREMENTS_TITLE},
                 "branch":{"type":"string","description":prompts::TOOL_SUBMIT_REQUIREMENTS_BRANCH},
-                "agents":schema::suggested_agents()
+                "agents":schema::suggested_agents(&OwnAgents::new())
             }),
             vec!["turn", "markdown", "branch"],
         ),

@@ -274,7 +274,7 @@ impl Repair<'_> {
                 worker,
                 self.core
                     .config_snapshot()
-                    .resolve_chain(self.spec.kind, RoleKind::Executor),
+                    .task_chain(self.spec, RoleKind::Executor),
                 self.worktree.to_path_buf(),
             )
         }

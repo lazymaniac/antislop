@@ -1107,18 +1107,3 @@ fn a_scope_is_confirmed_together_with_its_agents() {
         assert_eq!(store.agents(&conversation).unwrap(), expected, "{agents}");
     }
 }
-
-#[test]
-fn an_unknown_agent_leaves_the_scope_unconfirmed() {
-    let (_dir, store, conversation, question) = scope_with_agents();
-    let answer =
-        format!("Interview answer ({question})\nAnswer: Confirm scope\nAgents: testing, linter");
-    let error = store
-        .add_message(&conversation, "user", &answer)
-        .unwrap_err();
-    assert!(
-        error.to_string().contains("unknown agent `linter`"),
-        "{error}"
-    );
-    assert_eq!(store.workflow(&conversation).unwrap().phase, "interview");
-}

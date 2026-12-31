@@ -522,7 +522,7 @@ impl Renaming {
         let project = init_project(&root.join(project_name));
         let (codex, agy) = fake_clis(&root);
         let config = test_config(&codex, &agy);
-        let config_path = root.join("antislop.toml");
+        let config_path = root.join("settings.toml");
         let text = common::fixture_config_toml(&codex, Some(&agy))
             .replace("local_commits = true", "local_commits = false");
         fs::write(&config_path, text).unwrap();
@@ -566,6 +566,7 @@ impl Renaming {
     fn cli(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_antislop"))
             .current_dir(&self.project)
+            .env("ANTISLOP_CONFIG_DIR", self.config_path.parent().unwrap())
             .args(args)
             .stdin(Stdio::null())
             .output()
@@ -808,12 +809,7 @@ fn a_running_daemon_defers_the_project_rename() {
     let notice = opened.notice.unwrap();
     assert!(notice.contains(&format!("pid {pid}")), "{notice}");
     assert!(notice.contains("reopening antislop"), "{notice}");
-    let chat = fixture.cli(&[
-        "chat",
-        "--config",
-        fixture.config_path.to_str().unwrap(),
-        "hi",
-    ]);
+    let chat = fixture.cli(&["chat", "hi"]);
     let shown = String::from_utf8_lossy(&chat.stderr);
     assert!(shown.contains(&notice), "{shown}");
     assert!(!compact.exists());

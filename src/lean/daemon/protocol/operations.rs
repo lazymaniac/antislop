@@ -278,10 +278,11 @@ operations! {
     },
     // Which binary the daemon runs and whether it is executing work.
     regular Control(ControlRequest) Identity,
-    regular Control(ControlRequest) GetConfig,
-    regular Control(ControlRequest) SetConfig {
-        toml: String,
-        expected_revision: String,
+    // The settings of the user and the exceptions of this project.
+    regular Control(ControlRequest) GetSettings,
+    regular Control(ControlRequest) ChangeSettings {
+        scope: crate::config::Scope,
+        changes: Vec<crate::config::Change>,
     },
     // Stops an idle daemon so a frontend from another build can replace it.
     regular Control(ControlRequest) Shutdown,

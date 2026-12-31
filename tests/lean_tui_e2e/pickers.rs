@@ -668,9 +668,9 @@ fn ui_pk_007() {
         display.find("paused").is_none()
     });
 
-    // The Configuration action opens the editor.
+    // The settings open too.
     fg.key(b"C");
-    fg.wait_text("Configuration (project)");
+    fg.wait_text("1 Programs");
     escape(&mut fg);
 
     // The Filter action opens the graph filter menu.

@@ -41,13 +41,13 @@ impl Core {
         let purpose = git::CommitPurpose::WorkspaceSnapshot;
         let measure = || {
             let current = git::snapshot(&path, purpose)?;
-            code_size::measure(&path, base, &current, &self.config_snapshot().code_size)
+            code_size::measure(&path, base, &current, &self.config_snapshot().limits())
         };
         self.measures_size(&spec).then(measure)
     }
 
     fn measures_size(&self, spec: &TaskContract) -> bool {
-        self.config_snapshot().code_size.enabled
+        self.config_snapshot().limits().measures()
             && spec.changes_code()
             && spec.kind != crate::config::WorkKind::Options
     }
@@ -66,7 +66,7 @@ impl Core {
         if !self.measures_size(spec) {
             return changes;
         }
-        let limits = &self.config_snapshot().code_size;
+        let limits = &self.config_snapshot().limits();
         let note = match code_size::measure(dir, base, result, limits) {
             Ok(report) => code_size::note(&report),
             Err(error) => format!("{}: {error}", prompts::SIZE_FAILED),

@@ -84,7 +84,12 @@ pub(crate) fn prepared_fixture(mut specs: Vec<TaskContract>) -> Vec<TaskContract
             .unwrap(),
         );
     }
-    order_graph(with_options(with_gates(specs, AgentSet::default()))).unwrap()
+    order_graph(with_options(with_gates(
+        specs,
+        &AgentSet::default(),
+        &Default::default(),
+    )))
+    .unwrap()
 }
 
 #[cfg(test)]
@@ -136,7 +141,7 @@ mod tests {
         early.quality_gate = false;
         early.depends_on.clear();
         plan.push(early);
-        let plan = with_gates(plan, AgentSet::default());
+        let plan = with_gates(plan, &AgentSet::default(), &Default::default());
         let audits = plan
             .iter()
             .filter(|t| t.kind == WorkKind::SecurityPerformance);

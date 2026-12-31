@@ -204,7 +204,7 @@ impl<'a> Rows<'a> {
         // In the column of the notes.
         let (title_width, _) = self.columns();
         let title = padded(&title, LEAD + STATE + title_width - 1, self.theme);
-        let note = Span::styled(" switched off in antislop.toml", self.theme.metadata());
+        let note = Span::styled(" switched off in the settings", self.theme.metadata());
         vec![Span::styled(title, self.heading()), note]
     }
 

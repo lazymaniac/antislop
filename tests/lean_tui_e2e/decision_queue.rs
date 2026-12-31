@@ -105,7 +105,7 @@ fn messages_containing(fixture: &Fixture, needle: &str) -> usize {
 
 fn live_approval_fixture() -> Fixture {
     // The fixture shows a Codex dialog, so the orchestrator has to be Codex.
-    let example = include_str!("../../examples/antislop.toml");
+    let example = include_str!("../fixtures/one-profile.toml");
     let config = example.replace("provider = \"agy\"", "provider = \"codex\"");
     assert_ne!(config, example, "the example profile no longer names agy");
     Fixture::with_options(

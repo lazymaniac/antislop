@@ -72,6 +72,7 @@ impl PlannedTask {
             depends_on: self.depends_on,
             result_inputs: self.result_inputs,
             kind: self.kind,
+            own_agent: None,
         }
     }
 }
@@ -149,8 +150,7 @@ fn order_authored_graph(tasks: Vec<TaskContract>) -> Result<Vec<TaskContract>> {
 }
 
 fn known_authored_dependency(tasks: &[TaskContract], dependency: &str) -> bool {
-    tasks.iter().any(|task| task.id == dependency)
-        || !GATES.iter().any(|gate| gate.id == dependency)
+    tasks.iter().any(|task| task.id == dependency) || !is_gate_id(dependency)
 }
 
 /// Stable topological order for edits that insert nodes before existing gates.

@@ -43,7 +43,7 @@ pub fn ui_rv_003() {
     let mut fixture = project();
     let mut tui = open(&mut fixture);
     check(&mut tui);
-    tui.wait_text("3 files");
+    tui.wait_text("2 files");
     tui.wait_text("1 uncommitted   1 new");
     tui.wait_text("src/new.rs");
     tui.wait_text("Checks that will run");
@@ -192,7 +192,7 @@ pub fn ui_rv_010() {
     );
     let mut tui = open(&mut fixture);
     check(&mut tui);
-    tui.wait_text("3 files");
+    tui.wait_text("2 files");
     gone(&mut tui, "1 new");
     tui.key(ENTER);
     tui.wait_text("finished");

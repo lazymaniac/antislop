@@ -10,6 +10,7 @@
 //! terminal events remain ignored there. No owner is cached across actions or
 //! conversation swaps.
 use super::review::ReviewScreen;
+use super::settings::SettingsScreen;
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,9 +63,9 @@ impl App {
                 .as_ref()
                 .is_some_and(|picker| !picker.confirm_delete),
             Config => self
-                .config_editor
+                .settings
                 .as_ref()
-                .is_some_and(|editor| editor.accepts_text()),
+                .is_some_and(SettingsScreen::is_typing),
             Flow => self.flow_editor.as_ref().is_some_and(|editor| {
                 !matches!(editor.mode, flow_editor::FlowEditMode::Retire { .. })
             }),
@@ -94,11 +95,7 @@ impl App {
             Attention
         } else if self.plan_history.is_some() {
             History
-        } else if self
-            .config_editor
-            .as_ref()
-            .is_some_and(|editor| editor.visible)
-        {
+        } else if self.settings_visible() {
             Config
         } else if self.flow_editor.is_some() {
             Flow

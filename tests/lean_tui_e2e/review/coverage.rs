@@ -24,8 +24,8 @@ fn held_project(
 ) -> Fixture {
     let held = common::held_command(directory);
     let config = format!(
-        "{}\n[verification]\ncommands = [{held:?}, {SECOND:?}]\n",
-        include_str!("../../../examples/antislop.toml")
+        "{}\n[commands.1]\nrun = {held:?}\n[commands.2]\nrun = {SECOND:?}\n",
+        include_str!("../../fixtures/one-profile.toml")
     );
     let options = FixtureOptions {
         custom_config_toml: Some(config),

@@ -290,16 +290,16 @@ fn config(cli: &Path, command: &str) -> Config {
     let base = common::fixture_config_toml(cli, None);
     let text = format!("{base}\n[code_size]\nmax_function_lines = 3\n");
     let mut config = Config::from_toml(&text).unwrap();
-    let none = WorkKind::ALL.map(|kind| (kind, Vec::new()));
-    config.review_risks = none.into();
-    let risk = json!([{"id": "R900", "problem": "A planted problem.", "detect": "Read."}]);
-    let risk = serde_json::from_value(risk).unwrap();
-    config.review_risks.insert(WorkKind::Implementation, risk);
+    for kind in WorkKind::ALL {
+        common::review_only_for(&mut config, kind, &[], &[]);
+    }
+    let planted = ["R900", "A planted problem.", "Read the file."];
+    common::review_only_for(&mut config, WorkKind::Implementation, &[planted], &[]);
     let log = cli.with_extension("runs");
     let logged = format!(
         "echo \"$(pwd) $(git rev-parse HEAD)\" >> '{}'; {command}",
         log.display()
     );
-    config.verification.commands = vec![logged];
+    common::run_commands(&mut config, &[&logged]);
     config
 }

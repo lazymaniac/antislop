@@ -1,4 +1,3 @@
-use super::config::DiscoveryTarget;
 use super::review::{Reply, ReviewScreen};
 use super::state::ResizeAnchors;
 use super::*;
@@ -80,33 +79,17 @@ pub enum Update {
         role: String,
         result: std::result::Result<Vec<details::AgentFinding>, String>,
     },
-    Config {
-        project: String,
-        save: bool,
-        reply: std::result::Result<Value, String>,
+    /// An answer to the settings panel of the project with this state directory.
+    Settings {
+        project: PathBuf,
+        reply: super::settings::SettingsReply,
     },
-    /// The configuration as the popup of agents asked for it, or the reply to
-    /// its save of `saved`.
+    /// The settings as the popup of agents asked for them, or `saved` with its
+    /// changes.
     AgentProfiles {
         conversation: ConversationKey,
-        saved: Option<String>,
-        reply: std::result::Result<Value, String>,
-    },
-    /// Models discovered for a profile's provider: a live CLI listing or the
-    /// built-in catalog fallback, with the raw failure reason when the live
-    /// path did not produce it. Tagged with the owning project's
-    /// state-directory identity and the editor's config path so a reply
-    /// reaches the active or background per-project editor, never the wrong
-    /// one. A reply whose generation moved on, whose profile entry changed
-    /// or whose provider, binary, command or args drifted is dropped before
-    /// it reaches the editor.
-    ModelCandidates {
-        project: String,
-        editor_path: String,
-        profile_path: Vec<String>,
-        target: DiscoveryTarget,
-        generation: u64,
-        result: crate::config::ModelListing,
+        saved: bool,
+        reply: std::result::Result<crate::config::Settings, String>,
     },
     Doing {
         conversation: ConversationKey,

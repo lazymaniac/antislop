@@ -29,12 +29,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
 
-/// `[code_size]` of the configuration: the largest values that need no
-/// attention.
+/// The largest values that need no attention. Kept with a code review, too, so
+/// that a reader has to accept what older versions wrote.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Limits {
-    pub enabled: bool,
     pub max_function_lines: usize,
     pub max_file_lines: usize,
     pub max_nesting: usize,
@@ -42,25 +41,29 @@ pub struct Limits {
     pub max_branches: usize,
     /// Globs from the repository root that are not measured.
     pub exclude: Vec<String>,
+    /// The rules that are switched off.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<Rule>,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            enabled: true,
             max_function_lines: 29,
             max_file_lines: 299,
             max_nesting: 3,
             max_parameters: 5,
             max_branches: 10,
             exclude: Vec::new(),
+            off: Vec::new(),
         }
     }
 }
 
 impl Limits {
-    pub(crate) fn is_default(&self) -> bool {
-        *self == Self::default()
+    /// Whether any rule is left to measure.
+    pub(crate) fn measures(&self) -> bool {
+        self.off.len() < Rule::ALL.len()
     }
 
     pub(crate) fn problem(&self) -> Option<(&'static str, &'static str)> {
@@ -75,7 +78,8 @@ impl Limits {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Rule {
     FunctionLines,
     FileLines,
@@ -94,6 +98,11 @@ impl Rule {
         Self::Branches,
         Self::TrailingSpaces,
     ];
+
+    /// The id of the check that asks for the rule.
+    pub fn check_id(self) -> String {
+        format!("size:{}", self.name())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,6 +153,8 @@ pub fn measure(dir: &Path, base: &str, result: &str, limits: &Limits) -> Result<
     let written = spaces.into_iter();
     let written = written.filter(|(path, _)| !generated.contains(path));
     report.places.extend(written.map(trailing_space));
+    let on = |place: &Place| !limits.off.contains(&place.rule);
+    report.places.retain(on);
     Ok(report)
 }
 

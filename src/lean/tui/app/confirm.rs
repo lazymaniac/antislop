@@ -196,10 +196,9 @@ impl App {
             || self.image_drafts.values().any(|images| !images.is_empty())
             || self.interview_forms.values().any(may_hold_unsent_answer)
             || self
-                .config_editor
-                .iter()
-                .chain(self.config_drafts.values())
-                .any(|editor| editor.is_dirty())
+                .settings
+                .as_ref()
+                .is_some_and(settings::SettingsScreen::has_unsaved_text)
     }
 
     pub(in crate::lean::tui) fn draw_confirm(&self, frame: &mut Frame, theme: &Theme) {

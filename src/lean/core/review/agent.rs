@@ -156,7 +156,7 @@ fn review_plan(
         Some(plan) => Some(core.plan_scope_context(conversation, plan)?),
         None => None,
     };
-    let agents = core.store.agents(conversation)?;
+    let agents = core.agents(conversation)?;
     let assignment = queued_assignment(core, conversation, role, plan, &specs)?;
     let recovery = queued_recovery(core, conversation, role, &assignment)?;
     core.review_with_assignment(

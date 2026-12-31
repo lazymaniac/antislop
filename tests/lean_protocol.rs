@@ -2,6 +2,7 @@
 mod code_review;
 mod common;
 mod support;
+use antislop::config::Config;
 use antislop::lean::daemon::{Client, Request};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -76,7 +77,7 @@ print(json.dumps({"event": "result", "result": {"conversation_id": "worker-1", "
 }
 
 fn write_config(dir: &Path, codex: &Path, agy: &Path) -> PathBuf {
-    let config_path = dir.join("antislop.toml");
+    let config_path = dir.join("settings.toml");
     let content = common::fixture_config_toml(codex, Some(agy));
     std::fs::write(&config_path, content).unwrap();
     config_path
@@ -992,23 +993,22 @@ fn the_manual_is_in_the_program() {
 }
 
 #[test]
-fn unattended_start_uses_global_state_without_a_trust_registry() {
+fn unattended_start_leaves_nothing_in_the_project() {
     let dir = common::tempdir();
     let root = dir.path().canonicalize().unwrap();
     let project = root.join("project");
     std::fs::create_dir(&project).unwrap();
     common::initialize_git_project(&project);
-    let codex = fake_codex(&root);
-    let agy = fake_agy(&root);
-    let config = write_config(&root, &codex, &agy);
-    std::fs::copy(&config, project.join("antislop.toml")).unwrap();
+    let home = root.join("config");
+    std::fs::create_dir(&home).unwrap();
+    let config = write_config(&home, &fake_codex(&root), &fake_agy(&root));
     let global = root.join("runtime");
     // A new project's state carries the project's name.
     let state = global.join("projects/project");
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
         .current_dir(&project)
         .env("ANTISLOP_STATE_ROOT", &global)
-        .env("ANTISLOP_CONFIG_DIR", root.join("config"))
+        .env("ANTISLOP_CONFIG_DIR", &home)
         .args(["chat", "--new"])
         .stdin(std::process::Stdio::null())
         .output()
@@ -1018,20 +1018,12 @@ fn unattended_start_uses_global_state_without_a_trust_registry() {
         antislop::lean::daemon::ControlRequest::Identity,
     ));
     let stopped = Client::stop(&state, true);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{said}");
     assert!(stopped.unwrap());
-    assert_eq!(
-        identity.unwrap()["config"],
-        project.join("antislop.toml").to_string_lossy().as_ref()
-    );
+    assert_eq!(identity.unwrap()["config"], config.to_str().unwrap());
     assert!(state.join("core.db").exists());
-    assert!(!project.join(".antislop").exists());
-    assert!(!root.join("config/trusted.json").exists());
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("Trust this directory"));
+    assert!(common::git_output(&project, &["status", "--porcelain"]).is_empty());
 }
 
 /// The reply budget counts payload bytes, but the first event of a page
@@ -1068,68 +1060,42 @@ fn an_oversized_first_event_still_advances_the_cursor() {
 }
 
 #[test]
-fn live_config_updates_are_validated_and_preserve_daemon_identity() {
+fn settings_change_in_a_running_daemon_and_wrong_ones_change_nothing() {
     let temp = common::tempdir();
-    let canonical = temp.path().canonicalize().unwrap();
-    let project = canonical.as_path();
-    common::initialize_git_project(project);
-    let codex = fake_codex(project);
-    let agy = fake_agy(project);
-    let config = write_config(project, &codex, &agy);
-    let state = project.join(".antislop");
-    let daemon = common::Daemon::start(project, &config, &state, None);
-    let before = daemon.call_raw(&json!({"op": "get_config"})).unwrap();
-    assert_eq!(
-        before["revision"],
-        antislop::hash(before["toml"].as_str().unwrap())
+    let root = temp.path().canonicalize().unwrap();
+    let project = root.join("project");
+    std::fs::create_dir(&project).unwrap();
+    common::initialize_git_project(&project);
+    let config = write_config(&root, &fake_codex(&root), &fake_agy(&root));
+    let state = root.join("state");
+    let daemon = common::Daemon::start(&project, &config, &state, None);
+    let get = || daemon.call_raw(&json!({"op": "get_settings"})).unwrap();
+    let change = |scope: &str, path: &[&str], value: Value| {
+        let change = json!({"path": path, "value": value});
+        daemon.call_raw(&json!({"op": "change_settings", "scope": scope, "changes": [change]}))
+    };
+    let pid = || daemon.call_raw(&json!({"op": "identity"})).unwrap()["pid"].clone();
+    let (before, started) = (get(), pid());
+    let refused = change(
+        "shared",
+        &["profiles", "agent", "provider"],
+        json!("nonsense"),
     );
-    let identity = daemon.call_raw(&json!({"op": "identity"})).unwrap();
-    assert!(
-        daemon
-            .call_raw(&json!({"op": "set_config", "toml": "invalid = ["}))
-            .is_err()
-    );
-    assert_eq!(
-        daemon.call_raw(&json!({"op": "get_config"})).unwrap(),
-        before
-    );
-    let text = before["toml"]
-        .as_str()
-        .unwrap()
-        .replace("local_commits = true", "local_commits = false")
-        .replace("effort = \"high\"", "effort = \"low\"");
-    assert_ne!(text, before["toml"].as_str().unwrap());
-    assert!(text.contains("local_commits = false"));
-    assert!(text.contains("effort = \"low\""));
-    let missing_revision = daemon
-        .call_raw(&json!({"op": "set_config", "toml": text}))
-        .unwrap_err();
-    assert!(
-        missing_revision.contains("expected_revision"),
-        "{missing_revision}"
-    );
-    daemon
-        .call_raw(
-            &json!({"op": "set_config", "toml": text, "expected_revision": before["revision"]}),
-        )
-        .unwrap();
-    assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
-    let stale = daemon.call_raw(&json!({"op": "set_config", "toml": before["toml"], "expected_revision": before["revision"]})).unwrap_err();
-    assert!(stale.contains("configuration changed"), "{stale}");
-    assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
-    assert_eq!(
-        daemon.call_raw(&json!({"op": "get_config"})).unwrap()["toml"],
-        text
-    );
-    assert_eq!(
-        daemon.call_raw(&json!({"op": "identity"})).unwrap()["pid"],
-        identity["pid"]
-    );
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(get(), before);
+
+    let commits = ["policy", "local_commits"];
+    change("project", &commits, json!(false)).unwrap();
+    assert_eq!(get()["shared"], before["shared"]);
+    assert_eq!(get()["project"]["policy"]["local_commits"], false);
+    assert!(Config::load(&config).unwrap().policy.local_commits);
+    change("shared", &commits, json!(false)).unwrap();
+    assert!(!Config::load(&config).unwrap().policy.local_commits);
+
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
-        .current_dir(project)
+        .current_dir(&project)
+        .env("ANTISLOP_CONFIG_DIR", &root)
         .arg("chat")
-        .arg("--config")
-        .arg(&config)
         .arg("--state")
         .arg(&state)
         .arg("--new")
@@ -1137,10 +1103,7 @@ fn live_config_updates_are_validated_and_preserve_daemon_identity() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        daemon.call_raw(&json!({"op": "identity"})).unwrap()["pid"],
-        identity["pid"]
-    );
+    assert_eq!(pid(), started, "the same daemon goes on");
 }
 
 #[test]

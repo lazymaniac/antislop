@@ -31,7 +31,7 @@ fn start_daemon(project: &Path, config: &Path, state: &Path, registry: &Path) ->
 fn setup<const N: usize>(root: &Path) -> (Daemon, [String; N], App, UpdateReceiver) {
     let project = root.join("project");
     let state = root.join("state");
-    let config = root.join("antislop.toml");
+    let config = root.join("settings.toml");
     std::fs::create_dir_all(&project).unwrap();
     common::initialize_git_project(&project);
     let codex = fake_cli(root, "codex");
@@ -68,7 +68,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     let (daemon, [conversation_id, rejection_id], mut app, updates) = setup(run.path());
     let project = run.path().join("project");
     let state = run.path().join("state");
-    let config = run.path().join("antislop.toml");
+    let config = run.path().join("settings.toml");
     let dialog_path = run.path().join("codex.dialog.turn");
     let key_path = run.path().join("codex.keys");
 

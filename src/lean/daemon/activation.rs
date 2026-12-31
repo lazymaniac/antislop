@@ -119,13 +119,19 @@ fn merged_path(current: Option<OsString>, requested: Option<&str>) -> Result<OsS
     std::env::join_paths(merged).map_err(|error| Error::Invalid(error.to_string()))
 }
 
+/// Tells whether the settings are still those of an earlier moment.
+fn settings_revision(shared: &Path, state: &Path) -> Result<String> {
+    let settings = Settings::load(shared, Some(state))?;
+    crate::hash_json(&serde_json::to_value(settings)?)
+}
+
 /// Executed by the target binary without opening or modifying runtime state.
 pub fn preflight(project: &Path, config: &Path, state: &Path) -> Result<Value> {
     Store::check_runtime_repository(
         &state.join("core.db"),
         &crate::lean::paths::project_identity(project)?,
     )?;
-    crate::lean::doctor::preflight(&Config::load(config)?)?;
+    crate::lean::doctor::preflight(&Settings::load(config, Some(state))?.config()?)?;
     Ok(json!({"build":build(),"project":project.canonicalize()?,"config":config.canonicalize()?}))
 }
 
@@ -200,7 +206,7 @@ pub(super) fn request(
         state: ActivationState::Validating,
         error: None,
         generation,
-        config_revision: crate::hash(std::fs::read(config)?),
+        config_revision: settings_revision(config, &core.state)?,
         log: Some(log),
         diagnostic_tail: None,
     };
@@ -236,7 +242,7 @@ pub(super) fn replacement_path(
         state: ActivationState::Validating,
         signature: String::new(),
         generation: None,
-        config_revision: crate::hash(std::fs::read(config)?),
+        config_revision: settings_revision(config, state)?,
         log: None,
         diagnostic_tail: None,
         error: None,
@@ -841,9 +847,9 @@ mod operation_tests {
 
     fn fixture() -> (tempfile::TempDir, Arc<Core>, PathBuf, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
-        let config = dir.path().join("antislop.toml");
+        let config = dir.path().join("settings.toml");
         std::fs::write(&config, crate::config::EXAMPLE_TOML).unwrap();
-        let core = Core::open(&dir.path().join("state"), Config::load(&config).unwrap()).unwrap();
+        let core = Core::open(&dir.path().join("state"), loaded(&config)).unwrap();
         let binary = dir.path().join("successor");
         std::fs::write(&binary,"#!/bin/sh\nif [ \"$1\" = --version ]; then cat version.json; exit; fi\nif [ \"$1\" = __runtime_preflight ]; then touch started; while [ -e hold ]; do sleep 0.02; done; cat preflight.json; exit; fi\necho UNEXPECTED >> unexpected\nexit 1\n").unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -851,6 +857,10 @@ mod operation_tests {
         std::fs::write(dir.path().join("version.json"),json!({"name":"antislop","build":build,"protocol":PROTOCOL_VERSION,"capabilities":["runtime_preflight"]}).to_string()).unwrap();
         std::fs::write(dir.path().join("preflight.json"),json!({"build":build,"project":dir.path().canonicalize().unwrap(),"config":config.canonicalize().unwrap()}).to_string()).unwrap();
         (dir, core, config, binary)
+    }
+
+    fn loaded(config: &Path) -> crate::config::Config {
+        crate::config::Config::load(config).unwrap()
     }
 
     #[track_caller]
@@ -976,7 +986,7 @@ mod operation_tests {
         assert_eq!(failed["error"], error.to_string());
         let state = core.state.clone();
         drop(core);
-        let reopened = Core::open(&state, Config::load(&config).unwrap()).unwrap();
+        let reopened = Core::open(&state, loaded(&config)).unwrap();
         assert!(active(&reopened).unwrap().is_none());
         assert_eq!(status(&state, Some("exec-failure")).unwrap(), failed);
         assert_eq!(
@@ -1097,7 +1107,11 @@ mod operation_tests {
         wait_for(|| dir.path().join("started").exists());
         std::fs::write(
             &config,
-            format!("{}\n# changed\n", std::fs::read_to_string(&config).unwrap()),
+            format!(
+                "{}\n[policy]\nsingle_agent = true\n",
+                crate::config::EXAMPLE_TOML
+                    .replace("[policy]\nlocal_commits = true\nsingle_agent = false\n", "")
+            ),
         )
         .unwrap();
         std::fs::remove_file(dir.path().join("hold")).unwrap();
@@ -1106,7 +1120,7 @@ mod operation_tests {
             status(&core.state, Some("changed")).unwrap()["error"]
                 .as_str()
                 .unwrap()
-                .contains("configuration changed")
+                .contains("settings changed")
         );
         for state in [ActivationState::Validating, ActivationState::WaitingForIdle] {
             let mut operation = storage::load(&core.store.db(), Some("changed"), false)
@@ -1142,7 +1156,7 @@ mod operation_tests {
         wait_for(|| core.runtime_activation_cancels.lock().unwrap().is_empty());
         let state = core.state.clone();
         drop(core);
-        let restored = Core::open(&state, Config::load(&config).unwrap()).unwrap();
+        let restored = Core::open(&state, loaded(&config)).unwrap();
         assert!(pending(&restored));
         assert!(!restored.busy());
         assert_eq!(
@@ -1169,7 +1183,7 @@ mod operation_tests {
         );
         drop(restored);
         std::fs::write(state.join("stopped"), []).unwrap();
-        let stopped = Core::open(&state, Config::load(&config).unwrap()).unwrap();
+        let stopped = Core::open(&state, loaded(&config)).unwrap();
         assert!(!stopped.busy());
         assert_eq!(
             stopped

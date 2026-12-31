@@ -659,22 +659,11 @@ fn text_owners_insert_every_printable() {
             |app| app.picker.as_ref().unwrap().query.clone(),
         ),
         (
-            "configuration field",
+            "a text of the settings",
+            |app| app.settings = Some(settings::SettingsScreen::typing("")),
             |app| {
-                let mut editor =
-                    config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into())
-                        .unwrap();
-                editor.selected = editor
-                    .fields
-                    .iter()
-                    .position(|field| field.path.last().is_some_and(|key| key == "binary"))
-                    .unwrap();
-                editor.fields[editor.selected].input = InputBuffer::new();
-                app.config_editor = Some(editor);
-            },
-            |app| {
-                let editor = app.config_editor.as_ref().unwrap();
-                editor.fields[editor.selected].input.text.clone()
+                let prompt = app.settings.as_ref().unwrap().prompt.as_ref();
+                prompt.unwrap().input.text.clone()
             },
         ),
         (

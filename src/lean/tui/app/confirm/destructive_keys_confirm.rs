@@ -1,8 +1,8 @@
 use super::*;
 use crate::lean::daemon::{Client, socket};
-use crate::lean::tui::config::ConfigEditor;
 use crate::lean::tui::decision_queue::PromptFocus;
 use crate::lean::tui::input_owner::{InputKind, InputOwner, Mode};
+use crate::lean::tui::settings::SettingsScreen;
 use crate::lean::tui::tests::terminal_text;
 use crate::lean::tui::tests::{left_press, mouse_event};
 use crate::lean::tui::view::Comment;
@@ -336,8 +336,10 @@ fn with_question(app: &mut App) {
     app.sync_interview();
 }
 
-fn config_editor() -> ConfigEditor {
-    ConfigEditor::new(crate::config::EXAMPLE_TOML, "project.toml".into()).unwrap()
+/// The settings while a name is typed, hidden by a jump to something urgent.
+fn hidden_settings(app: &mut App, typed: &str) {
+    app.settings = Some(SettingsScreen::typing(typed));
+    app.hide_settings();
 }
 
 fn typed_answer(app: &mut App) {
@@ -406,7 +408,7 @@ fn quit_ignores_a_typed_answer_once_its_question_is_resolved_elsewhere() {
 
 #[test]
 fn quit_asks_when_anything_is_unsent() {
-    let unsent: [fn(&mut App); 14] = [
+    let unsent: [fn(&mut App); 13] = [
         |app| app.input = InputBuffer::with_text("draft"),
         |app| {
             let other = app.conversation_key("other");
@@ -442,18 +444,8 @@ fn quit_asks_when_anything_is_unsent() {
             assert!(!app.interview_visible());
         },
         |app| {
-            app.config_editor = Some(config_editor());
-            typed(app, "x");
-            press(app, KeyCode::Esc);
-            assert!(app.config_editor.as_ref().unwrap().is_dirty());
+            hidden_settings(app, "x");
             assert_eq!(app.input_owner(InputKind::Key), InputOwner::Navigation);
-        },
-        |app| {
-            app.config_editor = Some(config_editor());
-            typed(app, "x");
-            press(app, KeyCode::Esc);
-            let draft = app.config_editor.take().unwrap();
-            app.config_drafts.insert("other project".into(), draft);
         },
         send_chat,
         |app| {
@@ -484,15 +476,14 @@ fn quit_asks_when_anything_is_unsent() {
 }
 
 #[test]
-fn quit_ignores_a_sent_answer_and_an_unchanged_configuration() {
+fn quit_ignores_a_sent_answer_and_an_empty_text_of_the_settings() {
     let mut app = App::test_app();
     with_question(&mut app);
     let conversation = app.active_conversation_key();
     let form = app.interview_forms.get_mut(&conversation).unwrap();
     form.input = InputBuffer::with_text("delivered");
     form.sent = true;
-    app.config_editor = Some(config_editor());
-    press(&mut app, KeyCode::Esc);
+    hidden_settings(&mut app, "");
     app.set_focus(Focus::Graph);
     assert!(!press(&mut app, KeyCode::Char('q')));
     assert!(app.confirm.is_none());

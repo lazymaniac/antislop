@@ -40,7 +40,7 @@ impl View {
         if let Some(criterion) = criteria.find(|criterion| criterion.id == code) {
             return CheckWords::Holds(&criterion.text);
         }
-        if let Some((_, name)) = FLAWS.iter().find(|(known, _)| *known == code) {
+        if let Some(name) = flaw(code) {
             return CheckWords::Flaw(name);
         }
         let rounds = self
@@ -53,6 +53,13 @@ impl View {
         });
         CheckWords::Own(written.into_iter().next())
     }
+}
+
+/// What the check `code` looks for, if antislop ships it.
+pub fn flaw(code: &str) -> Option<&'static str> {
+    let mut flaws = FLAWS.iter();
+    let known = flaws.find(|(known, _)| *known == code);
+    known.map(|(_, name)| *name)
 }
 
 /// The checks antislop ships, each as the flaw it looks for.

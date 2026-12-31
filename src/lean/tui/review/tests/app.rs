@@ -7,6 +7,7 @@ use crate::lean::tui::decision_queue::PromptFocus;
 use crate::lean::tui::input_owner::{InputKind, InputOwner};
 use crate::lean::tui::planhistory::Browser;
 use crate::lean::tui::review::Tab;
+use crate::lean::tui::settings::SettingsScreen;
 use crate::lean::tui::tests::key_ctrl;
 use crate::lean::tui::{Editor, InputBuffer, NavigationFocus, Screen};
 
@@ -164,29 +165,12 @@ fn opening_takes_the_keys_from_settings_and_plan_history() {
     assert_eq!(app.input_owner(InputKind::Key), InputOwner::Review);
 }
 
-fn settings_reply(app: &mut App) {
-    let toml = crate::config::EXAMPLE_TOML;
-    app.apply_update(Update::Config {
-        project: app.client.state_dir().to_string_lossy().into_owned(),
-        save: false,
-        reply: Ok(json!({"toml": toml, "path": "/project/antislop.toml"})),
-    });
-}
-
-#[test]
-fn a_late_settings_reply_stays_hidden_under_the_screen() {
-    let mut app = opened();
-    settings_reply(&mut app);
-    assert!(app.config_editor.is_some());
-    assert_eq!(app.input_owner(InputKind::Key), InputOwner::Review);
-}
-
 #[test]
 fn settings_open_from_another_session_are_drawn_instead_of_the_screen() {
     let mut app = opened();
     let first = app.conversation.clone();
     app.open("other".into());
-    settings_reply(&mut app);
+    app.settings = Some(SettingsScreen::loaded(&[]));
     app.open(first);
     assert!(app.review_visible());
     assert_eq!(app.input_owner(InputKind::Key), InputOwner::Config);

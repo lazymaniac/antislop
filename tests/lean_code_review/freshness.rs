@@ -142,7 +142,10 @@ fn lines_are_found_on_main_in_the_working_tree_or_nowhere() {
     assert_eq!(judged(&project, &review), expected);
     let preview = preview(&project);
     assert_eq!(preview.fixes, 6);
-    assert_eq!(preview.recommendation.unwrap().agents, AgentSet::default());
+    assert_eq!(
+        preview.recommendation.as_ref().unwrap().agents,
+        AgentSet::default()
+    );
 }
 
 #[test]
@@ -176,7 +179,7 @@ fn size_findings_are_matched_by_measuring_again() {
         (later, Freshness::NotOnMain),
     ]);
     assert_eq!(judged(&project, &review), before);
-    let agents = preview(&project).recommendation.unwrap().agents;
+    let agents = preview(&project).recommendation.clone().unwrap().agents;
     assert_eq!(agents, contained_change());
 
     write(&project.root, "src/long.rs", &format!("// moved\n\n{LONG}"));

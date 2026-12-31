@@ -167,6 +167,7 @@ mod tests {
             delivery: None,
             deferred: false,
             quality_gate: false,
+            own_agent: None,
             options_for: None,
             open_decisions: None,
             planning_inputs: Vec::new(),

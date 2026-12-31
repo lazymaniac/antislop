@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::ProviderKind;
 use crate::lean::git::test_observation;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -10,11 +11,7 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>, String, String) {
     git::ok(&project, &["init", "-q"]).unwrap();
     std::fs::write(project.join("input"), "before").unwrap();
     git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
-    let mut config = Config::example();
-    for provider in config.providers.values_mut() {
-        provider.binary = std::env::current_exe().unwrap();
-        provider.command = None;
-    }
+    let config = Config::running(ProviderKind::Agy, std::env::current_exe().unwrap());
     let core = Core::open(&dir.path().join("state"), config).unwrap();
     let conversation = core.store.test_conversation(&project).id;
     core.store

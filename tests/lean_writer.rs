@@ -1,8 +1,11 @@
 mod common;
 mod support;
 use antislop::{
-    config::Config,
-    lean::{Core, tasks::AgentSet},
+    config::{Config, WorkKind},
+    lean::{
+        Core,
+        tasks::{AgentSet, OptionalAgent},
+    },
 };
 use common::after_cleanup;
 use serde_json::Value;
@@ -1344,19 +1347,10 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
     // Publish catalog B before the independent request: the request
     // captures B (custom and edited ids, removed defaults gone), while
     // the task's A-pinned verdict and pin stay untouched.
-    {
-        let mut parsed = Config::from_toml(&format!(
-            "{}\n[[review_risks.implementation]]\nid = \"R9001\"\nproblem = \"Independent custom problem\"\ndetect = \"Independent custom detection\"\n[[review_risks.implementation]]\nid = \"R022\"\nproblem = \"Edited independent problem\"\ndetect = \"Edited independent detection\"\n",
-            include_str!("../examples/antislop.toml")
-        ))
-        .unwrap();
-        let current = core.config_snapshot();
-        parsed.providers = current.providers.clone();
-        parsed.profiles = current.profiles.clone();
-        parsed.routing = current.routing.clone();
-        parsed.orchestrator = current.orchestrator.clone();
-        core.replace_config(parsed);
-    }
+    let mut config = (*core.config_snapshot()).clone();
+    let own = ["R9001", "R9002"].map(|id| [id, "Independent problem", "Independent detection"]);
+    common::review_only_for(&mut config, WorkKind::Implementation, &own, &["R211"]);
+    core.replace_config(config);
     after_cleanup(|| core.review_change(&conversation, &plan, "t1"));
     assert!(
         core.review_change(&conversation, &plan, "t1").is_err(),
@@ -1404,12 +1398,10 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
     assert!(retained.done);
     let selected: Vec<Value> = serde_json::from_str(&retained.text).unwrap();
     assert_eq!(reviews[1]["selected_risks"]["count"], selected.len());
-    assert_eq!(selected.len(), 2);
-    assert_eq!(selected[0]["id"], "R9001");
-    assert_eq!(selected[1]["id"], "R022");
-    assert!(prompt.contains("Independent custom problem"));
-    assert!(prompt.contains("Edited independent problem"));
-    assert!(!prompt.contains("- R023:"));
+    let ids: Vec<_> = selected.iter().map(|check| &check["id"]).collect();
+    assert_eq!(ids, ["R211", "R9001", "R9002"]);
+    assert!(prompt.contains("Independent problem") && prompt.contains("- R211:"));
+    assert!(!prompt.contains("- R212:"));
     for entry in &selected {
         let id = entry["id"].as_str().unwrap();
         assert!(
@@ -1505,9 +1497,9 @@ fn an_applied_change_gives_its_card_the_effect_and_the_full_coverage() {
     // the common checks and the kind's checklist — all answered ok.
     let spec: antislop::lean::tasks::TaskContract =
         serde_json::from_value(task.spec.clone()).unwrap();
-    let obligations = antislop::lean::tasks::review_obligations(
+    let obligations = antislop::lean::tasks::obligations_for(
         &spec,
-        &antislop::lean::risks::default_for_task(&spec),
+        antislop::lean::risks::default_for_task(&spec),
     );
     assert_eq!(feedback["coverage"]["total"], obligations.len());
     assert_eq!(
@@ -1662,7 +1654,7 @@ fn run_with_project_check(
     let core = Core::open(
         &project.join(".antislop"),
         config_with(&codex, &agy, |text| {
-            format!("{text}\n[verification]\ncommands = [{command:?}]\n")
+            format!("{text}\n[commands.1]\nrun = {command:?}\n")
         }),
     )
     .unwrap();
@@ -1932,7 +1924,6 @@ fn a_hygiene_issue_returns_the_change_to_the_writer_and_stays_on_the_card() {
             antislop::lean::risks::default_for_task(&spec)
         )
         .len()
-            + antislop::lean::tasks::HYGIENE_OBLIGATION_IDS.len()
     );
     assert_eq!(feedback["coverage"]["missing"], 0);
     assert_eq!(feedback["coverage"]["unknown"], serde_json::json!([]));
@@ -2056,9 +2047,9 @@ fn a_read_only_card_says_not_applicable_and_counts_only_real_obligations() {
     assert_eq!(feedback["effect"], "README read; 3 notes filed");
     let spec: antislop::lean::tasks::TaskContract =
         serde_json::from_value(task.spec.clone()).unwrap();
-    let obligations = antislop::lean::tasks::review_obligations(
+    let obligations = antislop::lean::tasks::obligations_for(
         &spec,
-        &antislop::lean::risks::default_for_task(&spec),
+        antislop::lean::risks::default_for_task(&spec),
     );
     assert_eq!(feedback["coverage"]["total"], obligations.len());
     // The invented id is counted nowhere; a domain risk that does not apply
@@ -2384,6 +2375,54 @@ fn card(core: &Core, conversation: &str, spec_id: &str) -> (Value, Value) {
         task.feedback.expect("the task ended with card feedback"),
         last.payload["feedback"].clone(),
     )
+}
+
+/// An agent that the user added works after the writers. It and its reviewer
+/// read the same checks: one from the library and one that the user wrote.
+#[test]
+fn an_agent_of_the_users_own_answers_for_the_checks_of_its_reviewer() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = project(dir.path());
+    let (codex, agy) = fake_clis(dir.path());
+    let script = std::fs::read_to_string(&agy).unwrap();
+    std::fs::write(&agy, script.replace("\"git diff\" in prompt", "True")).unwrap();
+    let config = config_with(&codex, &agy, |text| {
+        text + r#"
+[agents."Clear words"]
+task = "Reads every text that people see."
+[own_checks.R900]
+problem = "A text blames the reader."
+detect = "Read every message aloud."
+[checks."Clear words"]
+R211 = true
+R900 = true
+"#
+    });
+    let core = Core::open(&project.join(".antislop"), config).unwrap();
+    let agents = AgentSet::NONE.with(OptionalAgent::Own("Clear words".into()));
+    let conversation = run_plan_with_agents(&core, &project, agents);
+
+    let plan = core.store.latest_plan(&conversation).unwrap();
+    let task = plan
+        .iter()
+        .find(|task| task.spec["own_agent"] == "Clear words");
+    let task = task.expect("a task of the agent");
+    assert_eq!(task.status, "approved", "{:?}", task.report);
+    let calls = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
+    let prompts = calls.lines().map(|call| {
+        let call: Value = serde_json::from_str(call).unwrap();
+        call["args"].as_array().unwrap().last().unwrap().to_string()
+    });
+    let about: Vec<_> = prompts
+        .filter(|prompt| prompt.contains("Reads every text that people see."))
+        .filter(|prompt| prompt.contains("- R211: ") && prompt.contains("- R900: A text blames"))
+        .collect();
+    let reviews = about
+        .iter()
+        .filter(|prompt| prompt.contains("independent Task Reviewer"));
+    assert_eq!((about.len(), reviews.count()), (2, 1), "{about:#?}");
+    let of_code = |prompt: &String| prompt.contains("- H001: ");
+    assert!(!about.iter().any(of_code), "it changes no code");
 }
 
 fn read_only_clis(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {

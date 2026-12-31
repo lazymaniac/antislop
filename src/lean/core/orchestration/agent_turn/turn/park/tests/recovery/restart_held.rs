@@ -42,7 +42,7 @@ impl Harness {
             )
             .unwrap();
         store
-            .choose_agents(&self.conversation, AgentSet::NONE)
+            .choose_agents(&self.conversation, &AgentSet::NONE)
             .unwrap();
         self.asked("plan this")
     }

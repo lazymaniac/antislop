@@ -98,7 +98,7 @@ pub(super) fn route(context: &Context<'_>, request: ConversationRequest) -> Resu
             agents,
         } => {
             context.check_conversation(&conversation)?;
-            planning::choose_agents(core, &conversation, agents)?
+            planning::choose_agents(core, &conversation, &agents)?
         }
         RestartOrchestrator { conversation, .. } => {
             context.check_conversation(&conversation)?;

@@ -189,17 +189,17 @@ fn a_valid_catalog_over_1024_entries_retains_exact_ordered_selection() {
 }
 
 fn pin_large_catalog(count: usize) -> (crate::lean::tasks::TaskContract, Vec<ReviewRiskSelection>) {
-    let entries: String = (0..count)
-        .map(|index| {
-            format!(
-                "[[review_risks.analysis]]\nid = \"R{}\"\nproblem = \"Problem {index}\"\ndetect = \"Check {index}\"\n",
-                10000 - index
-            )
-        })
-        .collect();
-    let config =
-        crate::config::Config::from_toml(&format!("{}\n{entries}", crate::config::EXAMPLE_TOML))
-            .unwrap();
+    let mut config = crate::config::Config::example();
+    let analysis = config.checks.entry("analysis".into()).or_default();
+    for index in 0..count {
+        let id = format!("R{}", 10000 + index);
+        analysis.insert(id.clone(), true);
+        let check = crate::config::OwnCheck {
+            problem: format!("Problem {index}"),
+            detect: format!("Check {index}"),
+        };
+        config.own_checks.insert(id, check);
+    }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.db");
     let store = Store::open(&path).unwrap();
@@ -210,9 +210,8 @@ fn pin_large_catalog(count: usize) -> (crate::lean::tasks::TaskContract, Vec<Rev
         .into_iter()
         .map(|(id, text)| ReviewRiskSelection::new(id, text))
         .collect();
-    assert_eq!(expected.len(), count);
-    assert_eq!(expected[0].id, "R10000");
-    assert_eq!(expected[count - 1].id, format!("R{}", 10001 - count));
+    let shipped = crate::lean::risks::default_for_task(&contract).len();
+    assert_eq!(expected.len(), count + shipped);
     assert_eq!(
         store
             .get_or_pin_review_risks(&task.id, 0, 0, &expected)
@@ -246,7 +245,7 @@ fn large_pinned_catalog_review_has_room_for_mandatory_coverage() {
     assert_large_catalog_settlement(&contract, &selected);
     assert_goal_and_criteria_without_risks(&contract);
     let checks: serde_json::Map<String, Value> =
-        crate::lean::tasks::review_obligations(&contract, &selected)
+        crate::lean::tasks::obligations_for(&contract, &selected)
             .into_iter()
             .map(|(id, _)| (id, json!({"status": "ok", "note": "x"})))
             .collect();
@@ -502,8 +501,6 @@ fn new_review_risk_candidates_are_validated_before_pinning() {
         sel("R", "text"),
         sel("R1", " "),
         sel("R1", "bad\ntext"),
-        ReviewRiskSelection::new(format!("R{}", "1".repeat(16)), "text"),
-        sel("R1", &"x".repeat(528)),
     ];
     for candidate in invalid {
         let error = store
@@ -519,7 +516,7 @@ fn new_review_risk_candidates_are_validated_before_pinning() {
             .get_or_pin_review_risks(&task.id, 0, 0, &duplicate)
             .unwrap_err()
             .to_string()
-            .contains("repeats id"),
+            .contains("the id repeats"),
     );
     assert_eq!(marker_count(&store, &task.id, 0), 0);
 
@@ -541,7 +538,7 @@ fn new_review_risk_candidates_are_validated_before_pinning() {
         .get_or_pin_review_risks(&task.id, 0, 0, &[sel("goal", "invalid")])
         .unwrap_err()
         .to_string();
-    assert!(error.contains("reserved"), "{error}");
+    assert!(error.contains("no id of a check"), "{error}");
     assert_eq!(
         store.review_risk_binding(&task.id, 0).unwrap(),
         ReviewRiskBinding::Pinned(first)
@@ -588,8 +585,8 @@ fn historical_oversized_pins_are_read_and_carried_exactly() {
         .obligation_projection(&source.id, 0, &contract)
         .unwrap();
     let projection = projection.as_array().unwrap();
-    // The goal, the criterion and the check of its texts.
-    assert_eq!(projection.len(), historical.len() + 3);
+    // The goal and the criterion come first.
+    assert_eq!(projection.len(), historical.len() + 2);
     assert_eq!(projection[2]["id"], historical[0].id);
     assert_eq!(projection[2]["text"], historical[0].text);
     drop(store);
@@ -1005,7 +1002,7 @@ fn assert_large_catalog_verdict_rules(
     contract: &crate::lean::tasks::TaskContract,
     selected: &[(String, String)],
 ) {
-    let obligations = crate::lean::tasks::review_obligations(contract, selected);
+    let obligations = crate::lean::tasks::obligations_for(contract, selected);
     let error = |verdict| review_error(contract, selected, verdict).unwrap();
     let (first, last) = (&selected[0].0, &selected[selected.len() - 1].0);
 
@@ -1094,7 +1091,7 @@ fn assert_large_catalog_settlement(
 /// An empty risk selection still owes the goal and the authored criteria, and
 /// leaves no extra room for discretionary bytes.
 fn assert_goal_and_criteria_without_risks(contract: &crate::lean::tasks::TaskContract) {
-    let obligations = crate::lean::tasks::review_obligations(contract, &[]);
+    let obligations = crate::lean::tasks::obligations_for(contract, &[]);
     assert!(obligations.len() > 1);
     assert_eq!(review_error(contract, &[], all_ok(&obligations)), None);
     for (id, _) in &obligations {

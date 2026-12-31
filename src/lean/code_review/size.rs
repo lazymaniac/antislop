@@ -1,6 +1,5 @@
 //! The size rules of a review, measured by the runtime without a model.
 
-use super::inventory::size_id;
 use super::{CheckResult, CheckStatus, FindingState, NewFinding, Origin, Resolved, Severity};
 use crate::Result;
 use crate::lean::code_size::{self, Effect, Limits, Place, Report, Rule, Unmeasured};
@@ -50,7 +49,7 @@ pub fn measure_sizes(
     resolved: &Resolved,
     limits: &Limits,
 ) -> Result<Option<Report>> {
-    if !limits.enabled {
+    if !limits.measures() {
         return Ok(None);
     }
     measure_scope(repository, resolved, limits).map(Some)
@@ -110,7 +109,7 @@ fn finding(place: &Place) -> NewFinding {
     };
     let named = |name| format!(prompts::template!(SIZE_EVIDENCE), name = name);
     NewFinding {
-        check: size_id(place.rule),
+        check: place.rule.check_id(),
         origin: Origin::Measured,
         severity,
         state,
@@ -143,7 +142,7 @@ fn check(
     unmeasured: &[Unmeasured],
     source: bool,
 ) -> CheckResult {
-    let id = size_id(rule);
+    let id = rule.check_id();
     let mut own = findings.iter().filter(|finding| finding.check == id);
     let (status, note) = if own.any(|finding| finding.state == FindingState::Open) {
         (CheckStatus::Failed, unmeasured_note(rule, unmeasured))
@@ -178,7 +177,7 @@ fn unmeasured_note(rule: Rule, unmeasured: &[Unmeasured]) -> String {
 
 fn switched_off(rule: Rule) -> CheckResult {
     CheckResult {
-        check: size_id(rule),
+        check: rule.check_id(),
         status: CheckStatus::SwitchedOff,
         note: String::new(),
     }

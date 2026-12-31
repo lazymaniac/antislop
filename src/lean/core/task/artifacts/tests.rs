@@ -1005,13 +1005,13 @@ print(json.dumps({{'event':'result', 'result':{{'conversation_id':role, 'status'
     cli_fixture::interactive(&cli);
     for profile in config.profiles.values_mut() {
         profile.provider = crate::config::ProviderKind::Agy;
-        profile.binary = None;
+        profile.command = None;
     }
     config
         .providers
         .get_mut(&crate::config::ProviderKind::Agy)
         .unwrap()
-        .binary = cli;
+        .command = cli.into();
     let targets = [
         "tests/lean_tui_navigation_sequence.rs",
         "tests/lean_tui_recovery_sequence.rs",

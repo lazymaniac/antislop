@@ -1,14 +1,9 @@
 # When a provider stops
 
-A profile can name others that go on when its provider stops it:
-
-    [profiles.planner]
-    provider = "claude"
-    effort = "high"
-    fallback = ["planner-backup"]
-
-In the settings, `Enter` on the field fallback opens the list. Backups are tried
-in order, each one once per turn. The backups of a backup come right after it.
+A profile can name others that go on when its provider stops it. In the
+settings, `C`, open the profile and then "Takes over": the profiles you tick are
+tried in the order you ticked them, each one once per turn. The backups of a
+backup come right after it.
 
 ## What switches
 

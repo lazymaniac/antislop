@@ -52,7 +52,7 @@ impl NavigationFixture {
             "NATIVE PTY READY — press one key to confirm CLI input",
         )
         .unwrap();
-        let config = project.join("antislop.toml");
+        let config = project.join("settings.toml");
         let content = common::fixture_config_toml(&fixture, None);
         fs::write(&config, content).unwrap();
         let state = root.join("s");
@@ -139,7 +139,7 @@ print(json.dumps({"event":"result","result":{"conversation_id":"navigation-worke
         instrument_local_native_key_reader(&agy);
         fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let config = project.join("antislop.toml");
+        let config = project.join("settings.toml");
         let content = common::fixture_config_toml(&codex, Some(&agy));
         fs::write(&config, content).unwrap();
         let state = root.join("state");

@@ -3,12 +3,12 @@
 use super::brief::SIZE_CHECK;
 use super::security::{PERFORMANCE_GATE, SECURITY_GATE, security_checks, with_security};
 use super::{Reviewed, Topic};
-use crate::config::review_risks::{code_review_use, effective, problem_of, shipped};
-use crate::config::{CodeReviewUse, Config, RiskCheck, WorkKind};
+use crate::config::review_risks::{code_review_use, kinds_with, library, problem_of, render_check};
+use crate::config::{CodeReviewUse, Config, EVERY_CHANGE, WorkKind};
+use crate::hash;
 use crate::lean::code_size::{Limits, Rule};
 use crate::lean::tasks::{GATES, Gate};
-use crate::lean::{prompts, risks, tasks};
-use crate::{Result, hash};
+use crate::lean::{prompts, tasks};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -60,7 +60,7 @@ pub struct Check {
     pub id: String,
     pub source: Source,
     pub text: String,
-    /// False when the project configuration switched the check off.
+    /// False when the settings switched the check off.
     pub enabled: bool,
     /// The files it judges; reviews stored before it was known gave every
     /// check every file.
@@ -81,38 +81,31 @@ impl Check {
 }
 
 /// The checks that fit what is reviewed and what the review looks for,
-/// including the ones the configuration switched off.
-pub fn inventory(config: &Config, reviewed: Reviewed) -> Result<Vec<Check>> {
+/// including the ones the settings switched off.
+pub fn inventory(config: &Config, reviewed: Reviewed) -> Vec<Check> {
     let mut checks = match reviewed.topic {
-        Topic::Quality => quality_checks(config)?,
+        Topic::Quality => quality_checks(config),
         Topic::Security => security_checks(config),
-        Topic::Both => with_security(quality_checks(config)?, config),
+        Topic::Both => with_security(quality_checks(config), config),
     };
     checks.retain(|check| reviewed.fits(check));
-    Ok(checks)
+    checks
 }
 
-fn quality_checks(config: &Config) -> Result<Vec<Check>> {
-    let mut checks: Vec<Check> = size_checks(&config.code_size).collect();
-    checks.extend(command_checks(&config.verification.commands));
-    for kind in WorkKind::ALL {
-        checks.extend(risk_checks(config, kind)?);
-    }
-    checks.extend(hygiene_checks());
-    checks.extend(gate_checks());
-    Ok(checks)
+fn quality_checks(config: &Config) -> Vec<Check> {
+    size_checks(&config.limits())
+        .chain(command_checks(&config.commands()))
+        .chain(risk_checks(config))
+        .chain(hygiene_checks(config))
+        .chain(gate_checks())
+        .collect()
 }
 
 fn size_checks(limits: &Limits) -> impl Iterator<Item = Check> {
     Rule::ALL.into_iter().map(|rule| Check {
-        enabled: limits.enabled,
-        ..Check::new(size_id(rule), Source::Size, size_text(rule, limits))
+        enabled: !limits.off.contains(&rule),
+        ..Check::new(rule.check_id(), Source::Size, size_text(rule, limits))
     })
-}
-
-/// The id of the check of a size rule.
-pub(super) fn size_id(rule: Rule) -> String {
-    format!("size:{}", rule.name())
 }
 
 fn size_text(rule: Rule, limits: &Limits) -> String {
@@ -151,31 +144,28 @@ fn command_checks(commands: &[String]) -> impl Iterator<Item = Check> {
     })
 }
 
-/// The effective risks of one kind, then the shipped ones the project dropped.
-fn risk_checks(config: &Config, kind: WorkKind) -> Result<Vec<Check>> {
-    let texts = risks::try_effective_for_kind(config, kind)?.into_iter();
-    let kept = effective(config, kind);
-    let check = |(risk, (id, text)): (&RiskCheck, _)| Check {
-        used: code_review_use(kind, risk),
-        ..Check::new(id, Source::Risk(kind), text)
-    };
-    let mut checks: Vec<Check> = kept.iter().zip(texts).map(check).collect();
-    let rows = shipped().get(&kind).into_iter().flatten();
-    let rows = rows.zip(risks::default_for_kind(kind));
-    let dropped = rows.filter(|(risk, _)| !kept.iter().any(|row| row.id == risk.id));
-    checks.extend(dropped.map(|risk| Check {
-        enabled: false,
-        ..check(risk)
-    }));
-    Ok(checks)
+/// Every risk once, also when it is for several kinds of work. One that is for
+/// none is off.
+fn risk_checks(config: &Config) -> impl Iterator<Item = Check> {
+    library(config).filter_map(|(home, risk)| {
+        let kinds = kinds_with(config, home, &risk.id);
+        let kind = home.or(kinds.first().copied())?;
+        let (id, text) = render_check(&risk);
+        Some(Check {
+            used: code_review_use(kind, &risk),
+            enabled: !kinds.is_empty(),
+            ..Check::new(id, Source::Risk(kind), text)
+        })
+    })
 }
 
 /// The size of the code is left out: the size checks report the same places.
-fn hygiene_checks() -> impl Iterator<Item = Check> {
+fn hygiene_checks(config: &Config) -> impl Iterator<Item = Check> {
     let obligations = tasks::hygiene_obligations().into_iter();
     let judged = obligations.filter(|(id, _)| id != SIZE_CHECK);
     judged.map(|(id, text)| Check {
         used: hygiene_use(&id),
+        enabled: config.has_check(EVERY_CHANGE, &id, true),
         ..Check::new(id, Source::Hygiene, text)
     })
 }
@@ -201,7 +191,7 @@ fn gate_checks() -> impl Iterator<Item = Check> {
 }
 
 /// A gate of a task is told what to do to the code; here it judges the code.
-fn gate_text(gate: &Gate) -> &'static str {
+fn gate_text(gate: &Gate<'static>) -> &'static str {
     match gate.kind {
         WorkKind::CodeQuality => prompts::CODE_QUALITY_GATE_CHECK,
         WorkKind::Testing => prompts::TESTING_GATE_CHECK,

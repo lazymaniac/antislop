@@ -694,51 +694,13 @@ fn workbench_help_documents_navigation_and_native_key_ownership() {
 }
 
 #[test]
-fn configuration_help_documents_compact_config_pager_and_stays_width_bounded() {
+fn the_help_of_the_settings_fits_and_can_be_scrolled_to_its_end() {
     for inner in [20, 39, 60, 100] {
         let lines = Help::Config.lines_for_width(inner);
-        assert!(
-            lines
-                .iter()
-                .all(|line| unicode_width::UnicodeWidthStr::width(line.as_str()) <= inner),
-            "help line exceeds inner width {inner}: {lines:?}"
-        );
-        assert!(
-            lines.iter().any(|line| line.contains("Compact view")),
-            "compact config help missing at width {inner}: {lines:?}"
-        );
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.contains('?') && line.contains("help")),
-            "the help key is missing at width {inner}: {lines:?}"
-        );
+        let fits = |line: &String| unicode_width::UnicodeWidthStr::width(line.as_str()) <= inner;
+        assert!(lines.iter().all(fits), "{inner}: {lines:?}");
     }
-    let help = Help::Config.lines_for_width(100).join("\n");
-    for entry in ["Shift+←/→", "Ctrl+N / Ctrl+D", "Ctrl+O", "Ctrl+S", "Ctrl+R"] {
-        assert!(help.contains(entry), "missing {entry}");
-    }
-    // Ctrl+R is an explicit reload that discards a dirty draft on success;
-    // Reopening is the draft-preserving refresh. The help must not
-    // conflate them.
-    assert!(
-        help.contains("Ctrl+R") && help.contains("discards a dirty draft on success"),
-        "Ctrl+R reload semantics missing: {help}"
-    );
-    assert!(
-        help.contains("Reopen") && help.contains("preserves a dirty draft"),
-        "draft-preserving refresh missing: {help}"
-    );
-    assert!(
-        help.contains("failed reload keeps the draft"),
-        "failed-reload draft preservation missing: {help}"
-    );
-    assert!(
-        !help.contains("refresh without losing a dirty draft"),
-        "stale Ctrl+R wording remains: {help}"
-    );
-    // The warning is reachable by scrolling at both compact sizes.
-    for (width, height) in [(12, 5), (39, 12)] {
+    for (width, height) in [(12, 5), (39, 12), (100, 40)] {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
         let max = Help::Config.max_scroll(Rect::new(0, 0, width, height));
@@ -750,11 +712,8 @@ fn configuration_help_documents_compact_config_pager_and_stays_width_bounded() {
             let buffer = terminal.backend().buffer();
             text.extend(buffer.content.iter().map(|cell| cell.symbol()));
         }
-        for entry in ["Ctrl+R", "discards", "Ctrl+L", "optional"] {
-            assert!(
-                text.contains(entry),
-                "{entry} not reachable at {width}x{height}: {text}"
-            );
+        for entry in ["Space", "profile", "correct", "optional"] {
+            assert!(text.contains(entry), "{entry} at {width}x{height}: {text}");
         }
     }
 }

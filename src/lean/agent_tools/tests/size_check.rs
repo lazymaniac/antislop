@@ -108,7 +108,9 @@ fn switched_off_or_merging_work_is_not_measured() {
 
     let change = Change::new();
     let mut config = change.core.config_snapshot().as_ref().clone();
-    config.code_size.enabled = false;
+    let off = crate::lean::code_size::Rule::ALL.map(|rule| (rule.check_id(), false));
+    let every_change = crate::config::EVERY_CHANGE.to_owned();
+    config.checks.insert(every_change, off.into());
     change.core.replace_config(config);
     change.complete(Value::Null).unwrap();
     assert!(change.directory.path().exists());

@@ -87,23 +87,12 @@ pub(super) fn keep_attention_mark(frame: &mut Frame, app: &mut App, dock: Rect, 
 /// The settings paint over the header, so the badge returns on top of them.
 /// The narrowest layout needs every row for the settings themselves: there it
 /// takes the `shared` row, and only while it has something to report.
-pub(super) fn settings_attention_badge(
-    frame: &mut Frame,
-    app: &mut App,
-    shared: Option<u16>,
-    theme: &Theme,
-) {
-    app.brand_actions
-        .retain(|(_, command)| *command != Command::Attention);
+pub(super) fn settings_attention_badge(frame: &mut Frame, app: &mut App, theme: &Theme) {
     let screen = frame.area();
-    if screen.is_empty() {
+    if screen.width < 24 && app.attention_queue().quiet() {
         return;
     }
-    let shared = shared.filter(|_| screen.width < 24);
-    if shared.is_some() && app.attention_queue().quiet() {
-        return;
-    }
-    let row = Rect::new(screen.x, shared.unwrap_or(screen.y), screen.width, 1);
+    let row = Rect::new(screen.x, screen.y, screen.width, 1);
     attention_badge(frame, row, app, theme);
 }
 

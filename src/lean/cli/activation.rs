@@ -71,17 +71,6 @@ pub fn activate(args: &[String]) -> Result<()> {
         }),
         "running daemon lacks safe asynchronous activation; rebuild and restart it before requesting activation",
     )?;
-    if let Some(config) = parsed.config {
-        crate::require(
-            identity["config"]
-                == project
-                    .join(config)
-                    .canonicalize()?
-                    .to_string_lossy()
-                    .as_ref(),
-            "activation configuration differs from the running daemon",
-        )?;
-    }
     let request_id = request_id.unwrap_or_else(crate::id);
     let request = {
         let binary = binary.ok_or_else(|| {

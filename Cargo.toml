@@ -22,7 +22,7 @@ thiserror = "2.0.20"
 libc = "0.2.189"
 jiff = { version = "0.2.46", features = ["tzdb-bundle-always"] }
 
-toml = { version = "1.1.6", default-features = false, features = ["parse", "serde"] }
+toml = { version = "1.1.6", default-features = false, features = ["display", "parse", "serde"] }
 
 ratatui = "0.30.2"
 # use-dev-tty swaps crossterm's unix event source from the mio/kqueue
@@ -36,7 +36,6 @@ ratatui = "0.30.2"
 crossterm = { version = "0.29.0", features = ["serde", "use-dev-tty"] }
 unicode-width = "0.2"
 unicode-segmentation = "1.13"
-toml_edit = "0.25.17"
 portable-pty = "0.9"
 wezterm-term = { package = "zeughaus-wezterm-term", version = "0.1" }
 ureq = { version = "3.5", default-features = false, features = ["json"] }

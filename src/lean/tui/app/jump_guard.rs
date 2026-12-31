@@ -148,12 +148,8 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn open_overlays(&self) -> Vec<InputOwner> {
-        let settings = self
-            .config_editor
-            .as_ref()
-            .is_some_and(|editor| editor.visible);
         [
-            (settings, InputOwner::Config),
+            (self.settings_visible(), InputOwner::Config),
             (self.flow_editor.is_some(), InputOwner::Flow),
             (self.graph_filters.is_some(), InputOwner::Filters),
             (self.recovery_consent.is_some(), InputOwner::Consent),
@@ -267,13 +263,7 @@ impl App {
                         .as_ref()
                         .is_some_and(flow_editor::FlowEditor::on_text_field)
             }
-            InputOwner::Config => {
-                text && self
-                    .config_editor
-                    .as_ref()
-                    .is_some_and(config::ConfigEditor::accepts_text)
-            }
-            InputOwner::Review => text && self.mode() == Mode::Text,
+            InputOwner::Config | InputOwner::Review => text && self.mode() == Mode::Text,
             _ => false,
         }
     }

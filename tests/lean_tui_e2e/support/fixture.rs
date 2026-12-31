@@ -18,7 +18,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 pub(super) const BIN: &str = env!("CARGO_BIN_EXE_antislop");
-pub(super) const CONFIG: &str = include_str!("../../../examples/antislop.toml");
+pub(super) const CONFIG: &str = include_str!("../../fixtures/one-profile.toml");
 
 #[derive(Clone, Debug)]
 pub struct FixtureOptions {
@@ -76,7 +76,7 @@ impl Fixture {
         Self::with_options(FixtureOptions::default(), setup, seed)
     }
 
-    /// Configure workspace options (Git initialization, custom TOML config)
+    /// Configure workspace options (Git initialization, other settings)
     /// and customize the owned fixture root/project before seeding and launch.
     pub fn with_options(
         options: FixtureOptions,
@@ -107,14 +107,14 @@ impl Fixture {
             .unwrap_or_else(|| CONFIG.to_owned());
         let config = base_config
             .replace(
-                "binary = \"codex\"",
-                &format!("binary = {:?}", root.join("codex")),
+                "command = [\"codex\"]",
+                &format!("command = [{:?}]", root.join("codex")),
             )
             .replace(
-                "binary = \"agy\"",
-                &format!("binary = {:?}", root.join("codex")),
+                "command = [\"agy\"]",
+                &format!("command = [{:?}]", root.join("codex")),
             );
-        let config_path = project.join("antislop.toml");
+        let config_path = root.join("c/settings.toml");
         std::fs::write(&config_path, config).unwrap();
         setup(root, &project);
         let core = Core::open(&state, Config::load(&config_path).unwrap()).unwrap();
@@ -158,6 +158,11 @@ impl Fixture {
     }
 
     /// Client connected to this fixture's owned daemon.
+    /// The settings of all projects.
+    pub fn settings(&self) -> PathBuf {
+        self.directory.path().join("c/settings.toml")
+    }
+
     pub fn client(&self) -> &Client {
         &self.client
     }
@@ -280,6 +285,11 @@ impl Fixture {
 
 pub(super) type Environment = [(&'static str, PathBuf); 6];
 
+fn config_dir(env: &Environment) -> &Path {
+    let named = env.iter().find(|(name, _)| *name == "ANTISLOP_CONFIG_DIR");
+    &named.unwrap().1
+}
+
 pub(super) fn chat_command(
     project: &Path,
     state: &Path,
@@ -314,7 +324,7 @@ pub(super) fn start_daemon(
         .unwrap();
     let mut command = common::daemon_command(
         project,
-        &project.join("antislop.toml"),
+        &config_dir(&env).join("settings.toml"),
         client.state_dir(),
         None,
     );

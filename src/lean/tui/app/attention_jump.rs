@@ -247,11 +247,7 @@ impl App {
             self.diff_states
                 .insert((conversation.clone(), owner.to_owned()), diff.clone());
         }
-        let mut settings = self.config_opening
-            || self
-                .config_editor
-                .as_ref()
-                .is_some_and(|editor| editor.visible);
+        let mut settings = self.settings_visible();
         let mut draft = overlays
             .editor
             .as_ref()
@@ -275,9 +271,7 @@ impl App {
         self.picker = None;
         self.agent_choice = None;
         self.plan_history = None;
-        if let Some(editor) = self.config_editor.as_mut() {
-            editor.visible = false;
-        }
+        self.hide_settings();
         if let Some(review) = self.review.as_mut() {
             review.visible = false;
         }
@@ -320,7 +314,7 @@ impl App {
             return;
         }
         self.end_landing_cover();
-        if self.keys_are_free() && !self.covered_settings_loading() {
+        if self.keys_are_free() {
             let before = self.open_overlays();
             self.restore_covered();
             let mut returned = self.open_overlays();
@@ -389,15 +383,6 @@ impl App {
         !self.native_input_blocked() && !decision
     }
 
-    fn covered_settings_loading(&self) -> bool {
-        self.config_opening
-            && self.config_editor.is_none()
-            && self
-                .landing_cover
-                .as_ref()
-                .is_some_and(|cover| cover.settings)
-    }
-
     /// Puts everything back before the conversation is left. It is saved and
     /// shown again like any other, so nothing is held.
     pub(in crate::lean::tui) fn uncover_landing(&mut self) {
@@ -412,9 +397,9 @@ impl App {
             return;
         };
         if cover.settings
-            && let Some(editor) = self.config_editor.as_mut()
+            && let Some(screen) = self.settings.as_mut()
         {
-            editor.visible = true;
+            screen.visible = true;
         }
         if cover.conversation != self.active_conversation_key() {
             return;

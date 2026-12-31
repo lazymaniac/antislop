@@ -1,11 +1,13 @@
 use super::*;
 use crate::lean::daemon::{self, Client};
+use crate::lean::first_start::FirstStart;
 use crate::lean::store::Task;
 use crate::lean::tui::UpdateReceiver;
 use crate::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
 use crate::lean::tui::decision_queue::tests::{assert_no_dispatch, dispatched};
 use crate::lean::tui::decision_queue::{PromptFocus, QueueId};
 use crate::lean::tui::planview::BottomButton;
+use crate::lean::tui::settings::{SettingsReply, SettingsScreen};
 use crate::lean::tui::tests::{approval_requested, frame_text, key_ctrl, key_press, terminal_text};
 use crate::lean::tui::tests::{left_press, mouse_event};
 use crate::lean::tui::workspace::ProjectConn;
@@ -1724,41 +1726,18 @@ fn attention_jump_waiting_is_cancelled_by_a_click_that_opens_an_overlay() {
     assert!(app.picker.is_some(), "a late replay lands nothing");
 }
 
-/// Settings open with an edited, unsaved field.
-fn edited_settings() -> config::ConfigEditor {
-    let source = crate::config::EXAMPLE_TOML;
-    let mut editor = config::ConfigEditor::new(source, "antislop.toml".into()).unwrap();
-    editor.selected = 1;
-    editor.key(key_press(KeyCode::Char('7')));
-    assert!(editor.is_dirty());
-    editor
+/// Settings that are open while a name is typed.
+fn edited_settings() -> SettingsScreen {
+    SettingsScreen::typing("fast")
 }
 
-fn settings(app: &App) -> (bool, usize, String, String) {
-    let editor = app.config_editor.as_ref().expect("settings");
-    (
-        editor.visible,
-        editor.selected,
-        editor.status.clone(),
-        format!("{:?}", editor.fields),
-    )
-}
-
-fn deliver_config(app: &mut App) {
-    app.apply_update(Update::Config {
-        project: app.client.state_dir().to_string_lossy().into_owned(),
-        save: false,
-        reply: Ok(json!({
-            "toml": crate::config::EXAMPLE_TOML,
-            "path": "antislop.toml",
-        })),
-    });
-}
-
-fn settings_visible(app: &App) -> bool {
-    app.config_editor
+fn settings(app: &App) -> (bool, String) {
+    let screen = app.settings.as_ref().expect("settings");
+    let typed = screen
+        .prompt
         .as_ref()
-        .is_some_and(|editor| editor.visible)
+        .map(|prompt| prompt.input.text.clone());
+    (screen.visible, typed.unwrap_or_default())
 }
 
 #[test]
@@ -1768,7 +1747,7 @@ fn attention_jump_settings_return_with_their_edits() {
             for leave in [false, true] {
                 let (_fixture, mut app) = Landings::new();
                 replay(&mut app, decision);
-                app.config_editor = Some(edited_settings());
+                app.settings = Some(edited_settings());
                 let before = settings(&app);
                 let target = if decision {
                     Landings::approval(&app, conversation)
@@ -1780,7 +1759,7 @@ fn attention_jump_settings_return_with_their_edits() {
                     replay(&mut app, decision);
                 }
                 assert!(!app.has_pending_attention_landing());
-                assert!(!settings_visible(&app), "{decision} {conversation}");
+                assert!(!app.settings_visible(), "{decision} {conversation}");
 
                 if leave {
                     app.open("conv-c".into());
@@ -1799,50 +1778,27 @@ fn attention_jump_settings_return_with_their_edits() {
 fn attention_jump_settings_opened_while_waiting_return_and_later_choices_stand() {
     let (_fixture, mut app) = Landings::new();
     replay(&mut app, false);
-    let mut editor = edited_settings();
-    editor.visible = false;
-    app.config_editor = Some(editor);
-
     // Opened while the landing waits for history.
     let other = Landings::task(&app, "conv-b");
     jump_by_key(&mut app, &other);
     assert!(app.has_pending_attention_landing());
     press(&mut app, KeyCode::Char('C'));
-    assert!(settings_visible(&app));
+    assert!(app.settings_visible());
     replay(&mut app, false);
-    assert!(!settings_visible(&app));
+    assert!(!app.settings_visible());
     leave_workbench(&mut app);
-    assert!(settings_visible(&app));
+    assert!(app.settings_visible());
 
-    // Opened and closed after the landing: closed stays. The editor takes no
-    // key until its reload is answered.
-    deliver_config(&mut app);
+    // Opened and closed after the landing: closed stays.
     let task = Landings::task(&app, "conv-b");
     jump_by_palette(&mut app, &task);
-    assert!(!settings_visible(&app));
+    assert!(!app.settings_visible());
     press(&mut app, KeyCode::Char('C'));
-    assert!(settings_visible(&app));
-    deliver_config(&mut app);
+    assert!(app.settings_visible());
     press(&mut app, KeyCode::Esc);
-    assert!(!settings_visible(&app));
+    assert!(!app.settings_visible());
     leave_workbench(&mut app);
-    assert!(!settings_visible(&app));
-}
-
-#[test]
-fn attention_jump_settings_asked_for_before_the_landing_arrive_covered() {
-    let (_fixture, mut app) = Landings::new();
-    replay(&mut app, false);
-    let other = Landings::task(&app, "conv-b");
-    jump_by_key(&mut app, &other);
-    press(&mut app, KeyCode::Char('C'));
-    replay(&mut app, false);
-    assert!(!app.has_pending_attention_landing());
-
-    deliver_config(&mut app);
-    assert!(!settings_visible(&app));
-    leave_workbench(&mut app);
-    assert!(settings_visible(&app));
+    assert!(!app.settings_visible());
 }
 
 /// Adds a project with a daemon of its own, whose conversation "conv-x" waits
@@ -1863,13 +1819,12 @@ fn other_daemon(app: &mut App) -> ([TempDir; 2], AttentionKey) {
 }
 
 #[test]
-fn attention_jump_to_another_project_leaves_settings_closed_with_their_text() {
+fn attention_jump_to_another_project_leaves_the_settings_behind() {
     let (_fixture, mut app) = Landings::new();
     replay(&mut app, false);
     let (_elsewhere, target) = other_daemon(&mut app);
-    app.config_editor = Some(edited_settings());
-    let (_, _, _, text) = settings(&app);
-    let home = app.client.state_dir().to_string_lossy().into_owned();
+    app.settings = Some(edited_settings());
+    let home = app.client.state_dir().to_owned();
 
     jump_by_palette(&mut app, &target);
     assert_eq!(app.active_project, 1);
@@ -1880,52 +1835,27 @@ fn attention_jump_to_another_project_leaves_settings_closed_with_their_text() {
     );
     assert!(!app.has_pending_attention_landing());
     press(&mut app, KeyCode::Esc);
-    assert!(!settings_visible(&app));
-    let kept = &app.config_drafts[&home];
-    assert!(!kept.visible);
-    assert_eq!(format!("{:?}", kept.fields), text);
-
+    // What the other project answers late is not about this one.
+    app.apply_update(Update::Settings {
+        project: home,
+        reply: SettingsReply::FirstStart(FirstStart::NothingFound),
+    });
+    assert!(app.settings.is_none());
     app.switch_project(0, Some("conv-a".into()));
-    assert!(!settings_visible(&app));
-    assert_eq!(settings(&app).3, text);
-}
-
-#[test]
-fn attention_jump_settings_request_does_not_follow_to_another_daemon() {
-    let (_fixture, mut app) = Landings::new();
-    replay(&mut app, false);
-    let (_elsewhere, target) = other_daemon(&mut app);
-    // That daemon's settings were closed with an unsaved edit.
-    let mut draft = edited_settings();
-    draft.visible = false;
-    let other = app.projects[1].client.state_dir().to_string_lossy();
-    app.config_drafts.insert(other.into_owned(), draft);
-
-    // Asked for here and not yet answered.
-    press(&mut app, KeyCode::Char('C'));
-    app.switch_project(1, Some("conv-x".into()));
-    jump_by_key(&mut app, &target);
-    deliver_events(
-        &mut app,
-        vec![approval_event(4, "req", "Elsewhere?")],
-        Some(4),
-    );
-    assert!(!app.has_pending_attention_landing());
-    press(&mut app, KeyCode::Esc);
-    assert!(!settings_visible(&app), "closed settings popped up");
+    assert!(app.settings.is_none());
 }
 
 #[test]
 fn attention_jump_second_jump_keeps_the_settings_of_the_first() {
     let (_fixture, mut app) = Landings::new();
     replay(&mut app, false);
-    app.config_editor = Some(edited_settings());
+    app.settings = Some(edited_settings());
     let before = settings(&app);
     let task = Landings::task(&app, "conv-a");
     jump_by_palette(&mut app, &task);
     let orchestrator = Landings::orchestrator(&app);
     jump_by_key(&mut app, &orchestrator);
-    assert!(app.unblock.is_some() && !settings_visible(&app));
+    assert!(app.unblock.is_some() && !app.settings_visible());
     press(&mut app, KeyCode::Esc);
     assert_eq!(settings(&app), before);
 }
@@ -2515,23 +2445,18 @@ fn attention_jump_returned_consent_integrates_nothing_before_a_move() {
 
 #[test]
 fn attention_jump_returned_settings_hold_commands_and_keep_text() {
-    let (_fixture, mut app, updates) = returned(|app| app.config_editor = Some(edited_settings()));
+    let (_fixture, mut app, updates) = returned(|app| app.settings = Some(edited_settings()));
     let before = settings(&app);
-    let mut commands = vec![key_press(KeyCode::Enter)];
-    commands.extend("sndro".chars().map(key_ctrl));
+    let commands = [key_press(KeyCode::Enter), key_ctrl('s')];
     press_twice(&mut app, &updates, &commands);
     assert_eq!(settings(&app), before);
     press(&mut app, KeyCode::Char('8'));
     app.paste("9");
-    assert_ne!(settings(&app).3, before.3, "text is kept");
     press_twice(&mut app, &updates, &commands);
-    press(&mut app, KeyCode::Backspace);
-    press(&mut app, KeyCode::Backspace);
-    assert_eq!(settings(&app).3, before.3);
-    press(&mut app, KeyCode::Backspace);
+    assert_eq!(settings(&app).1, "fast89", "text is kept");
     press(&mut app, KeyCode::Down);
-    control(&mut app, 's');
-    assert!(app.config_editor.as_ref().unwrap().pending);
+    press(&mut app, KeyCode::Enter);
+    assert!(app.settings.as_ref().unwrap().is_saving());
     assert_sent_once(&updates);
 }
 
@@ -2539,14 +2464,15 @@ fn attention_jump_returned_settings_hold_commands_and_keep_text() {
 fn attention_jump_settings_over_a_review_each_need_their_own_move() {
     let (_fixture, mut app, updates) = returned(|app| {
         open_plan(app);
-        app.config_editor = Some(edited_settings());
+        app.settings = Some(SettingsScreen::loaded(&[]));
     });
     let plan = app.plan_view.clone();
-    let selected = app.config_editor.as_ref().unwrap().selected;
-    press(&mut app, KeyCode::Up);
-    assert_ne!(app.config_editor.as_ref().unwrap().selected, selected);
+    let cursor = |app: &App| app.settings.as_ref().unwrap().cursor();
+    assert_eq!(cursor(&app), 0);
+    press(&mut app, KeyCode::End);
+    assert_ne!(cursor(&app), 0);
     press(&mut app, KeyCode::Esc);
-    assert!(!settings_visible(&app));
+    assert!(!app.settings_visible());
     press(&mut app, KeyCode::Char('1'));
     assert_eq!(app.plan_view, plan);
     assert_quiet(&updates);
@@ -2816,9 +2742,9 @@ const SHOWN_OVERLAYS: [Shown; 8] = [
     },
     Shown {
         name: "settings",
-        open: |app| app.config_editor = Some(edited_settings()),
-        usual: "Ctrl+S save",
-        offers: &["Enter", "Ctrl+S", "Ctrl+R", "Ctrl+O", "Ctrl+N"],
+        open: |app| app.settings = Some(edited_settings()),
+        usual: "enter save",
+        offers: &["enter save", "esc cancel"],
     },
 ];
 

@@ -1,3 +1,4 @@
+use crate::config::OwnAgents;
 use crate::hash;
 use crate::lean::core::worktree::paths::task_path_component;
 use crate::lean::names::is_sha256_hex;
@@ -76,11 +77,12 @@ fn scratch_checkout(
 /// serve `preserved` work stay in any case.
 pub(in crate::lean) fn finalize_plan(
     specs: Vec<TaskContract>,
-    agents: tasks::AgentSet,
+    agents: &tasks::AgentSet,
+    own: &OwnAgents,
     preserved: &BTreeSet<String>,
 ) -> Vec<TaskContract> {
-    let specs = tasks::with_gates(specs, agents);
-    if agents.has(tasks::OptionalAgent::Options) {
+    let specs = tasks::with_gates(specs, agents, own);
+    if agents.has(&tasks::OptionalAgent::Options) {
         tasks::with_options(specs)
     } else {
         tasks::without_options(specs, preserved)

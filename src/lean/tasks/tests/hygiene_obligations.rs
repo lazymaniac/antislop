@@ -11,10 +11,6 @@ fn code_task(id: &str) -> TaskContract {
     .unwrap()
 }
 
-fn ids(obligations: &[(String, String)]) -> Vec<&str> {
-    obligations.iter().map(|(id, _)| id.as_str()).collect()
-}
-
 // --- Concrete fixtures -------------------------------------------------------
 // Each source fixture has a path, a before/after pair and a small diff region.
 // Reviewer notes are built from those lines and paths, not from claims that an
@@ -181,9 +177,8 @@ fn scratch_in<'a>(inventory: &PathInventory, paths: &'a [&str]) -> Vec<&'a str> 
         .collect()
 }
 
-fn clean_checks(task: &TaskContract, role: &str) -> serde_json::Map<String, serde_json::Value> {
-    let obligations =
-        task_review_obligations(task, role, &crate::lean::risks::default_for_task(task)).unwrap();
+fn clean_checks(task: &TaskContract) -> serde_json::Map<String, serde_json::Value> {
+    let obligations = obligations_for(task, crate::lean::risks::default_for_task(task));
     let mut coverage: serde_json::Map<String, serde_json::Value> = obligations
         .iter()
         .map(|(id, _)| {
@@ -221,26 +216,25 @@ fn review_verdict(
     }
 }
 
-fn clean_verdict(task: &TaskContract, role: &str) -> Verdict {
-    review_verdict(task, clean_checks(task, role), serde_json::json!([]))
+fn clean_verdict(task: &TaskContract) -> Verdict {
+    review_verdict(task, clean_checks(task), serde_json::json!([]))
 }
 
-fn issue_verdict(task: &TaskContract, role: &str, id: &str, note: String) -> Verdict {
-    let mut checks = clean_checks(task, role);
+fn issue_verdict(task: &TaskContract, id: &str, note: String) -> Verdict {
+    let mut checks = clean_checks(task);
     checks[id] = serde_json::json!({"status": "issue", "note": note});
     review_verdict(task, checks, serde_json::json!([]))
 }
 
-fn settle_review(task: &TaskContract, role: &str, verdict: &mut Verdict) {
+fn settle_review(task: &TaskContract, verdict: &mut Verdict) {
     settle(
         verdict,
-        &task_review_obligations(task, role, &crate::lean::risks::default_for_task(task)).unwrap(),
+        &obligations_for(task, crate::lean::risks::default_for_task(task)),
     );
 }
 
 fn assert_settle_blocks_with_ordinary_finding(
     task: &TaskContract,
-    role: &str,
     mut verdict: Verdict,
     id: &str,
     location: &str,
@@ -250,7 +244,7 @@ fn assert_settle_blocks_with_ordinary_finding(
         !verdict.approved,
         "{id} issue must not approve on admission"
     );
-    settle_review(task, role, &mut verdict);
+    settle_review(task, &mut verdict);
     assert!(
         !verdict.approved,
         "{id} issue must not approve after settlement"
@@ -269,9 +263,9 @@ fn assert_settle_blocks_with_ordinary_finding(
     );
 }
 
-fn assert_clean_approves(task: &TaskContract, role: &str) {
-    let mut verdict = clean_verdict(task, role);
-    settle_review(task, role, &mut verdict);
+fn assert_clean_approves(task: &TaskContract) {
+    let mut verdict = clean_verdict(task);
+    settle_review(task, &mut verdict);
     assert!(
         verdict.approved && verdict.findings.is_empty(),
         "{:?}",
@@ -282,112 +276,42 @@ fn assert_clean_approves(task: &TaskContract, role: &str) {
 // --- Obligation list, applicability and reserved ids -------------------------
 
 #[test]
-fn independent_code_review_appends_the_hygiene_checks_exactly_once_after_authored_checks() {
+fn quality_rules_go_with_the_checks_they_are_about() {
     let task = code_task("t1");
-    let authored_obligations = obligations_for(&task, crate::lean::risks::default_for_task(&task));
-    let authored: Vec<String> = authored_obligations
-        .iter()
-        .map(|(id, _)| id.clone())
+    let checks = crate::lean::risks::default_for_task(&task);
+    let ruled = |checks: &[(String, String)]| {
+        let rules = crate::lean::prompts::QUALITY_CHECK_RULES;
+        reviewer_prompt("/p", &task, "report", None, checks).contains(rules)
+            && reviewer_followup(&task, "report", None, checks).contains(rules)
+    };
+    assert!(ruled(&checks));
+    let texts: Vec<_> = checks
+        .into_iter()
+        .filter(|(id, _)| id == CONTEXT_CHECK || !is_hygiene_obligation_id(id))
         .collect();
-    let reviewed = task_review_obligations(
-        &task,
-        "reviewer:t1",
-        &crate::lean::risks::default_for_task(&task),
-    )
-    .unwrap();
-    let mut expected = authored.clone();
-    expected.extend(HYGIENE_OBLIGATION_IDS.map(str::to_owned));
-    assert_eq!(
-        reviewed
-            .iter()
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>(),
-        expected
-    );
-    assert!(task_review_applies(&task, "reviewer:t1"));
-    let risks = crate::lean::risks::default_for_task(&task);
-    assert!(reviewer_prompt("/p", &task, "report", None, &risks).contains("H001"));
-    assert!(reviewer_prompt("/p", &task, "report", None, &risks).contains("H005"));
-    assert!(reviewer_prompt("/p", &task, "report", None, &risks).contains("H004"));
-    assert!(reviewer_followup(&task, "report", None, &risks).contains("H006"));
-    // The plain, user-requested review keeps the authored list only.
-    assert!(!code_review_prompt("/p", &task, "base", Some("result"), &[], &risks).contains("H001"));
-}
-
-#[test]
-fn a_project_risk_catalog_never_replaces_the_hygiene_checks() {
-    let task = code_task("t1");
-    let hygiene = HYGIENE_OBLIGATION_IDS.map(str::to_owned);
-    let custom = [(
-        "R900".to_owned(),
-        "Custom risk. How to check: read".to_owned(),
-    )];
-    for selected in [&custom[..], &[]] {
-        let ids: Vec<String> = review_obligations(&task, selected)
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect();
-        assert!(ids.ends_with(&hygiene), "{ids:?}");
-        assert_eq!(
-            ids.iter().filter(|id| id.starts_with('R')).count(),
-            selected.len()
-        );
-
-        let review = |ids: &[String]| {
-            let checks: serde_json::Map<String, serde_json::Value> = ids
-                .iter()
-                .map(|id| (id.clone(), serde_json::json!({"status":"ok","note":"read"})))
-                .collect();
-            task_tool_result(
-                "review",
-                &serde_json::json!({"report":"Reviewed","checks":checks,"findings":[]}),
-            )
-            .unwrap()
-            .validate_task_with_selection(&task, true, selected)
-        };
-        review(&ids).unwrap();
-        assert!(review(&ids[..ids.len() - hygiene.len()]).is_err());
-    }
+    assert!(!ruled(&texts));
 }
 
 #[test]
 fn tasks_that_write_no_code_are_checked_only_for_texts() {
-    let base = code_task("t1");
-    assert!(!task_review_applies(&base, "code-review:t1"));
-    assert!(!task_review_applies(&base, "auditor"));
-    assert!(!task_review_applies(&base, "plan-reviewer"));
-    assert!(!task_review_applies(&base, "worker:t1"));
-
-    let mut options = code_task("t1");
-    options.kind = crate::config::WorkKind::Options;
-    assert!(!task_review_applies(&options, "reviewer:t1"));
-
-    let mut owned = code_task("t1");
-    owned.options_for = Some("t1-options".into());
-    assert!(!task_review_applies(&owned, "reviewer:t1"));
-
-    let mut dependent = code_task("t1");
-    dependent.depends_on = vec!["t1-options".into()];
-    assert!(!task_review_applies(&dependent, "reviewer:t1"));
-    let mut suffixed = code_task("t1");
-    suffixed.depends_on = vec!["t1-options-2".into()];
-    assert!(!task_review_applies(&suffixed, "reviewer:t1"));
-
-    let mut non_code = code_task("t1");
-    non_code.change_kind = ChangeKind::None;
-    assert!(!task_review_applies(&non_code, "reviewer:t1"));
-
-    for task in [&options, &owned, &dependent, &suffixed, &non_code] {
-        let reviewed = task_review_obligations(
-            task,
-            "reviewer:t1",
-            &crate::lean::risks::default_for_task(task),
-        )
-        .unwrap();
-        let authored = obligations_for(task, crate::lean::risks::default_for_task(task));
-        let mut expected = ids(&authored);
-        expected.push(CONTEXT_CHECK);
-        assert_eq!(ids(&reviewed), expected);
+    assert!(task_review_applies(&code_task("t1")));
+    let changed = |change: fn(&mut TaskContract)| {
+        let mut task = code_task("t1");
+        change(&mut task);
+        task
+    };
+    for task in [
+        changed(|task| task.kind = crate::config::WorkKind::Options),
+        changed(|task| task.options_for = Some("t1-options".into())),
+        changed(|task| task.depends_on = vec!["t1-options".into()]),
+        changed(|task| task.depends_on = vec!["t1-options-2".into()]),
+        changed(|task| task.change_kind = ChangeKind::None),
+    ] {
+        assert!(!task_review_applies(&task));
+        let checks = crate::lean::risks::default_for_task(&task);
+        let hygiene = checks.iter().filter(|(id, _)| is_hygiene_obligation_id(id));
+        let hygiene: Vec<&str> = hygiene.map(|(id, _)| id.as_str()).collect();
+        assert_eq!(hygiene, [CONTEXT_CHECK]);
     }
 }
 
@@ -398,14 +322,6 @@ fn authored_hygiene_ids_are_reserved() {
         id: "H006".into(),
         text: "Authored reuse check".into(),
     });
-    assert!(
-        task_review_obligations(
-            &task,
-            "reviewer:t1",
-            &crate::lean::risks::default_for_task(&task)
-        )
-        .is_err()
-    );
     assert!(validate(&[task]).is_err());
 }
 
@@ -422,17 +338,15 @@ fn h001_style_only_is_an_issue_but_a_real_name_conflict_approves() {
     assert!(H001_CONFLICT[2].contains("crate::other::Value"));
 
     let task = code_task("t1");
-    let role = "reviewer:t1";
     let verdict = issue_verdict(
         &task,
-        role,
         "H001",
         format!(
             "{SOURCE_PATH}:3 uses crate::other::Value fully qualified although line 1 imports that type; style-only, no name conflict"
         ),
     );
-    assert_settle_blocks_with_ordinary_finding(&task, role, verdict, "H001", "src/lib.rs:3");
-    assert_clean_approves(&task, role);
+    assert_settle_blocks_with_ordinary_finding(&task, verdict, "H001", "src/lib.rs:3");
+    assert_clean_approves(&task);
 }
 
 // --- Concrete H003 path inventories ------------------------------------------
@@ -470,15 +384,14 @@ fn h003_scratch_in_delivered_commit_or_checkout_is_an_issue_but_intentional_path
     }
 
     let task = code_task("t1");
-    let role = "reviewer:t1";
     let note = format!(
         "delivered commit: {}; worker checkout: {}",
         delivered_scratch.join(", "),
         checkout_scratch.join(", ")
     );
-    let verdict = issue_verdict(&task, role, "H003", note);
-    assert_settle_blocks_with_ordinary_finding(&task, role, verdict, "H003", "debug-scratch.rs");
-    assert_clean_approves(&task, role);
+    let verdict = issue_verdict(&task, "H003", note);
+    assert_settle_blocks_with_ordinary_finding(&task, verdict, "H003", "debug-scratch.rs");
+    assert_clean_approves(&task);
 }
 
 // --- Concrete H004 fixtures ---------------------------------------------------
@@ -507,17 +420,15 @@ fn h004_comment_dependent_new_code_is_an_issue_but_clear_code_approves() {
     );
 
     let task = code_task("t1");
-    let role = "reviewer:t1";
     let verdict = issue_verdict(
         &task,
-        role,
         "H004",
         format!(
             "{SOURCE_PATH}:6 uses '!' and magic 42 only explained by the comment on line 5; new code is not self-explanatory"
         ),
     );
-    assert_settle_blocks_with_ordinary_finding(&task, role, verdict, "H004", "src/lib.rs:6");
-    assert_clean_approves(&task, role);
+    assert_settle_blocks_with_ordinary_finding(&task, verdict, "H004", "src/lib.rs:6");
+    assert_clean_approves(&task);
 }
 
 // --- H005 size limits ---------------------------------------------------------
@@ -525,13 +436,12 @@ fn h004_comment_dependent_new_code_is_an_issue_but_clear_code_approves() {
 #[test]
 fn a_size_violation_blocks_and_the_writer_knows_the_limits() {
     let task = code_task("t1");
-    let role = "reviewer:t1";
     let writer = worker_prompt("/p", &task);
     assert!(writer.contains("under 30 lines of code, each source file under 300"));
     let note = format!("{SOURCE_PATH}:6 parse has 34 lines of code, 21 in the base");
-    let verdict = issue_verdict(&task, role, "H005", note);
-    assert_settle_blocks_with_ordinary_finding(&task, role, verdict, "H005", "src/lib.rs:6");
-    assert_clean_approves(&task, role);
+    let verdict = issue_verdict(&task, "H005", note);
+    assert_settle_blocks_with_ordinary_finding(&task, verdict, "H005", "src/lib.rs:6");
+    assert_clean_approves(&task);
 }
 
 // --- Code quality checks -------------------------------------------------------
@@ -555,6 +465,7 @@ fn quality_checks_reach_the_reviewer_the_writer_and_the_planner() {
 
     let mut report = code_task("t1");
     report.change_kind = ChangeKind::None;
+    let risks = crate::lean::risks::default_for_task(&report);
     let prompt = reviewer_prompt("/p", &report, "report", None, &risks);
     assert!(!prompt.contains("a concrete better version"));
     assert!(!worker_prompt("/p", &report).contains("search the repository for an existing one"));
@@ -563,15 +474,14 @@ fn quality_checks_reach_the_reviewer_the_writer_and_the_planner() {
 #[test]
 fn repeated_code_blocks_but_taste_alone_does_not() {
     let task = code_task("t1");
-    let role = "reviewer:t1";
     let note = format!("{SOURCE_PATH}:9 repeats parse_value in src/value.rs; call that instead");
-    let verdict = issue_verdict(&task, role, "H006", note);
-    assert_settle_blocks_with_ordinary_finding(&task, role, verdict, "H006", "src/lib.rs:9");
+    let verdict = issue_verdict(&task, "H006", note);
+    assert_settle_blocks_with_ordinary_finding(&task, verdict, "H006", "src/lib.rs:9");
 
     let taste = serde_json::json!([{"check": "H010", "severity": "low",
         "issue": "a shorter name is possible", "where": "src/lib.rs:9"}]);
-    let mut verdict = review_verdict(&task, clean_checks(&task, role), taste);
-    settle_review(&task, role, &mut verdict);
+    let mut verdict = review_verdict(&task, clean_checks(&task), taste);
+    settle_review(&task, &mut verdict);
     assert!(verdict.approved, "{:?}", verdict.findings);
 }
 
@@ -580,18 +490,16 @@ fn repeated_code_blocks_but_taste_alone_does_not() {
 #[test]
 fn settlement_keeps_reasoned_na_blocked_missing_and_empty_notes() {
     let task = code_task("t1");
-    let role = "reviewer:t1";
-    let obligations =
-        task_review_obligations(&task, role, &crate::lean::risks::default_for_task(&task)).unwrap();
+    let obligations = obligations_for(&task, crate::lean::risks::default_for_task(&task));
 
-    let mut na_checks = clean_checks(&task, role);
+    let mut na_checks = clean_checks(&task);
     na_checks["H008"] = serde_json::json!({"status": "n/a", "note":
         "the change only renames a private helper; it adds no parameter, type or state"});
     let mut na = review_verdict(&task, na_checks, serde_json::json!([]));
     settle(&mut na, &obligations);
     assert!(na.approved, "reasoned n/a must approve: {:?}", na.findings);
 
-    let mut blocked_checks = clean_checks(&task, role);
+    let mut blocked_checks = clean_checks(&task);
     blocked_checks["H001"] = serde_json::json!({"status": "blocked", "note":
         format!("could not inspect {SOURCE_PATH}")});
     let mut blocked = review_verdict(&task, blocked_checks, serde_json::json!([]));
@@ -605,7 +513,7 @@ fn settlement_keeps_reasoned_na_blocked_missing_and_empty_notes() {
             .any(|finding| finding["check"] == "H001")
     );
 
-    let mut missing = clean_verdict(&task, role);
+    let mut missing = clean_verdict(&task);
     missing.coverage.remove("H003");
     settle(&mut missing, &obligations);
     assert!(!missing.approved, "a missing H entry never approves");
@@ -616,7 +524,7 @@ fn settlement_keeps_reasoned_na_blocked_missing_and_empty_notes() {
             .contains("H003")
     }));
 
-    let mut empty_checks = clean_checks(&task, role);
+    let mut empty_checks = clean_checks(&task);
     empty_checks["H003"] = serde_json::json!({"status": "n/a", "note": "  "});
     let error = task_tool_result(
         "review",
@@ -648,18 +556,15 @@ fn a_report_that_explains_nothing_goes_back() {
     let mut task = code_task("t1");
     task.change_kind = ChangeKind::None;
     task.kind = crate::config::WorkKind::Research;
-    let role = "reviewer:t1";
     let review = |status: &str, note: &str| {
-        let obligations =
-            task_review_obligations(&task, role, &crate::lean::risks::default_for_task(&task));
+        let obligations = obligations_for(&task, crate::lean::risks::default_for_task(&task));
         let mut checks: serde_json::Map<String, serde_json::Value> = obligations
-            .unwrap()
             .into_iter()
             .map(|(id, _)| (id, serde_json::json!({"status": "ok", "note": "read"})))
             .collect();
         checks[CONTEXT_CHECK] = serde_json::json!({"status": status, "note": note});
         let mut verdict = review_verdict(&task, checks, serde_json::json!([]));
-        settle_review(&task, role, &mut verdict);
+        settle_review(&task, &mut verdict);
         verdict
     };
     assert!(review("ok", "every term is introduced").approved);

@@ -1148,8 +1148,11 @@ mod tests {
             "acceptance_criteria":[{"id":"C1","text":"The requested behavior is implemented"}]
         }))
         .unwrap();
-        let initial =
-            tasks::with_options(tasks::with_gates(vec![owner], tasks::AgentSet::default()));
+        let initial = tasks::with_options(tasks::with_gates(
+            vec![owner],
+            &tasks::AgentSet::default(),
+            &Default::default(),
+        ));
         let baseline = store
             .add_plan(
                 &conversation,
@@ -1239,7 +1242,8 @@ mod tests {
         ];
         let mut initial = crate::lean::core::plan::helpers::finalize_plan(
             producers,
-            tasks::AgentSet::default(),
+            &tasks::AgentSet::default(),
+            &Default::default(),
             &Default::default(),
         );
         let gate_ids = initial
@@ -1431,13 +1435,7 @@ mod tests {
     #[test]
     fn direct_execution_creates_bound_single_task_plan_without_orchestrator_ceremony() {
         let dir = tempfile::tempdir().unwrap();
-        let mut config = Config::example();
-        for provider in config.providers.values_mut() {
-            provider.binary = std::path::PathBuf::from("/bin/sh");
-        }
-        for profile in config.profiles.values_mut() {
-            profile.binary = Some("/bin/sh".into());
-        }
+        let config = Config::running(crate::config::ProviderKind::Agy, "/bin/sh");
         let core = Core::open(&dir.path().join("state"), config).unwrap();
         let conversation = core.store.test_conversation(dir.path()).id;
 
@@ -1490,7 +1488,8 @@ mod tests {
         .unwrap();
         let finalized = crate::lean::core::plan::helpers::finalize_plan(
             vec![writer1, writer2],
-            tasks::AgentSet::default(),
+            &tasks::AgentSet::default(),
+            &Default::default(),
             &Default::default(),
         );
         let raw: Vec<serde_json::Value> = finalized

@@ -1,135 +1,70 @@
-//! Selection and rendering of reviewer risks.
+//! What a reviewer goes through for a task, each check with its id and the text
+//! the reviewer reads.
 //!
-//! The shipped rows live in `src/config/review_risks.toml`. Production
-//! reviewer paths select with `effective_for_task` from the active project
-//! `Config` and pin the result per task input generation; `default_*` is
-//! retained only for legacy interpretation and test fixtures.
+//! What the settings say is stored with the task when its first review starts,
+//! so `default_*`, what antislop ships, is only for tasks from before that and
+//! for tests.
 
-use crate::config::{Config, RiskCheck, WorkKind};
-use crate::lean::tasks::TaskContract;
+use crate::config::review_risks::{effective, render_check};
+use crate::config::{Config, EVERY_CHANGE, WorkKind};
+use crate::lean::prompts::STATIC_CHECKS_SUMMARY;
+use crate::lean::tasks::{
+    CONTEXT_CHECK, TaskContract, hygiene_obligations, task_review_applies, work_kind_name,
+};
 
 /// The static-analysis risks: all that a `code_quality` gate answers for when
 /// only static checks are chosen.
 const STATIC_CHECKS_RISKS: &[&str] = &["R181", "R183", "R184", "R186"];
 
-fn render(check: &RiskCheck) -> (String, String) {
-    crate::config::review_risks::render_check(check)
-}
-
-fn checked(pairs: Vec<(String, String)>, kind: WorkKind) -> crate::Result<Vec<(String, String)>> {
-    crate::config::review_risks::validate_admission(
-        pairs
-            .iter()
-            .map(|(id, text)| (id.as_str(), text.as_str())),
-    )
-    .map_err(|error| {
-        crate::Error::Invalid(format!(
-            "invalid effective review risk selection for {}: {error}; repair the effective catalog or shorten its entries",
-            crate::lean::tasks::work_kind_name(kind)
-        ))
-    })?;
-    Ok(pairs)
-}
-
 fn runs_static_checks_only(task: &TaskContract) -> bool {
     task.kind == WorkKind::CodeQuality
         && task.quality_gate
-        && task.summary.as_deref() == Some(crate::lean::prompts::STATIC_CHECKS_SUMMARY)
+        && task.summary.as_deref() == Some(STATIC_CHECKS_SUMMARY)
 }
 
-fn task_pairs(checks: Vec<RiskCheck>, task: &TaskContract) -> Vec<(String, String)> {
-    checks
-        .iter()
-        .filter(|check| {
-            !runs_static_checks_only(task) || STATIC_CHECKS_RISKS.contains(&check.id.as_str())
-        })
-        .map(render)
-        .collect()
-}
-
-/// Effective shipped-plus-project checks for one kind, in source order.
-/// A configured key replaces the complete shipped list for that kind.
+/// The risks of one kind of work, in the order of the library.
 pub fn effective_for_kind(config: &Config, kind: WorkKind) -> Vec<(String, String)> {
-    crate::config::effective_review_risks(config, kind)
-        .iter()
-        .map(render)
-        .collect()
+    risks_of_agent(config, work_kind_name(kind))
 }
 
-/// Fallible production counterpart to `effective_for_kind`. Configuration
-/// loading validates this same selection; this check also protects callers
-/// that construct a Config value directly or use an older snapshot.
-pub fn try_effective_for_kind(
-    config: &Config,
-    kind: WorkKind,
-) -> crate::Result<Vec<(String, String)>> {
-    let checks = crate::config::effective_review_risks(config, kind);
-    for check in &checks {
-        crate::config::review_risks::validate_check_admission(check).map_err(|error| {
-            crate::Error::Invalid(format!(
-                "invalid effective review risk catalog for {}: {error}; repair the entry",
-                crate::lean::tasks::work_kind_name(kind)
-            ))
-        })?;
-    }
-    checked(checks.iter().map(render).collect(), kind)
+fn risks_of_agent(config: &Config, agent: &str) -> Vec<(String, String)> {
+    effective(config, agent).iter().map(render_check).collect()
 }
 
-/// The immutable shipped checks for one kind, in source order.
 pub fn default_for_kind(kind: WorkKind) -> Vec<(String, String)> {
-    crate::config::shipped_review_risks()
-        .get(&kind)
-        .into_iter()
-        .flatten()
-        .map(render)
-        .collect()
+    effective_for_kind(Config::shipped(), kind)
 }
 
-/// Effective checks for a task, including the light code-quality subset rule.
-/// Custom IDs remain ordinary code-quality risks and are not added to the
-/// light gate; only the four shipped static-analysis IDs can survive there.
+/// The risks of the agent that does the task. A review that the user asks for
+/// has no more than these.
+pub fn risks_of_task(config: &Config, task: &TaskContract) -> Vec<(String, String)> {
+    let mut risks = risks_of_agent(config, task.agent());
+    if runs_static_checks_only(task) {
+        risks.retain(|(id, _)| STATIC_CHECKS_RISKS.contains(&id.as_str()));
+    }
+    risks
+}
+
+/// All that the reviewer of a task goes through: its risks, then the checks of
+/// every change. Work without code has only the one on texts.
 pub fn effective_for_task(config: &Config, task: &TaskContract) -> Vec<(String, String)> {
-    task_pairs(
-        crate::config::effective_review_risks(config, task.kind),
-        task,
-    )
+    let changes_code = task_review_applies(task);
+    let every_change = hygiene_obligations().into_iter().filter(|(id, _)| {
+        (changes_code || id == CONTEXT_CHECK) && config.has_check(EVERY_CHANGE, id, true)
+    });
+    let mut checks = risks_of_task(config, task);
+    checks.extend(every_change);
+    checks
 }
 
-/// Validate the exact effective/light-filtered selection before an
-/// independent review or a new pin uses it. Pinned and independent review
-/// paths therefore enforce the same admission rules.
-pub fn try_effective_for_task(
-    config: &Config,
-    task: &TaskContract,
-) -> crate::Result<Vec<(String, String)>> {
-    // Validate the complete effective kind first, then apply the light
-    // subset to that same validated rendering. Thus a filtered-out entry
-    // cannot hide an invalid effective catalog from an independent review.
-    let full = try_effective_for_kind(config, task.kind)?;
-    let selected = full
-        .into_iter()
-        .filter(|(id, _)| {
-            !runs_static_checks_only(task) || STATIC_CHECKS_RISKS.contains(&id.as_str())
-        })
-        .collect();
-    checked(selected, task.kind)
-}
-
-/// Shipped-only checks for a task. This is the legacy and preparatory-
-/// checkpoint behavior; it does not read project overrides.
 pub fn default_for_task(task: &TaskContract) -> Vec<(String, String)> {
-    task_pairs(
-        crate::config::shipped_review_risks()
-            .get(&task.kind)
-            .cloned()
-            .unwrap_or_default(),
-        task,
-    )
+    effective_for_task(Config::shipped(), task)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::tasks::HYGIENE_OBLIGATION_IDS;
     use std::collections::BTreeSet;
 
     #[test]
@@ -182,190 +117,73 @@ mod tests {
         assert!(!STATIC_CHECKS_RISKS.contains(&"R331"));
     }
 
-    fn config_with(extra: &str) -> Config {
-        Config::from_toml(&format!("{}\n{extra}", crate::config::EXAMPLE_TOML)).unwrap()
-    }
-
-    fn entry(kind: &str, id: &str, problem: &str, detect: &str) -> String {
-        format!(
-            "[[review_risks.{kind}]]\nid = \"{id}\"\nproblem = \"{problem}\"\ndetect = \"{detect}\"\n"
-        )
-    }
-
     fn task(kind: WorkKind) -> TaskContract {
         serde_json::from_value(serde_json::json!({
             "id": "risk-task",
             "title": "Risk task",
             "acceptance_criteria": [{"id": "C1", "text": "criteria"}],
             "goal": "goal",
-            "change_kind": "none",
+            "change_kind": "code",
             "kind": kind
         }))
         .unwrap()
     }
 
-    #[test]
-    fn risk_overrides_replace_only_the_configured_kind() {
-        let omitted = config_with("");
-        assert_eq!(
-            effective_for_kind(&omitted, WorkKind::Analysis),
-            default_for_kind(WorkKind::Analysis)
-        );
+    fn static_checks_gate() -> TaskContract {
+        TaskContract {
+            quality_gate: true,
+            summary: Some(STATIC_CHECKS_SUMMARY.into()),
+            ..task(WorkKind::CodeQuality)
+        }
+    }
 
-        let empty = config_with("[review_risks]\nanalysis = []\n");
-        assert!(effective_for_kind(&empty, WorkKind::Analysis).is_empty());
-        assert_eq!(
-            effective_for_kind(&empty, WorkKind::Implementation),
-            default_for_kind(WorkKind::Implementation)
-        );
+    fn ids(checks: &[(String, String)]) -> Vec<&str> {
+        checks.iter().map(|(id, _)| id.as_str()).collect()
+    }
 
-        let replacement = config_with(&format!(
-            "{}{}{}",
-            entry("analysis", "R086", "Edited problem", "Edited detection"),
-            entry("analysis", "R900", "New problem", "New detection"),
-            entry("ui_design", "R901", "UI problem", "UI detection")
-        ));
-        assert_eq!(
-            effective_for_kind(&replacement, WorkKind::Analysis),
-            vec![
-                (
-                    "R086".into(),
-                    "Edited problem How to check: Edited detection".into()
-                ),
-                (
-                    "R900".into(),
-                    "New problem How to check: New detection".into()
-                ),
-            ]
-        );
-        assert_eq!(
-            effective_for_kind(&replacement, WorkKind::UiDesign)[0].0,
-            "R901"
-        );
-        assert!(default_for_kind(WorkKind::UiDesign).is_empty());
-        assert_eq!(
-            default_for_kind(WorkKind::Analysis)[0].1,
-            "Errors in units, denominators, arithmetic, or transformations. How to check: Spot-check the reported calculations, units, and denominators against the stated inputs."
-        );
-
-        // A second Config has independent effective state; the shipped cache
-        // is not mutated by either project's overrides.
-        let second = config_with(&entry("analysis", "R902", "Other", "Other"));
-        assert_eq!(effective_for_kind(&second, WorkKind::Analysis)[0].0, "R902");
-        assert_eq!(
-            effective_for_kind(&replacement, WorkKind::Analysis)[1].0,
-            "R900"
-        );
+    fn switched(group: &str, id: &str, on: bool) -> Config {
+        let mut config = Config::example();
+        config
+            .checks
+            .insert(group.into(), [(id.to_owned(), on)].into());
+        config
     }
 
     #[test]
-    fn effective_task_selection_and_composition_keep_light_and_default_rules() {
-        let config = config_with(&format!(
-            "{}{}{}",
-            entry("code_quality", "R181", "Edited static", "Edited check"),
-            entry("code_quality", "R900", "Custom ordinary", "Custom check"),
-            entry("code_quality", "R183", "Warnings", "Read warnings")
-        ));
-        let mut ordinary = task(WorkKind::CodeQuality);
-        ordinary.change_kind = crate::lean::tasks::ChangeKind::Code;
-        let selected = effective_for_task(&config, &ordinary);
-        assert_eq!(
-            selected
-                .iter()
-                .map(|(id, _)| id.as_str())
-                .collect::<Vec<_>>(),
-            ["R181", "R900", "R183"]
-        );
-        let composed = crate::lean::tasks::obligations_for(&ordinary, &selected);
-        assert_eq!(
-            composed
-                .iter()
-                .map(|(id, _)| id.as_str())
-                .collect::<Vec<_>>(),
-            ["goal", "C1", "R181", "R900", "R183"]
-        );
-        assert!(
-            crate::lean::tasks::obligations_for(
-                &ordinary,
-                crate::lean::risks::default_for_task(&ordinary)
-            )
-            .iter()
-            .all(|(id, _)| id != "R900")
-        );
+    fn a_task_is_checked_for_its_risks_and_then_like_every_change() {
+        let mut task = task(WorkKind::Testing);
+        let config = Config::example();
+        let risks = effective_for_kind(&config, WorkKind::Testing);
+        let every_change = HYGIENE_OBLIGATION_IDS.to_vec();
+        let expected = [ids(&risks), every_change].concat();
+        assert_eq!(ids(&effective_for_task(&config, &task)), expected);
+        assert_eq!(risks_of_task(&config, &task), risks);
 
-        let mut light = ordinary.clone();
-        light.quality_gate = true;
-        light.summary = Some(crate::lean::prompts::STATIC_CHECKS_SUMMARY.into());
-        assert_eq!(
-            effective_for_task(&config, &light)
-                .iter()
-                .map(|(id, _)| id.as_str())
-                .collect::<Vec<_>>(),
-            ["R181", "R183"]
-        );
-        assert_eq!(
-            default_for_task(&light)
-                .iter()
-                .map(|(id, _)| id.as_str())
-                .collect::<Vec<_>>(),
-            ["R181", "R183", "R184", "R186"]
-        );
-        assert_eq!(
-            crate::lean::tasks::obligations_for(
-                &light,
-                crate::lean::risks::default_for_task(&light)
-            )
-            .iter()
-            .map(|(id, _)| id.as_str())
-            .collect::<Vec<_>>(),
-            ["goal", "C1", "R181", "R183", "R184", "R186"]
-        );
-
-        // With the effective light selection, the reviewer sees the
-        // edited shipped id and the custom ordinary id is filtered
-        // out of the light gate; the shipped-default selection still
-        // shows the four static-analysis ids for legacy fixtures.
-        let independent = crate::lean::tasks::reviewer_prompt(
-            "project",
-            &light,
-            "worker report",
-            None,
-            &effective_for_task(&config, &light),
-        );
-        assert!(independent.contains("Edited static"), "{independent}");
-        assert!(!independent.contains("Custom ordinary"), "{independent}");
-        assert!(!independent.contains("R184"), "{independent}");
-        let code_review = crate::lean::tasks::code_review_prompt(
-            "project",
-            &light,
-            "base",
-            Some("result"),
-            &[],
-            &effective_for_task(&config, &light),
-        );
-        assert!(code_review.contains("Edited static"), "{code_review}");
-        assert!(!code_review.contains("Custom ordinary"), "{code_review}");
+        task.change_kind = crate::lean::tasks::ChangeKind::None;
+        let expected = [ids(&risks), vec![CONTEXT_CHECK]].concat();
+        assert_eq!(ids(&effective_for_task(&config, &task)), expected);
     }
 
     #[test]
-    fn checked_independent_selection_validates_the_full_effective_kind() {
-        let mut config = config_with("");
-        config.review_risks.insert(
-            WorkKind::CodeQuality,
-            vec![RiskCheck {
-                id: "R900".into(),
-                problem: "x".repeat(257),
-                detect: "detect".into(),
-                code_review: None,
-            }],
-        );
-        let mut light = task(WorkKind::CodeQuality);
-        light.quality_gate = true;
-        light.summary = Some(crate::lean::prompts::STATIC_CHECKS_SUMMARY.into());
-        let error = try_effective_for_task(&config, &light)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("256"), "{error}");
-        assert!(error.contains("code_quality"), "{error}");
+    fn a_check_that_is_switched_off_reaches_neither_the_prompt_nor_the_verdict() {
+        let task = task(WorkKind::Testing);
+        for (group, id) in [("testing", "R031"), (EVERY_CHANGE, "H004")] {
+            let checks = effective_for_task(&switched(group, id, false), &task);
+            assert_eq!(checks.len() + 1, default_for_task(&task).len());
+            let prompt = crate::lean::tasks::reviewer_prompt("p", &task, "report", None, &checks);
+            assert!(!prompt.contains(&format!("- {id}:")), "{prompt}");
+            let owed = crate::lean::tasks::obligations_for(&task, &checks);
+            assert!(!ids(&owed).contains(&id));
+        }
+    }
+
+    #[test]
+    fn a_static_checks_gate_answers_for_no_other_risks() {
+        let gate = static_checks_gate();
+        let config = switched("code_quality", "R031", true);
+        assert_eq!(ids(&risks_of_task(&config, &gate)), STATIC_CHECKS_RISKS);
+        let config = switched("code_quality", "R184", false);
+        let left = ["R181", "R183", "R186"];
+        assert_eq!(ids(&risks_of_task(&config, &gate)), left);
     }
 }

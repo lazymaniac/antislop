@@ -1,6 +1,6 @@
 use super::super::handle;
 use super::*;
-use crate::config::Config;
+use crate::config::{Config, ProviderKind};
 use crate::lean::PlanProposal;
 use crate::lean::daemon::ControlRequest;
 use crate::lean::native::fixture::interactive;
@@ -60,7 +60,7 @@ echo '{{"type":"turn.completed"}}'
     std::fs::create_dir(&project).unwrap();
     let core = Core::open(&root.join("state"), config(&root)).unwrap();
     let conversation = core.store.test_conversation(&project).id;
-    core.store.choose_agents(&conversation, agents).unwrap();
+    core.store.choose_agents(&conversation, &agents).unwrap();
     Fixture {
         directory,
         core,
@@ -74,15 +74,7 @@ fn audited() -> AgentSet {
 }
 
 fn config(root: &Path) -> Config {
-    Config::from_toml(
-        &crate::config::EXAMPLE_TOML
-            .replace(
-                "binary = \"codex\"",
-                &format!("binary = {:?}", root.join("fake-codex").to_str().unwrap()),
-            )
-            .replace("provider = \"agy\"", "provider = \"codex\""),
-    )
-    .unwrap()
+    Config::running(ProviderKind::Codex, root.join("fake-codex"))
 }
 
 fn contract(goal: &str) -> Value {
@@ -175,7 +167,7 @@ fn force_stop(fixture: &Fixture) {
     handle(
         &fixture.core,
         &project,
-        &fixture.directory.path().join("antislop.toml"),
+        &fixture.directory.path().join("settings.toml"),
         Request::Control(ControlRequest::ForceShutdown),
         None,
     )

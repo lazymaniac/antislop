@@ -115,7 +115,7 @@ impl Session {
         let reports = if role.starts_with("planning-") {
             core.planning_has_prerequisites(&conversation, role)?
         } else if role == crate::lean::PLANNER {
-            core.store.agents(&conversation)?.prepares_plan()
+            core.agents(&conversation)?.prepares_plan()
         } else {
             false
         };

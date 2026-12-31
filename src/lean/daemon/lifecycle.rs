@@ -1,4 +1,3 @@
-use super::config_write::cleanup_config_temporaries;
 use super::*;
 use std::sync::{RwLock, TryLockError};
 
@@ -25,17 +24,13 @@ fn start(project: &Path, config_path: &Path, state: &Path) -> Result<(Runtime, U
         &state.join("core.db"),
         &super::super::paths::project_identity(project)?,
     )?;
-    let config_path = config_path.canonicalize()?;
-    let config_path = config_path.as_path();
-    let loaded = modified(config_path);
+    let config = super::super::paths::create_settings(config_path)?;
     let project = project.canonicalize()?;
-    warn_on_config_cleanup(config_path);
-    let core = open_core(state, config_path, loaded)?;
+    let core = open_core(state, &config)?;
     core.store.record_project_identity(
         &project.to_string_lossy(),
         &super::super::paths::project_identity(&project)?,
     )?;
-    let config = config_path.canonicalize()?;
     let (socket, listener) = bind_socket(state)?;
     core.mark_serving()?;
     eprintln!("antislop core ready at {}", socket.display());
@@ -52,20 +47,12 @@ fn start(project: &Path, config_path: &Path, state: &Path) -> Result<(Runtime, U
     ))
 }
 
-fn warn_on_config_cleanup(config_path: &Path) {
-    if let Err(error) = cleanup_config_temporaries(config_path) {
-        eprintln!("could not clean abandoned configuration writes: {error}");
-    }
-}
-
-fn open_core(state: &Path, config: &Path, loaded: u64) -> Result<Arc<Core>> {
+fn open_core(state: &Path, config: &Path) -> Result<Arc<Core>> {
+    let loaded = modified(config);
+    let settings = Settings::load(config, Some(state))?;
     // Work the previous daemon left in flight waits for the user, who may
-    // change the configuration before continuing it.
-    let core = Core::open_served(
-        state,
-        Config::load(config)?,
-        crate::lean::core::Startup::Hold,
-    )?;
+    // change the settings before continuing it.
+    let core = Core::open_served(state, settings.config()?, crate::lean::core::Startup::Hold)?;
     core.config.set_modified(loaded);
     Ok(core)
 }
@@ -99,6 +86,7 @@ fn spawn_idle_cleanup(runtime: &Runtime, state: &Path) {
             if let Err(error) = super::activation::apply_when_idle(&core) {
                 eprintln!("runtime activation failed: {error}");
             }
+            follow_shared_settings(&core, &rebind.config);
             // A removed endpoint (for example a cleaned /tmp) is not a stop
             // request: while the state remains, serve it again so frontends
             // can reach this daemon instead of failing on its state lock.
@@ -116,6 +104,21 @@ fn spawn_idle_cleanup(runtime: &Runtime, state: &Path) {
             }
         }
     });
+}
+
+/// Takes over what the daemon of another project changed in the shared settings.
+fn follow_shared_settings(core: &Core, shared: &Path) {
+    let _alone = core.config.updating();
+    let changed = modified(shared);
+    if changed == core.config.modified() {
+        return;
+    }
+    core.config.set_modified(changed);
+    let settings = Settings::load(shared, Some(&core.state));
+    match settings.and_then(|settings| settings.config()) {
+        Ok(config) => core.replace_config(config),
+        Err(error) => eprintln!("kept the earlier settings: {error}"),
+    }
 }
 
 fn rebind_socket(runtime: &Runtime, socket: &Path) {
@@ -278,9 +281,32 @@ mod tests {
         std::fs::create_dir(&state).unwrap();
         std::fs::set_permissions(&state, std::os::unix::fs::PermissionsExt::from_mode(0o700))
             .unwrap();
-        let config = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/antislop.toml");
+        let config = temp.path().join("settings.toml");
         let (runtime, listener) = start(&project, &config, &state).unwrap();
         (temp, runtime, listener)
+    }
+
+    #[test]
+    fn a_change_of_the_shared_settings_reaches_the_daemons_of_other_projects() {
+        use crate::config::{Change, Scope};
+        let (_temp, runtime, _listener) = runtime();
+        let (core, shared) = (&runtime.core, &runtime.config);
+        let commits = || core.config_snapshot().policy.local_commits;
+        let change = |on: bool| {
+            let change = Change::set(&["policy", "local_commits"], on);
+            Settings::change(shared, None, Scope::Shared, &[change]).unwrap();
+        };
+        change(false);
+        assert!(commits(), "the daemon has not looked yet");
+        follow_shared_settings(core, shared);
+        assert!(!commits());
+
+        std::fs::write(shared, "[policy").unwrap();
+        follow_shared_settings(core, shared);
+        assert!(!commits(), "a broken file changes nothing");
+        std::fs::write(shared, "").unwrap();
+        follow_shared_settings(core, shared);
+        assert!(commits());
     }
 
     #[test]

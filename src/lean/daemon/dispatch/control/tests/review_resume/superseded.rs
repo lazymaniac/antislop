@@ -110,7 +110,7 @@ pub(super) fn revise(fixture: &Fixture, plan: &str, tasks: Value, retire: &[&str
         request_ai_review: false,
     };
     let project = fixture.directory.path().join("project");
-    let config = fixture.directory.path().join("antislop.toml");
+    let config = fixture.directory.path().join("settings.toml");
     let request = Request::Conversation(request);
     handle(&fixture.core, &project, &config, request, None).map(|_| ())
 }

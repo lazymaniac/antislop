@@ -82,10 +82,8 @@ impl App {
             WorkbenchSessions { conversation, generation, request_id, result } =>
                 apply_workbench_sessions,
             PlanHistory { conversation, generation, offset, reply } => apply_plan_history,
-            Config { project, save, reply } => apply_config,
+            Settings { project, reply } => apply_settings,
             AgentProfiles { conversation, saved, reply } => apply_agent_profiles,
-            ModelCandidates { project, editor_path, profile_path, target, generation, result } =>
-                apply_model_candidates,
             Doing { conversation, generation, roles, quiet_since } => apply_doing,
             Changes { conversation, generation, tasks } => apply_changes,
             ExecutionQueue { conversation, generation, positions } => apply_execution_queue,

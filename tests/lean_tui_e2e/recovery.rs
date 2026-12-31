@@ -56,23 +56,6 @@ fn git_cmd(project: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
-fn commit_project_config(project: &Path) {
-    git_cmd(project, &["add", "antislop.toml"]);
-    git_cmd(
-        project,
-        &[
-            "-c",
-            "user.name=Antislop Test",
-            "-c",
-            "user.email=antislop-test@example.invalid",
-            "commit",
-            "--quiet",
-            "-m",
-            "commit fixture config",
-        ],
-    );
-}
-
 fn select_agent(tui: &mut Foreground, query: &str) {
     tui.key(b"/");
     tui.wait_text("find agent");
@@ -493,9 +476,8 @@ fn hint_editor_cancel_and_submit() {
 
     let mut fixture = Fixture::with_options(
         FixtureOptions::codex_only(),
-        move |root, project| {
+        move |root, _| {
             *root_setup.borrow_mut() = root.to_path_buf();
-            commit_project_config(project);
             providers::install_workflow_provider(
                 root,
                 r#"
@@ -724,9 +706,8 @@ fn manual_snapshot_review_and_cascade() {
 
     let mut fixture = Fixture::with_options(
         FixtureOptions::codex_only(),
-        move |root, project| {
+        move |root, _| {
             *root_setup.borrow_mut() = root.to_path_buf();
-            commit_project_config(project);
             providers::install_workflow_provider(
                 root,
                 r#"
@@ -911,7 +892,6 @@ fn two_step_integration_consent() {
     let mut fixture = Fixture::configured(
         move |owned, project| {
             *root_setup.borrow_mut() = owned.to_path_buf();
-            commit_project_config(project);
             let base = git_cmd(project, &["rev-parse", "HEAD"]);
             std::fs::write(project.join("alpha.txt"), "alpha content\n").unwrap();
             std::fs::write(project.join("beta space.txt"), "beta content\n").unwrap();
@@ -1095,7 +1075,6 @@ fn two_step_integration_consent() {
     let mut untracked_fixture = Fixture::configured(
         move |owned, project| {
             *root_u_setup.borrow_mut() = owned.to_path_buf();
-            commit_project_config(project);
             let base = git_cmd(project, &["rev-parse", "HEAD"]);
             std::fs::write(project.join("out-a.md"), "artifact a\n").unwrap();
             std::fs::write(project.join("out-b.md"), "artifact b\n").unwrap();
@@ -1191,7 +1170,6 @@ fn stale_freshness_token_rejection() {
     let mut fixture = Fixture::configured(
         move |owned, project| {
             *root_setup.borrow_mut() = owned.to_path_buf();
-            commit_project_config(project);
             let base = git_cmd(project, &["rev-parse", "HEAD"]);
             std::fs::write(project.join("stale-test.txt"), "reviewed content\n").unwrap();
             let snapshot = git::snapshot(project, git::CommitPurpose::WorkspaceSnapshot).unwrap();
@@ -1309,9 +1287,8 @@ fn run_force_stop_space_resumes_automatic_final_audit() {
 
     let mut fixture = Fixture::with_options(
         FixtureOptions::codex_only(),
-        move |root, project| {
+        move |root, _| {
             *root_setup.borrow_mut() = root.to_path_buf();
-            commit_project_config(project);
             let launches = root.join("audit-launches.jsonl");
             let hold = root.join("audit-hold");
             let entered = root.join("audit-entered");

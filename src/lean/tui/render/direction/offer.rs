@@ -11,8 +11,7 @@ const DECLINE: [&str; 2] = ["No, do not offer this again", "No"];
 /// `None` while a surface covers the dock: the offer waits for no one, so no
 /// other surface mentions it.
 pub(super) fn head(app: &App, offer: &view::ReviewOffer, position: usize) -> Option<Head> {
-    let settings = app.config_editor.as_ref().is_some_and(|e| e.visible);
-    if claimed(app) || settings || app.plan_history.is_some() {
+    if claimed(app) || app.settings_visible() || app.plan_history.is_some() {
         return None;
     }
     let raised = app.raised_offer_option();

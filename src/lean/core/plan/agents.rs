@@ -15,13 +15,19 @@ struct AgentChange {
 }
 
 impl Core {
+    /// The agents of the goal, without those that the settings no longer have.
+    pub(in crate::lean) fn agents(&self, conversation: &str) -> Result<AgentSet> {
+        let chosen = self.store.agents(conversation)?;
+        Ok(chosen.known(&self.config_snapshot().agents))
+    }
+
     /// Chooses the agents of the goal. Its plan, if there is one, gets or
     /// loses the tasks of these agents without another turn of the planner;
     /// work that has started keeps its contract.
     pub(in crate::lean) fn choose_agents(
         self: &Arc<Self>,
         conversation: &str,
-        agents: AgentSet,
+        agents: &AgentSet,
     ) -> Result<()> {
         let changing = self.locks.turn(conversation, "agents-change");
         let _changing = changing.lock().expect("conversation agents change");
@@ -55,7 +61,7 @@ impl Core {
     fn plan_with_agents(
         &self,
         conversation: &str,
-        agents: AgentSet,
+        agents: &AgentSet,
     ) -> Result<Option<AgentChange>> {
         let baseline = self.store.latest_plan(conversation)?;
         let Some(plan) = baseline.first().map(|task| task.plan_id.clone()) else {
@@ -80,7 +86,8 @@ impl Core {
         let history = self.store.approved_task_history(conversation)?;
         let mut kept = unchanged_approved_ids(&history, &current, &[]);
         kept.extend(started(&baseline));
-        let specs = checked_plan(&current, agents, &kept).map_err(Error::Invalid)?;
+        let own = &self.config_snapshot().agents;
+        let specs = checked_plan(&current, agents, own, &kept).map_err(Error::Invalid)?;
         if specs == current {
             return Ok(None);
         }
@@ -121,7 +128,7 @@ mod tests {
         let core = Core::open_example(&directory.path().join("state"));
         let project = directory.path().to_str().unwrap();
         let conversation = core.store.create_conversation(project).unwrap().id;
-        core.store.choose_agents(&conversation, agents).unwrap();
+        core.store.choose_agents(&conversation, &agents).unwrap();
         let writer = serde_json::from_value(json!({
             "id": "writer", "title": "Writer", "goal": "Fix the behavior",
             "kind": "implementation", "change_kind": "code",
@@ -140,7 +147,7 @@ mod tests {
 
     impl Fixture {
         fn choose(&self, agents: AgentSet) -> Result<()> {
-            self.core.choose_agents(&self.conversation, agents)
+            self.core.choose_agents(&self.conversation, &agents)
         }
 
         fn tasks(&self) -> Vec<Task> {
@@ -169,7 +176,7 @@ mod tests {
         let writer = fixture.tasks().remove(0).id;
 
         let agents = AgentSet::NONE.with(Options).with(StaticChecks);
-        fixture.choose(agents).unwrap();
+        fixture.choose(agents.clone()).unwrap();
         assert_eq!(fixture.ids(), ["writer-options", "writer", "code-quality"]);
         assert_eq!(fixture.agents(), agents);
         let tasks = fixture.tasks();
@@ -178,7 +185,7 @@ mod tests {
 
         // The final audit is no task, so choosing it leaves the plan alone.
         let head = fixture.revision();
-        fixture.choose(agents.with(FinalAudit)).unwrap();
+        fixture.choose(agents.clone().with(FinalAudit)).unwrap();
         assert_eq!((fixture.tasks(), fixture.revision()), (tasks, head));
         assert_eq!(fixture.agents(), agents.with(FinalAudit));
 

@@ -856,11 +856,11 @@ fn outcome_and_observer_badge() {
     helpers::quit(tui, &mut fixture);
 }
 
+/// The interactive CLI at `pty_bin` does all the work.
 fn interactive_config(pty_bin: &std::path::Path) -> String {
     format!(
-        r#"schema_version = 6
-[providers.claude]
-command = "{}"
+        r#"[providers.claude]
+command = [{pty_bin:?}]
 [profiles.default]
 provider = "claude"
 model = "sonnet"
@@ -869,16 +869,6 @@ effort = "medium"
 local_commits = false
 [orchestrator]
 profile = "default"
-[routing]
-orchestration = {{ executor = "default", reviewer = "default" }}
-options = {{ executor = "default", reviewer = "default" }}
-planning = {{ executor = "default", reviewer = "default" }}
-code_quality = {{ executor = "default", reviewer = "default" }}
-testing = {{ executor = "default", reviewer = "default" }}
-security_performance = {{ executor = "default", reviewer = "default" }}
-analysis = {{ executor = "default", reviewer = "default" }}
-architecture = {{ executor = "default", reviewer = "default" }}
-"#,
-        pty_bin.display()
+"#
     )
 }

@@ -1,6 +1,7 @@
 use super::*;
 use crate::config::CodeReviewUse;
 use crate::lean::code_review::{Reviewed, Scope, inventory};
+use crate::lean::tasks::work_kind_name;
 use std::collections::{BTreeSet, HashMap};
 
 /// Every work kind reviewed by a profile of its own, named after the kind.
@@ -10,7 +11,11 @@ fn profile_per_kind() -> Config {
     for kind in WorkKind::ALL {
         let name = format!("{kind:?}");
         config.profiles.insert(name.clone(), shared.clone());
-        config.routing.entry(kind).or_default().reviewer = Some(name);
+        config
+            .routing
+            .entry(work_kind_name(kind).into())
+            .or_default()
+            .reviewer = Some(name);
     }
     config
 }
@@ -35,7 +40,7 @@ fn check(id: &str, source: Source, enabled: bool) -> Check {
 }
 
 fn checks_of(config: &Config, files: &[ScopeFile]) -> Vec<Check> {
-    inventory(config, Reviewed::new(&Scope::Project, files)).unwrap()
+    inventory(config, Reviewed::new(&Scope::Project, files))
 }
 
 fn judged(checks: &[Check]) -> Vec<&str> {

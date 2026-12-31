@@ -66,7 +66,8 @@ pub(super) fn configure_tool_phase(
     let planner_revision = core.revisions.view(conversation).is_some();
     let plan_running = core.activity.plan_running(conversation);
     gateway.set_tool_phase(interviewing, planner_revision, plan_running)?;
+    gateway.set_own_agents(core.config_snapshot().agents.clone())?;
     gateway.set_reframing_mode(core.reframing_eligible(conversation)?)?;
-    gateway.set_planner_planning_reports(core.store.agents(conversation)?.prepares_plan())?;
+    gateway.set_planner_planning_reports(core.agents(conversation)?.prepares_plan())?;
     gateway.set_session_actions(core.store.has_finished_goal(conversation)?)
 }

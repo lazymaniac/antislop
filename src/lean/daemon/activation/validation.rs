@@ -8,8 +8,8 @@ pub(super) fn check_inputs(core: &Core, operation: &Activation) -> Result<()> {
         "activation executable changed; request activation again",
     )?;
     require(
-        crate::hash(std::fs::read(&operation.config)?) == operation.config_revision,
-        "activation configuration changed; request activation again",
+        settings_revision(&operation.config, &core.state)? == operation.config_revision,
+        "the settings changed since the activation was requested; request it again",
     )?;
     if let Some(id) = &operation.task {
         let task = core

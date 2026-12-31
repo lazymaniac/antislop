@@ -31,7 +31,7 @@ fn an_error_while_cancelling_leaves_no_recorded_process_running() {
     let error = handle(
         &fixture.core,
         &fixture.directory.path().join("project"),
-        &fixture.directory.path().join("antislop.toml"),
+        &fixture.directory.path().join("settings.toml"),
         Request::Control(ControlRequest::ForceShutdown),
         None,
     )

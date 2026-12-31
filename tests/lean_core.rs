@@ -1043,8 +1043,7 @@ fn chat(dir: &std::path::Path, project: &std::path::Path, message: &str) -> Stri
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
         .current_dir(project)
         .arg("chat")
-        .arg("--config")
-        .arg(dir.join("antislop.toml").canonicalize().unwrap())
+        .env("ANTISLOP_CONFIG_DIR", dir)
         .arg("--state")
         .arg("../state")
         .arg(message)
@@ -1064,7 +1063,7 @@ fn the_cli_talks_to_one_daemon_that_outlives_it() {
     init_project(&project);
     let codex = fake_codex(dir);
     std::fs::write(
-        dir.join("antislop.toml"),
+        dir.join("settings.toml"),
         common::fixture_config_toml(&codex, None),
     )
     .unwrap();
@@ -1153,7 +1152,7 @@ fn the_cli_talks_to_one_daemon_that_outlives_it() {
     assert_eq!(pid(&dir.join("state")), daemon);
     let follower = antislop::lean::daemon::Client::connect(
         &project,
-        &dir.join("antislop.toml"),
+        &dir.join("settings.toml"),
         &dir.join("state"),
         &std::env::current_exe().unwrap(),
     )
@@ -1200,8 +1199,8 @@ fn the_cli_talks_to_one_daemon_that_outlives_it() {
     drop(store);
     // The saved conversation remains usable after a forced shutdown.
     assert!(chat(dir, &project, "after force").contains("answer: after force"));
-    // Stopping works even after configuration has been removed.
-    std::fs::remove_file(dir.join("antislop.toml")).unwrap();
+    // Stopping works even after the settings have been removed.
+    std::fs::remove_file(dir.join("settings.toml")).unwrap();
     let stopped = stop(false);
     assert!(stopped.status.success(), "{stopped:?}");
     assert!(String::from_utf8_lossy(&stopped.stdout).contains("daemon stopped"));
@@ -1451,21 +1450,6 @@ fn work_cancelled_during_a_hold_is_not_continued() {
     assert_eq!(last().status, TurnStatus::Done);
 }
 
-#[test]
-fn a_changed_configuration_waits_for_running_work_and_says_so() {
-    reconnect_to_busy_daemon(false, true);
-}
-
-#[test]
-fn a_rebuilt_frontend_reconnects_to_running_work() {
-    reconnect_to_busy_daemon(true, false);
-}
-
-#[test]
-fn a_rebuilt_frontend_with_changed_configuration_reconnects_to_running_work() {
-    reconnect_to_busy_daemon(true, true);
-}
-
 /// Copies a program that the test then runs. Another process writes the copy:
 /// Linux runs no file that is open for writing, and a child that another test
 /// starts meanwhile would hold the file open if this process wrote it.
@@ -1475,7 +1459,8 @@ fn copy_program(from: impl AsRef<std::path::Path>, to: &std::path::Path) {
     assert!(copied.success());
 }
 
-fn reconnect_to_busy_daemon(rebuilt: bool, edit_config: bool) {
+#[test]
+fn a_rebuilt_frontend_reconnects_to_running_work() {
     let dir = common::tempdir();
     let dir = dir.path();
     let _daemon = common::DaemonStateGuard(dir.join("state"));
@@ -1483,7 +1468,7 @@ fn reconnect_to_busy_daemon(rebuilt: bool, edit_config: bool) {
     init_project(&project);
     let codex = fake_codex(dir);
     let text = common::fixture_config_toml(&codex, None);
-    std::fs::write(dir.join("antislop.toml"), &text).unwrap();
+    std::fs::write(dir.join("settings.toml"), &text).unwrap();
     let state = dir.join("state");
     let identity = || {
         antislop::lean::daemon::Client::at(&state)
@@ -1494,18 +1479,15 @@ fn reconnect_to_busy_daemon(rebuilt: bool, edit_config: bool) {
     };
     let current_build = std::path::Path::new(env!("CARGO_BIN_EXE_antislop"));
     let old_build = dir.join("antislop-old");
-    if rebuilt {
-        // A different executable path has a different build identity, just
-        // like a rebuilt or reinstalled frontend.
-        copy_program(current_build, &old_build);
-    }
+    // A different executable path has a different build identity, just like a
+    // rebuilt or reinstalled frontend.
+    copy_program(current_build, &old_build);
     let run = |binary: &std::path::Path, message: &str| {
         common::assert_test_socket(std::path::Path::new("../state"), &project);
         std::process::Command::new(binary)
             .current_dir(&project)
             .arg("chat")
-            .arg("--config")
-            .arg(dir.join("antislop.toml").canonicalize().unwrap())
+            .env("ANTISLOP_CONFIG_DIR", dir)
             .arg("--state")
             .arg("../state")
             .arg(message)
@@ -1520,10 +1502,7 @@ fn reconnect_to_busy_daemon(rebuilt: bool, edit_config: bool) {
     common::runtime_environment(&project);
     std::fs::write(dir.join("hold-agent"), "hold").unwrap();
     let release = common::ReleaseOnDrop(dir.join("release-agent"));
-    let mut first = run(
-        if rebuilt { &old_build } else { current_build },
-        "sleepy: first",
-    );
+    let mut first = run(&old_build, "sleepy: first");
     let deadline = Instant::now() + Duration::from_secs(120);
     let daemon = loop {
         let running_turn =
@@ -1565,11 +1544,11 @@ fn reconnect_to_busy_daemon(rebuilt: bool, edit_config: bool) {
         .output()
         .unwrap();
     assert!(initialized.status.success());
-    let selected = dir.join("antislop.toml");
+    let selected = dir.join("settings.toml");
     let original = std::fs::read(&selected).unwrap();
     let error = antislop::lean::daemon::Client::connect(
         &other_project,
-        &dir.join("antislop.toml"),
+        &dir.join("settings.toml"),
         &state,
         current_build,
     )
@@ -1590,13 +1569,8 @@ fn reconnect_to_busy_daemon(rebuilt: bool, edit_config: bool) {
             .contains("another project or configuration path"),
         "{error}"
     );
-    assert!(!state.join("antislop.toml").exists());
+    assert!(!state.join("settings.toml").exists());
     assert_eq!(identity().unwrap()["pid"], daemon);
-    if edit_config {
-        // The user edits the configuration while the work runs.
-        std::thread::sleep(Duration::from_millis(20));
-        std::fs::write(dir.join("antislop.toml"), format!("{text}\n# edited\n")).unwrap();
-    }
     let second = run(current_build, "second");
     common::wait_until("the second frontend did not queue its message", || {
         Connection::open_with_flags(state.join("core.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -1615,11 +1589,7 @@ fn reconnect_to_busy_daemon(rebuilt: bool, edit_config: bool) {
     let stderr = String::from_utf8_lossy(&second.stderr);
     assert!(second.status.success(), "{stderr}");
     assert!(
-        stderr.contains(if rebuilt {
-            "connected to the running daemon"
-        } else {
-            "antislop.toml changed"
-        }),
+        stderr.contains("connected to the running daemon"),
         "{stderr}"
     );
     let stdout = String::from_utf8_lossy(&second.stdout);
@@ -1631,7 +1601,7 @@ fn reconnect_to_busy_daemon(rebuilt: bool, edit_config: bool) {
     );
     assert!(first.wait_with_output().unwrap().status.success());
 
-    // Once the work is done, the next frontend gets the new build/configuration.
+    // Once the work is done, the next frontend gets the new build.
     let third = chat(dir, &project, "third");
     assert!(third.contains("answer: third"), "{third}");
     assert_ne!(identity().unwrap()["pid"], daemon);
@@ -1647,7 +1617,7 @@ fn a_daemon_whose_state_is_deleted_leaves() {
     init_project(&project);
     let codex = fake_codex(dir);
     std::fs::write(
-        dir.join("antislop.toml"),
+        dir.join("settings.toml"),
         common::fixture_config_toml(&codex, None),
     )
     .unwrap();
@@ -1685,7 +1655,7 @@ fn a_daemon_whose_socket_is_removed_serves_it_again() {
     let project = dir.join("project");
     init_project(&project);
     let codex = fake_codex(dir);
-    let config = dir.join("antislop.toml");
+    let config = dir.join("settings.toml");
     std::fs::write(&config, common::fixture_config_toml(&codex, None)).unwrap();
     chat(dir, &project, "first");
     let identity = || {
@@ -1763,7 +1733,7 @@ fn a_frontend_outlives_a_daemon_killed_mid_turn() {
     init_project(&project);
     let codex = fake_codex(dir);
     std::fs::write(
-        dir.join("antislop.toml"),
+        dir.join("settings.toml"),
         common::fixture_config_toml(&codex, None),
     )
     .unwrap();
@@ -1772,8 +1742,7 @@ fn a_frontend_outlives_a_daemon_killed_mid_turn() {
     let frontend = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
         .current_dir(&project)
         .arg("chat")
-        .arg("--config")
-        .arg(dir.join("antislop.toml").canonicalize().unwrap())
+        .env("ANTISLOP_CONFIG_DIR", dir)
         .arg("--state")
         .arg("../state")
         .arg("sleepy question")
@@ -1949,28 +1918,6 @@ fn new_card_feedback_payloads_survive_storage_and_events() {
         Value::Null
     );
     assert!(!tasks::feedback_is_current(&restored.feedback.unwrap(), 2));
-}
-
-#[test]
-fn missing_configuration_reports_project_and_global_candidates() {
-    let root = common::tempdir();
-    let project = root.path().join("project");
-    let global = root.path().join("user-config");
-    init_project(&project);
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
-        .current_dir(&project)
-        .env("ANTISLOP_CONFIG_DIR", &global)
-        .args(["chat", "hello"])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let error = String::from_utf8(output.stderr).unwrap();
-    assert!(error.contains("no configuration at"), "{error}");
-    for candidate in [project.join("antislop.toml"), global.join("antislop.toml")] {
-        assert!(error.contains(candidate.to_str().unwrap()), "{error}");
-    }
-    assert!(!global.exists());
-    assert!(!project.join(".antislop").exists());
 }
 
 #[test]
@@ -2170,7 +2117,7 @@ fn runtime_activation_checks_environment_drains_work_and_confirms_the_successor(
         unique_cli.with_file_name("activation-codex.shim.py"),
     )
     .unwrap();
-    let config = dir.join("antislop.toml");
+    let config = dir.join("settings.toml");
     std::fs::write(
         &config,
         common::fixture_config_toml(std::path::Path::new("activation-codex"), None),
@@ -2501,7 +2448,7 @@ fn force_stop_ends_stubborn_clis_within_the_client_limit() {
     let project = dir.join("project");
     init_project(&project);
     let config = common::fixture_config_toml(&fake_codex(dir), None);
-    std::fs::write(dir.join("antislop.toml"), config).unwrap();
+    std::fs::write(dir.join("settings.toml"), config).unwrap();
     assert!(chat(dir, &project, "first").contains("answer: first"));
     let mut clis = ProcessGroups(Vec::new());
     for n in 0..5 {
@@ -2534,7 +2481,7 @@ fn force_stop_preserves_terminal_and_paused_work() {
     init_project(&project);
     let codex = fake_codex(dir);
     std::fs::write(
-        dir.join("antislop.toml"),
+        dir.join("settings.toml"),
         common::fixture_config_toml(&codex, None),
     )
     .unwrap();
@@ -2834,7 +2781,7 @@ def reply(thread, answer):
         std::fs::set_permissions(&codex, PermissionsExt::from_mode(0o755)).unwrap();
         common::interactive(&codex);
         std::fs::write(
-            root.join("antislop.toml"),
+            root.join("settings.toml"),
             common::fixture_config_toml(&codex, None),
         )
         .unwrap();
@@ -2851,7 +2798,7 @@ def reply(thread, answer):
         let project = self.root.join("project");
         let mut command = common::daemon_command(
             &project,
-            &self.root.join("antislop.toml"),
+            &self.root.join("settings.toml"),
             &self.state,
             None,
         );
@@ -3593,7 +3540,7 @@ fn attention_covers_every_linked_worktree_through_either_daemon_connection() {
         .unwrap();
     assert!(added.success());
     let codex = fake_codex(dir);
-    let config = dir.join("antislop.toml");
+    let config = dir.join("settings.toml");
     fs::write(&config, common::fixture_config_toml(&codex, None)).unwrap();
     let connect = |project: &Path| {
         Client::connect(

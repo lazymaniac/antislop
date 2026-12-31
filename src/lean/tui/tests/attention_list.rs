@@ -319,11 +319,11 @@ fn attention_badge_renders_on_specialized_and_editor_screens() {
     assert!(draw(&mut app, 120, 40, &theme).contains("[J Attention: 1]"));
     assert!(draw(&mut app, 12, 5, &theme).contains("J Attn:1"));
 
-    // Config editor
-    app.open_config();
+    // Settings
+    app.open_settings();
     assert!(draw(&mut app, 120, 40, &theme).contains("[J Attention: 1]"));
     assert!(draw(&mut app, 12, 5, &theme).contains("J Attn:1"));
-    app.config_editor = None;
+    app.settings = None;
 
     // Plan history: shared brand renders the badge once without duplicating on row 0;
     // short terminals fall back to the compact badge.
@@ -572,32 +572,19 @@ fn assert_normal(app: &mut App, count: usize) {
 
 #[test]
 fn attention_badge_leaves_the_smallest_settings_readable() {
-    let source = crate::config::EXAMPLE_TOML;
     for theme in [Theme::new(true, false), Theme::new(false, true)] {
         let mut app = App::test_app();
-        let editor = config::ConfigEditor::new(source, "antislop.toml".into()).unwrap();
-        app.config_editor = Some(editor);
+        app.settings = Some(settings::SettingsScreen::loaded(&[]));
         for (serial, count) in [(1, 0), (2, 1)] {
             let items: Vec<_> = (0..count).map(|_| stop("a", "failed", 1)).collect();
             poll(&mut app, serial, Ok(&items));
-            for detail in [false, true] {
-                let kept: &[&str] = if detail {
-                    app.key(key_ctrl('l'));
-                    &["Diagnostics", "Esc back", "? help"]
-                } else {
-                    &["Config", "1/", "^L detail"]
-                };
-                let text = draw(&mut app, 12, 5, &theme);
-                for words in kept {
-                    assert!(text.contains(words), "{count} {words}:\n{text}");
-                }
-                assert_eq!(text.contains("J Attn:1"), count == 1, "{text}");
-                assert_eq!(text.contains("J Attn"), count == 1, "{text}");
-                let shown = |(_, command): &(Rect, Command)| *command == Command::Attention;
-                assert_eq!(app.brand_actions.iter().any(shown), count == 1);
-                assert!(draw(&mut app, 120, 40, &theme).contains(&format!("Attention: {count}")));
-            }
-            press(&mut app, KeyCode::Esc);
+            let text = draw(&mut app, 12, 5, &theme);
+            assert!(text.contains("Agy"), "{count}:\n{text}");
+            assert_eq!(text.contains("J Attn:1"), count == 1, "{text}");
+            assert_eq!(text.contains("J Attn"), count == 1, "{text}");
+            let shown = |(_, command): &(Rect, Command)| *command == Command::Attention;
+            assert_eq!(app.brand_actions.iter().any(shown), count == 1);
+            assert!(draw(&mut app, 120, 40, &theme).contains(&format!("Attention: {count}")));
         }
     }
 }

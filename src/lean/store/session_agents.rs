@@ -32,7 +32,7 @@ impl Store {
     pub(in crate::lean) fn choose_agents(
         &self,
         conversation: &str,
-        agents: AgentSet,
+        agents: &AgentSet,
     ) -> Result<()> {
         self.transaction(|tx| choose_agents(tx, conversation, agents))
     }
@@ -43,13 +43,16 @@ pub(in crate::lean) fn suggested_set(suggested: &[SuggestedAgent]) -> AgentSet {
     if suggested.is_empty() {
         return AgentSet::default();
     }
-    suggested.iter().map(|suggested| suggested.agent).collect()
+    suggested
+        .iter()
+        .map(|suggested| suggested.agent.clone())
+        .collect()
 }
 
 pub(super) fn choose_agents(
     tx: &Transaction<'_>,
     conversation: &str,
-    agents: AgentSet,
+    agents: &AgentSet,
 ) -> Result<()> {
     let changed = tx.execute(
         "INSERT INTO session_agents(conversation_id,chosen) VALUES(?1,?2)
@@ -142,12 +145,12 @@ mod tests {
         let suggested = suggest(&[suggestion(StaticChecks), suggestion(Testing)]);
         assert_eq!(suggested, [StaticChecks, Testing].into_iter().collect());
 
-        store.choose_agents(&conversation, AgentSet::NONE).unwrap();
+        store.choose_agents(&conversation, &AgentSet::NONE).unwrap();
         assert_eq!(suggest(&[suggestion(Analysis)]), AgentSet::NONE);
 
         let only = AgentSet::NONE.with(FinalAudit);
-        store.choose_agents(&conversation, only).unwrap();
-        store.choose_agents(&conversation, only).unwrap();
+        store.choose_agents(&conversation, &only).unwrap();
+        store.choose_agents(&conversation, &only).unwrap();
         let events = store.events_since(&conversation, 0, 100).unwrap();
         let mut chosen = events.iter().filter(|event| event.kind == "agents_chosen");
         assert_eq!(

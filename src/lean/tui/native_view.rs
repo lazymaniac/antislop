@@ -99,7 +99,7 @@ mod tests {
     #[test]
     fn visible_modals_isolate_keys_and_paste_from_live_and_preview_pty() {
         for native in [false, true] {
-            for modal in ["config", "unblock", "consent", "filters"] {
+            for modal in ["settings", "unblock", "consent", "filters"] {
                 let mut app = App::test_app();
                 app.navigation.screen = crate::lean::tui::Screen::Workbench;
                 app.navigation.target = WorkbenchTarget::Session;
@@ -109,15 +109,7 @@ mod tests {
                 app.navigation
                     .update_presentation(|state| state.native_input = native);
                 match modal {
-                    "config" => {
-                        app.config_editor = Some(
-                            config::ConfigEditor::new(
-                                crate::config::EXAMPLE_TOML,
-                                "/unused/antislop.toml".into(),
-                            )
-                            .unwrap(),
-                        )
-                    }
+                    "settings" => app.settings = Some(settings::SettingsScreen::typing("")),
                     "unblock" => app.unblock = Some(unblock::Unblock::orchestrator()),
                     "filters" => app.graph_filters = Some(Default::default()),
                     "consent" => {
@@ -154,14 +146,10 @@ mod tests {
                     received.try_recv().is_err(),
                     "{modal} sent modal input to PTY"
                 );
-                if modal == "config" {
-                    let editor = app.config_editor.as_ref().unwrap();
-                    assert!(
-                        editor.fields[editor.selected]
-                            .input
-                            .text
-                            .contains("MODAL-ONLY")
-                    );
+                if modal == "settings" {
+                    let screen = app.settings.as_ref().unwrap();
+                    let typed = &screen.prompt.as_ref().unwrap().input.text;
+                    assert!(typed.contains("MODAL-ONLY"), "{typed}");
                 }
             }
         }

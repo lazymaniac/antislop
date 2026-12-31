@@ -32,7 +32,7 @@ pub(super) fn fit_end(text: &str, width: usize, theme: &Theme) -> String {
 }
 
 /// The first column of a line, which shows where the cursor is.
-pub(super) fn marker(current: bool, theme: &Theme) -> String {
+pub(in crate::lean::tui::render) fn marker(current: bool, theme: &Theme) -> String {
     match current {
         true => theme.chrome("▸"),
         false => " ".into(),
@@ -40,7 +40,7 @@ pub(super) fn marker(current: bool, theme: &Theme) -> String {
 }
 
 /// The style of a line or field, by whether the cursor is on it.
-pub(super) fn cursor_style(current: bool, theme: &Theme) -> Style {
+pub(in crate::lean::tui::render) fn cursor_style(current: bool, theme: &Theme) -> Style {
     match current {
         true => theme.selected(),
         false => theme.text(),
@@ -48,7 +48,7 @@ pub(super) fn cursor_style(current: bool, theme: &Theme) -> Style {
 }
 
 /// `text` cut to `width` columns and filled up to them.
-pub(super) fn padded(text: &str, width: usize, theme: &Theme) -> String {
+pub(in crate::lean::tui::render) fn padded(text: &str, width: usize, theme: &Theme) -> String {
     let text = theme.fit(text, width);
     let gap = width.saturating_sub(text.width());
     text + &" ".repeat(gap)

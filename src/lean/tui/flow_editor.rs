@@ -895,7 +895,11 @@ fn contract_from_meta(
         delivery: None,
         result_inputs: meta.result_inputs,
         depends_on,
-        kind,
+        kind: match meta.own_agent {
+            Some(_) => WorkKind::Custom,
+            None => kind,
+        },
+        own_agent: meta.own_agent,
         reviewer: ReviewerSpec {
             summary: Some(format!("Verify {title}")),
         },

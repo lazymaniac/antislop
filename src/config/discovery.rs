@@ -164,21 +164,16 @@ impl DiscoveryControl {
     }
 }
 
-/// One frontend-owned discovery worker: its [`DiscoveryControl`] plus the
-/// worker thread. The frontend keeps every live run so quit, error, and
-/// drop paths can cancel and join them instead of abandoning a detached
-/// thread and its child.
+/// A listing that runs in a thread. It ends together with this value, and the
+/// CLI that it started with it.
 pub(crate) struct DiscoveryRun {
     pub(crate) control: Arc<DiscoveryControl>,
-    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl DiscoveryRun {
     pub(crate) fn start<F>(
-        control: Arc<DiscoveryControl>,
         provider: ProviderKind,
-        command: PathBuf,
-        args: Vec<String>,
+        (command, args): (PathBuf, Vec<String>),
         timeout: Duration,
         directory: Option<PathBuf>,
         on_done: F,
@@ -186,64 +181,28 @@ impl DiscoveryRun {
     where
         F: FnOnce(ModelListing) + Send + 'static,
     {
-        let run_control = control.clone();
-        let thread = std::thread::spawn(move || {
+        let control = Arc::new(DiscoveryControl::new());
+        let worker = control.clone();
+        thread::spawn(move || {
             let listing = discover_models_with_control(
                 &provider,
                 &command,
                 &args,
                 timeout,
                 directory.as_deref(),
-                &run_control,
+                &worker,
             );
-            if !run_control.is_cancelled() {
+            if !worker.is_cancelled() {
                 on_done(listing);
             }
         });
-        Self {
-            control,
-            thread: Some(thread),
-        }
-    }
-
-    pub(crate) fn cancel(&self) {
-        self.control.cancel();
-    }
-
-    pub(crate) fn is_finished(&self) -> bool {
-        self.thread
-            .as_ref()
-            .is_some_and(std::thread::JoinHandle::is_finished)
-    }
-
-    /// Cancel the run and join its worker within `grace`; returns whether
-    /// the worker actually finished. A worker that survives the grace
-    /// period has had its child killed, so dropping the handle abandons no
-    /// process, only a thread that is already exiting.
-    pub(crate) fn shutdown(&mut self, grace: Duration) -> bool {
-        self.control.kill();
-        let deadline = Instant::now() + grace;
-        while !self.is_finished() && Instant::now() < deadline {
-            std::thread::sleep(POLL);
-        }
-        if self.is_finished() {
-            if let Some(thread) = self.thread.take() {
-                let _ = thread.join();
-            }
-            true
-        } else {
-            false
-        }
+        Self { control }
     }
 }
 
 impl Drop for DiscoveryRun {
     fn drop(&mut self) {
-        // Backstop for paths that never cancel or call shutdown: kill the
-        // child now; the worker sees the flag and exits without delivering.
-        if !self.control.is_cancelled() {
-            self.control.kill();
-        }
+        self.control.kill();
     }
 }
 

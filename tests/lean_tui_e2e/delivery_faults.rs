@@ -741,7 +741,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
     drop(tui);
 
     // Modify execution config (profile effort) so the saved E2E-S1 session is incompatible.
-    let config_path = fixture.project.join("antislop.toml");
+    let config_path = fixture.settings();
     let updated = std::fs::read_to_string(&config_path)
         .unwrap()
         .replace("effort = \"high\"", "effort = \"low\"");

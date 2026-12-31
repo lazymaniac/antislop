@@ -113,8 +113,8 @@ impl App {
                 }
             }
             InputOwner::Config => {
-                if let Some(editor) = self.config_editor.as_mut() {
-                    editor.paste(text);
+                if let Some(screen) = self.settings.as_mut() {
+                    screen.paste(text);
                 }
             }
             _ => return false,
