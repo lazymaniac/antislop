@@ -62,6 +62,14 @@ antislop turns that into a small supervised team:
 
 ## What it looks like
 
+![Ten agents work on one project in the pixel-art office](docs/images/tui-canvas.png)
+
+| | |
+|---|---|
+| [![A question with three answers](docs/images/tui-question.png)](docs/images/tui-question.png)<br>**It asks instead of guessing.** Pick an answer or write your own. | [![The list of optional agents](docs/images/tui-agents.png)](docs/images/tui-agents.png)<br>**You choose who works on it.** The orchestrator suggests who is worth it, and why. |
+| [![A plan with its tasks](docs/images/tui-plan.png)](docs/images/tui-plan.png)<br>**Nothing runs before you accept the plan.** Comment on any line, or reject it. | [![A task that came back from review](docs/images/tui-sent-back.png)](docs/images/tui-sent-back.png)<br>**A second agent reviews every task.** What does not hold goes back with a reason. |
+| [![The terminal of an agent](docs/images/tui-terminal.png)](docs/images/tui-terminal.png)<br>**You see the real terminal of every agent,** and you can write to it. | [![The diff of a task](docs/images/tui-workbench.png)](docs/images/tui-workbench.png)<br>**Every task has its diff, checks and conversation.** Comment on a line to have it changed. |
+
 The canvas shows the running job: orchestration, planning and each task with its
 worker and reviewer stages. It follows who works until you select a card; "Follow
 the agents" in the palette (`:`) lets it follow again. `m` or a right click opens
@@ -83,30 +91,28 @@ When you come back after a longer break, a card tells what happened meanwhile. W
 you are away the terminal notifies you when something waits for you; "Notifications"
 in the palette turns that off.
 
-![Canvas](docs/images/tui-canvas.png)
-
 When the team needs a product decision, it asks — with options you can pick or
 replace with your own answer.
-
-![Question](docs/images/tui-question.png)
 
 Proposed plans open for review: read the description, inspect tasks and their
 dependencies, comment on any line, then accept or reject.
 
-![Plan review](docs/images/tui-plan.png)
-
 The Workbench opens a single task: summary, the agent's live terminal, checks
 with evidence, the full conversation and the diff — one history per stage.
-
-![Workbench](docs/images/tui-workbench.png)
 
 Messages go to a visible recipient: the orchestrator, a specific task, or a
 broadcast to the team. You can queue direction for busy agents or steer them
 mid-turn.
 
-![Direction](docs/images/tui-direction.png)
-
 ## How a request runs
+
+![How antislop starts, instructs and supervises its agents](docs/images/how-it-works.svg)
+
+A daemon for each project starts the agent CLIs in terminals of their own and types
+the prompts, which is why you can watch every agent and write to it. The agents
+answer through a local MCP server, and each gets only the tools of its role: a worker
+hands in work, and only a reviewer can approve it. The daemon goes on when you close
+the window.
 
 1. **Scope.** The orchestrator gathers what's missing and asks only for real
    product decisions. You confirm the scope and choose the optional agents. The
@@ -144,8 +150,6 @@ suggests are already chosen, each with its reason; without a suggestion all but
 the UI design are. `Enter` confirms the scope together with the choice, and `Esc`
 goes back to the scope without confirming it.
 
-![Choosing the agents](docs/images/tui-agents.png)
-
 | Agent | What it does |
 |---|---|
 | Impact analysis | Maps what the change touches before the plan is written. |
@@ -176,6 +180,8 @@ A code review looks at code that already exists and lists findings, with the
 result of every check beside them. You choose what is reviewed, nothing starts
 before you confirm it or ask for it in chat, and you decide which findings get
 fixed.
+
+![Findings of a code review, two of them marked](docs/images/tui-findings.png)
 
 Findings that agents report can be wrong or incomplete, also after a second agent
 has confirmed them. Read them as claims to check, and do not take a review

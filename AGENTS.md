@@ -8,7 +8,6 @@ cargo.sh
 packaging
  changelog.sh
  homebrew-formula.sh
-scripts/render_captures.py
 src
  config
   catalog +catalog_models
@@ -869,7 +868,7 @@ src
       inspector.rs +footer,role_window
       summary
      graph.rs
-     portrait +draw_portrait
+     portrait +draw_portrait,portrait_height
     specialized_screens.rs +draw_secondary_or_main
     specialized_summary +draw
     transcript
@@ -981,6 +980,6 @@ src
   json
  transport.rs
 ‥ optional facts omitted — NEVER guess; read source before relying on them
-· 393,359 LOC · input 3,634,683 · output 5,982 tokens · state a2ebc4f20a75 · features constants,private · targets AGENTS.md · budget 6000 A9
+· 393,208 LOC · input 3,633,128 · output 5,979 tokens · state a4d74723dcc3 · features constants,private · targets AGENTS.md · budget 6000 A9
 ```
 <!-- hologram:end -->
