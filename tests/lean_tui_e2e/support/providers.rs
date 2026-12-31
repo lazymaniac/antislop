@@ -106,6 +106,17 @@ def emit(line):
     sys.stdout.flush()
 
 
+def banner():
+    sys.stdout.write("\x1b[38;2;255;128;64m\x1b[48;2;16;32;48mPTY-READY\x1b[0m\r\n")
+    sys.stdout.flush()
+
+
+# A long prompt scrolls the first banner out of the pane, so another follows it.
+def submitted_prompt():
+    emit("SUBMIT")
+    banner()
+
+
 SGR_MOUSE = re.compile(rb"\x1b\[<(\d+);(\d+);(\d+)([Mm])")
 
 
@@ -119,9 +130,7 @@ def main():
         sys.stdout.flush()
 
     connect_mcp(sys.argv[1:])
-
-    sys.stdout.write("\x1b[38;2;255;128;64m\x1b[48;2;16;32;48mPTY-READY\x1b[0m\r\n")
-    sys.stdout.flush()
+    banner()
 
     buf = b""
     try:
@@ -163,7 +172,7 @@ def main():
                         buf = buf[1:]
                     emit("PASTE:" + pasted.replace("\r", " ").replace("\n", " "))
                     if submitted:
-                        emit("SUBMIT")
+                        submitted_prompt()
                     if "PTY_EXIT" in pasted:
                         emit("PTY-EXIT")
                         return 0
@@ -184,7 +193,7 @@ def main():
                 # pass unnoticed nor merge with the key typed after it.
                 if buf.startswith(b"\r"):
                     buf = buf[1:]
-                    emit("SUBMIT")
+                    submitted_prompt()
                     continue
 
                 if buf.startswith(b"\x03"):
