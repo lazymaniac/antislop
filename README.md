@@ -12,6 +12,31 @@ You need no manual next to it. The app says on every screen what you see and wha
 you can do: press `?` (after `Esc` if you are in the text field) and turn the pages
 with `←` and `→`. The same texts are in the terminal under `antislop help`.
 
+## Motivation
+
+- **Code that works is not yet good code.** Left alone, agents often write code
+  that runs, but ignores the standards of the project, is hard to maintain and hard
+  for a human to understand. This is why antislop exists: a reviewer checks the
+  structure, the names, repetition and the conventions of your project in every
+  change, and sends it back until it is right.
+- **An agent's word is not proof.** Agents call work done when it is not, and forget
+  rules they were given. So the one who did the work never approves it. Another agent
+  does, and antislop itself measures the code and runs the checks you set for your
+  project.
+- **A wrong guess is cheapest before the work starts.** Agents fill the gaps in a
+  request with assumptions, and you find out from the finished code. antislop asks
+  first, and the work starts only when you accept the plan.
+- **Large jobs do not fit in one conversation.** The longer it gets, the easier the
+  goal and the details get lost. antislop splits the work into small tasks, each with
+  its own goal, criteria and agent.
+- **You should make decisions, not carry messages.** Running several agents by hand
+  means switching terminals, copying results, managing worktrees and typing
+  "continue". antislop does that and calls you when it needs a decision.
+- **Good results should not need the most expensive model.** A clear task, hard checks
+  and an independent review should let a smaller or local model deliver good work too.
+  This is a goal, and antislop is tested with a local model to get there. It also does
+  not tie you to one provider.
+
 ## What you can expect
 
 - **You decide.** Agents ask about product decisions instead of guessing. The
