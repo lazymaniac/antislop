@@ -70,11 +70,9 @@ pub fn hygiene_obligations() -> Vec<(String, String)> {
         .collect()
 }
 
-/// Whether the review of a task owes the hygiene checks: it changes code and is
-/// not an Options task, an Options owner or an Options-prerequisite dependent.
+/// Whether the review of a task owes the hygiene checks: it changes code, also
+/// when it implements the approach that an Options task selected. An Options task
+/// itself writes no code.
 pub fn task_review_applies(task: &TaskContract) -> bool {
-    task.changes_code()
-        && task.kind != WorkKind::Options
-        && task.options_for.is_none()
-        && !super::super::worker::has_options_prerequisite(task)
+    task.changes_code() && task.kind != WorkKind::Options && task.options_for.is_none()
 }

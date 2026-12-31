@@ -52,10 +52,7 @@ fn editing(app: &App) -> bool {
 /// Whether an editor or the plan review owns the dock's rows, so [`draw`] and
 /// [`keybar`] leave them to that surface.
 fn claimed(app: &App) -> bool {
-    app.editor.is_some()
-        || app.flow_editor.is_some()
-        || app.plan_view.is_some()
-        || app.review_visible()
+    app.editor.is_some() || app.plan_view.is_some() || app.review_visible()
 }
 
 /// One run of the text the dock paints, tagged with who wrote it.

@@ -4,7 +4,7 @@ use crate::lean::*;
 /// What a comment's target is, in the orchestrator's words.
 pub fn comment_label(target: &str, plan: &[Task]) -> String {
     if let Some(rest) = target.strip_prefix("plan:") {
-        return plan_label(rest);
+        return plan_label(rest, plan);
     }
     if let Some(rest) = target.strip_prefix("task:") {
         return format!("specification of {}", task_label(rest, plan));
@@ -37,9 +37,12 @@ fn task_label(id: &str, plan: &[Task]) -> String {
         .unwrap_or_else(|| format!("task {id}"))
 }
 
-fn plan_label(rest: &str) -> String {
-    match rest.split_once(":line:") {
-        Some((plan, line)) => format!("line {line} of the plan {plan}"),
+fn plan_label(rest: &str, tasks: &[Task]) -> String {
+    if let Some((plan, line)) = rest.split_once(":line:") {
+        return format!("line {line} of the plan {plan}");
+    }
+    match rest.split_once(":task:") {
+        Some((plan, task)) => format!("{} of the plan {plan}", task_label(task, tasks)),
         None => format!("the plan {rest}"),
     }
 }
@@ -102,7 +105,7 @@ fn named_target_label(target: &str) -> String {
     }
 }
 
-/// Whether a comment target is the plan document, the whole plan or a line.
+/// Whether a comment target is the plan document: all of it, a line or a task.
 pub(in crate::lean) fn is_plan_target(target: &str) -> bool {
     target == "plan" || target.starts_with("plan:")
 }

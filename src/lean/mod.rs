@@ -184,6 +184,35 @@ pub enum RecoveryAction {
     CancelTask,
 }
 
+/// What the user asks to be done with a task of the plan. The user says it in
+/// words; the planner turns it into contracts, ids and dependencies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskChange {
+    Edit,
+    Add,
+    Split,
+    Retire,
+}
+
+impl TaskChange {
+    /// Why a finished task does not change: its result is in the plan already.
+    fn locked(task: &str) -> String {
+        format!("{task} is finished, so it is locked")
+    }
+
+    /// The change in the words the planner reads.
+    fn request(self, task: Option<&str>) -> &'static str {
+        match (self, task) {
+            (Self::Edit, _) => "edit this task",
+            (Self::Add, Some(_)) => "add a task that depends on this one",
+            (Self::Add, None) => "add a task",
+            (Self::Split, _) => "split this task into several",
+            (Self::Retire, _) => "remove this task",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskRecoveryRequest {

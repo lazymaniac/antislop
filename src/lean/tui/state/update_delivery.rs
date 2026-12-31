@@ -1,5 +1,6 @@
 use super::super::input::{keep_stored_attempt_draft, sent_draft_is_disposable};
 use super::super::review::ReviewScreen;
+use super::super::task_change::ChangeTarget;
 use super::super::*;
 
 impl App {
@@ -179,10 +180,17 @@ impl App {
             Ok(()) => {
                 self.failed_comment = None;
                 self.remove_sent_comment_draft(&editor);
+                if ChangeTarget::parse(&editor.target).is_some() {
+                    self.notice = Some("✓ sent: the planner works it into the plan".into());
+                }
             }
             Err(error) => {
+                let kept = match ChangeTarget::parse(&editor.target) {
+                    Some(_) => "your text is kept",
+                    None => "comment draft preserved",
+                };
                 self.restore_active_comment(editor);
-                self.notice = Some(format!("✗ {error} (comment draft preserved)"));
+                self.notice = Some(format!("✗ {error} ({kept})"));
             }
         }
     }
@@ -228,28 +236,14 @@ impl App {
     pub(super) fn apply_plan_revision_result(
         &mut self,
         conversation: ConversationKey,
+        done: String,
         reply: std::result::Result<Value, String>,
     ) {
-        if conversation != self.active_conversation_key() {
-            return;
-        }
-        match reply {
-            Ok(val) => {
-                self.flow_editor = None;
-                self.notice = Some(if val["status"].as_str() == Some("review_started") {
-                    "plan revision sent for AI review".into()
-                } else {
-                    "flow updated (fast-path)".into()
-                });
-            }
-            Err(error) => {
-                if let Some(editor) = &mut self.flow_editor {
-                    editor.sending = false;
-                    editor.error = Some(error);
-                } else {
-                    self.notice = Some(format!("✗ {error}"));
-                }
-            }
+        if conversation == self.active_conversation_key() {
+            self.notice = Some(match reply {
+                Ok(_) => format!("✓ {done}"),
+                Err(error) => format!("✗ {error}"),
+            });
         }
     }
 }

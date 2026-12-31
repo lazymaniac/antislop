@@ -9,7 +9,7 @@ use crate::common::wait_until;
 use crate::faults::{Phase, Relay, Selector};
 use crate::support::helpers::leave_autofocused_composer;
 use crate::support::{
-    Fixture, Keyboard, cases,
+    Fixture, Foreground, Keyboard, cases,
     helpers::{self, DOWN, ENTER, PAGE_DOWN, PAGE_UP, TAB, UP},
     providers,
 };
@@ -45,6 +45,11 @@ cases! {
         "UI-PL-003",
         "review-revision-and-accept",
         pl_003_review_revision_and_accept
+    );
+    ui_fl_001_split_a_task_in_the_plan_review => (
+        "UI-FL-001",
+        "split-a-task-in-the-plan-review",
+        fl_001_split_a_task_in_the_plan_review
     );
     ui_pl_004_rejection_cancel_vs_submit => (
         "UI-PL-004",
@@ -525,6 +530,33 @@ fn pl_002_comments_and_accept_guard() {
 // ---------------------------------------------------------------------------
 
 fn pl_003_review_revision_and_accept() {
+    revise_and_accept(|tui| {
+        // Add a draft comment in Plan View and press `Ctrl+S` to submit review.
+        helpers::run_action(tui, "whole plan");
+        tui.wait_text("Enter send");
+        tui.paste("Please add indexing details");
+        tui.key(ENTER);
+        tui.wait_text("1 draft comment(s)");
+        tui.key(helpers::CTRL_S);
+    });
+}
+
+/// `UI-FL-001` in the review of a plan: the menu of a task is there, too, and
+/// the planner answers what was written with a new plan.
+fn fl_001_split_a_task_in_the_plan_review() {
+    revise_and_accept(|tui| {
+        tui.key(b"mS");
+        tui.wait_text("Split task t1");
+        tui.wait_text("t1  Initial Storage Draft");
+        tui.paste("Please add indexing details");
+        tui.key(ENTER);
+        helpers::gone(tui, "Split task t1");
+    });
+}
+
+/// Asks for a change of the proposed plan with `ask` and accepts what the
+/// planner makes of it.
+fn revise_and_accept(ask: fn(&mut Foreground)) {
     let workflow_script = r##"
 import re
 REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "independent delivery auditor", "next plan:")
@@ -601,15 +633,7 @@ else:
     tui.wait_text("Initial Plan");
     tui.assert_active();
 
-    // Add a draft comment in Plan View and press `Ctrl+S` to submit review.
-    helpers::run_action(&mut tui, "whole plan");
-    tui.wait_text("Enter send");
-    tui.paste("Please add indexing details");
-    tui.key(ENTER);
-    tui.wait_text("1 draft comment(s)");
-
-    // Submit review with `Ctrl+S`.
-    tui.key(helpers::CTRL_S);
+    ask(&mut tui);
 
     // Wait for the revised plan to arrive visibly and durably.
     tui.wait_text("Revised Storage Design");
@@ -798,7 +822,7 @@ fn pl_005_readonly_paging_and_stale_discard() {
         tui.display.find("Plan History").is_some(),
         "read-only keys must not close or open editors over Plan History"
     );
-    assert!(tui.display.find("Flow Editor").is_none());
+    assert!(tui.display.find("Edit task").is_none());
     assert!(tui.display.find("Enter send").is_none());
 
     // 2. Page older (`[`) to plan 2 of 3; focus graph (`b`), select mid-2, verify report updates.

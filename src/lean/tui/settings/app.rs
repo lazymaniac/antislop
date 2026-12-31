@@ -112,8 +112,7 @@ impl App {
     ) {
         let at = Position::new(mouse.column, mouse.row);
         let pressed = mouse.kind == MouseEventKind::Down(MouseButton::Left);
-        let mut hints = self.chrome_keys.iter();
-        if let Some(&(_, code, modifiers)) = hints.find(|(area, ..)| pressed && area.contains(at)) {
+        if let Some((_, code, modifiers)) = self.hint_at(at).filter(|_| pressed) {
             return self.press_hint(code, modifiers, highlight_only);
         }
         let Some(screen) = self.settings.as_mut() else {

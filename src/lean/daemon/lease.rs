@@ -67,6 +67,7 @@ fn changed_work(request: &ConversationRequest) -> Option<&String> {
         | C::SetApprovalMode { conversation, .. }
         | C::AnswerApproval { conversation, .. }
         | C::ReviewComments { conversation, .. }
+        | C::ChangeTask { conversation, .. }
         | C::CommentStatus { conversation, .. }
         | C::Review { conversation, .. }
         | C::RevisePlan { conversation, .. }

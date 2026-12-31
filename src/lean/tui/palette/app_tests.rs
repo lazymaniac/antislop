@@ -85,10 +85,8 @@ fn plan_review_removes_selected_task_via_retire_confirmation_and_keeps_plan_revi
     app.plan_view = Some(plan_view);
 
     app.key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::NONE));
-    assert!(
-        app.flow_editor.is_some(),
-        "D in plan review opens the retire confirmation dialog"
-    );
+    let editor = app.editor.as_ref().expect("D asks before it retires");
+    assert_eq!(editor.target, "change:retire:p1:t2");
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
     let request = received

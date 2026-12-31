@@ -162,7 +162,7 @@ pub(super) fn brand(
     } else {
         "running"
     };
-    let clock = super::super::flow_editor::format_clock_mm_ss(
+    let clock = super::super::view::format_clock_mm_ss(
         app.view
             .session_time
             .elapsed_ms(crate::lean::store::now_ms()),

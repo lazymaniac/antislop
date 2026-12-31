@@ -4,8 +4,9 @@
 
 use super::graph::{Resident, resident};
 use super::palette::Command;
+use super::plan_edits::{is_locked, locked_notice};
 use super::theme::Theme;
-use super::view::{View, clean, clean_line};
+use super::view::{TaskRow, View, clean, clean_line};
 use super::work_units::{WorkUnit, WorkUnitId, WorkUnits};
 use super::{App, decision_queue, unblock};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -35,6 +36,8 @@ struct Entry {
     key: &'static str,
     label: String,
     action: Action,
+    /// It would change finished work: it shows, but does nothing.
+    locked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +50,8 @@ struct Group {
 #[derive(Debug, Clone)]
 pub(super) struct AgentMenu {
     card: String,
+    /// Opened over the plan, it only changes the plan.
+    plan_only: bool,
     cursor: usize,
     /// The scene tick at which it opened: people talk from then on.
     since: u64,
@@ -57,6 +62,7 @@ pub(super) struct AgentMenu {
 
 /// Rows of the menu where there is room for them.
 const HEIGHT: u16 = 17;
+const LOCKED: &str = "FINISHED, LOCKED";
 /// Columns of a group of entries.
 const COLUMN: u16 = 28;
 
@@ -65,14 +71,35 @@ fn entry(key: &'static str, label: &str, code: KeyCode) -> Entry {
         key,
         label: label.into(),
         action: Action::Key(code),
+        locked: false,
     }
 }
 
-fn edit(key: &'static str, label: &str, command: Command) -> Entry {
-    Entry {
-        key,
-        label: label.into(),
-        action: Action::Run(command),
+/// What can be changed about `task` in the plan. Finished work is locked.
+fn edits(view: &View, task: &TaskRow) -> Group {
+    let locked = is_locked(task);
+    let meta = view.task_meta.get(&task.id);
+    let held = meta.is_some_and(|meta| meta.deferred);
+    let hold = if held { "Release" } else { "Hold" };
+    let entries = [
+        ("e", "Edit task", Command::EditTask),
+        ("A", "Add dependent task", Command::AddDependentTask),
+        ("S", "Split task", Command::SplitTask),
+        ("l", "Link / unlink", Command::LinkTask),
+        ("H", hold, Command::HoldTask),
+        ("D", "Retire task", Command::RetireTask),
+    ];
+    Group {
+        title: if locked { LOCKED } else { "GRAPH" },
+        entries: entries
+            .into_iter()
+            .map(|(key, label, command)| Entry {
+                key,
+                label: label.into(),
+                action: Action::Run(command),
+                locked,
+            })
+            .collect(),
     }
 }
 
@@ -88,6 +115,7 @@ fn groups(view: &View, unit: &WorkUnit) -> Vec<Group> {
                 request: approval.request.clone(),
                 choice: id.clone(),
             },
+            locked: false,
         }));
     }
     if decide.is_empty() && unit.decisions(view) > 0 {
@@ -95,6 +123,7 @@ fn groups(view: &View, unit: &WorkUnit) -> Vec<Group> {
             key: "⏎",
             label: "Answer the question".into(),
             action: Action::Answer,
+            locked: false,
         });
     }
     let row = |stage: &str| {
@@ -127,27 +156,7 @@ fn groups(view: &View, unit: &WorkUnit) -> Vec<Group> {
         entry("⏎", "Open in Workbench", KeyCode::Enter),
     ]);
     push("AGENT", agent);
-    if let Some(task) = task {
-        let held = view
-            .task_meta
-            .get(&task.id)
-            .is_some_and(|meta| meta.deferred);
-        push(
-            "GRAPH",
-            vec![
-                edit("e", "Edit task", Command::EditTask),
-                edit("A", "Add dependent task", Command::AddDependentTask),
-                edit("S", "Split task", Command::SplitTask),
-                edit("l", "Link / unlink", Command::LinkTask),
-                edit(
-                    "H",
-                    if held { "Release" } else { "Hold" },
-                    Command::HoldTask,
-                ),
-                edit("D", "Retire task", Command::RetireTask),
-            ],
-        );
-    }
+    groups.extend(task.map(|task| edits(view, task)));
     groups
 }
 
@@ -233,11 +242,20 @@ impl AgentMenu {
     pub(super) fn new(card: String, since: u64) -> Self {
         Self {
             card,
+            plan_only: false,
             cursor: 0,
             since,
             area: Rect::default(),
             rows: Vec::new(),
         }
+    }
+
+    fn groups(&self, view: &View, unit: &WorkUnit) -> Vec<Group> {
+        if !self.plan_only {
+            return groups(view, unit);
+        }
+        let task = unit.task.as_deref().and_then(|id| view.task_by_id(id));
+        task.map(|task| edits(view, task)).into_iter().collect()
     }
 
     /// How many rows at the bottom of a graph `height` rows tall it covers.
@@ -309,7 +327,7 @@ impl AgentMenu {
         } else {
             unit.active_stage(view).label.as_str()
         };
-        let clock = super::flow_editor::format_clock_mm_ss(unit.elapsed_ms(view));
+        let clock = super::view::format_clock_mm_ss(unit.elapsed_ms(view));
         let facts: Vec<&str> = [person.progress.as_str(), &clock]
             .into_iter()
             .filter(|fact| !fact.is_empty())
@@ -367,7 +385,7 @@ impl AgentMenu {
         (view, theme, ink): (&View, &Theme, &Ink),
     ) {
         self.rows.clear();
-        let groups = groups(view, unit);
+        let groups = self.groups(view, unit);
         let count = groups
             .iter()
             .map(|group| group.entries.len())
@@ -418,10 +436,18 @@ impl AgentMenu {
         theme: &Theme,
         ink: &Ink,
     ) {
-        let entries = groups.iter().flat_map(|group| &group.entries);
+        let named = |group: &Group| {
+            // No title stands over the entries here to say it.
+            let mut entries = group.entries.clone();
+            for entry in entries.iter_mut().filter(|entry| entry.locked) {
+                entry.label.push_str(" (finished, locked)");
+            }
+            entries
+        };
+        let entries: Vec<_> = groups.iter().flat_map(named).collect();
         let height = usize::from(area.height);
         let first = (self.cursor + 1).saturating_sub(height);
-        for (number, entry) in entries.enumerate().skip(first).take(height) {
+        for (number, entry) in entries.iter().enumerate().skip(first).take(height) {
             let row = area.y + (number - first) as u16;
             let place = Rect::new(area.x, row, area.width, 1);
             self.draw_entry(frame, place, number, entry, theme, ink);
@@ -452,10 +478,15 @@ impl AgentMenu {
             let pad = usize::from(place.width).saturating_sub(text.width());
             Line::styled(format!("{text}{}", " ".repeat(pad)), ink.chosen)
         } else {
+            let (of_key, of_label) = if entry.locked {
+                (ink.dim, ink.dim)
+            } else {
+                (ink.key, ink.text)
+            };
             Line::from(vec![
                 Span::styled(format!("{pointer} "), ink.text),
-                Span::styled(key, ink.key),
-                Span::styled(format!("  {label}"), ink.text),
+                Span::styled(key, of_key),
+                Span::styled(format!("  {label}"), of_label),
             ])
         };
         frame.render_widget(Paragraph::new(line), place);
@@ -502,14 +533,23 @@ fn draw_checks(
 impl App {
     pub(super) fn open_agent_menu(&mut self) {
         let units = WorkUnits::new(&self.view);
-        let card = units.card_key(&self.selected);
+        let on_plan = self.plan_view.as_ref();
+        let task = on_plan.and_then(|plan| plan.selected_task(&self.view));
+        let selected = match task {
+            Some(task) => format!("worker:{}", task.id),
+            None => self.selected.clone(),
+        };
+        let card = units.card_key(&selected);
         if units.for_stage(&card).is_none() {
             self.notice = Some("✗ no work card is selected".into());
             return;
         }
+        let mut menu = AgentMenu::new(card, self.scene_tick());
+        menu.plan_only = on_plan.is_some();
         // The menu lies over the graph, so the inspector has to make place.
         self.navigation.compact_secondary = false;
-        self.agent_menu = Some(AgentMenu::new(card, self.scene_tick()));
+        self.notice = None;
+        self.agent_menu = Some(menu);
         // The graph moves so that the card is seen above its menu.
         self.graph_revealed = None;
     }
@@ -535,8 +575,7 @@ impl App {
     fn agent_menu_groups(&self) -> Vec<Group> {
         let units = WorkUnits::new(&self.view);
         let menu = self.agent_menu.as_ref();
-        menu.and_then(|menu| units.for_stage(&menu.card))
-            .map(|unit| groups(&self.view, unit))
+        menu.and_then(|menu| Some(menu.groups(&self.view, units.for_stage(&menu.card)?)))
             .unwrap_or_default()
     }
 
@@ -560,16 +599,15 @@ impl App {
             }
             KeyCode::Enter => {
                 if let Some(entry) = entries.get(menu.cursor) {
-                    let action = entry.action.clone();
-                    self.run_agent_action(action);
+                    self.run_entry(entry);
                 }
             }
             KeyCode::Char('m' | 'q') if plain => self.agent_menu = None,
             KeyCode::Char(letter) if plain => {
                 let mut own = entries.iter();
                 let entry = own.find(|entry| entry.key.chars().eq([letter]));
-                if let Some(action) = entry.map(|entry| entry.action.clone()) {
-                    self.run_agent_action(action);
+                if let Some(entry) = entry {
+                    self.run_entry(entry);
                 }
             }
             _ => {}
@@ -591,12 +629,22 @@ impl App {
         }
     }
 
-    fn run_agent_action(&mut self, action: Action) {
-        let Some(menu) = self.agent_menu.take() else {
+    fn run_entry(&mut self, entry: &Entry) {
+        let Some(card) = self.agent_menu.as_ref().map(|menu| menu.card.clone()) else {
             return;
         };
-        self.selected = menu.card;
-        match action {
+        let task = WorkUnits::new(&self.view).for_stage(&card).cloned();
+        let task = task.and_then(|unit| unit.task);
+        if entry.locked {
+            self.notice = task.as_deref().map(locked_notice);
+            return;
+        }
+        self.agent_menu = None;
+        match (&mut self.plan_view, task) {
+            (Some(plan), Some(task)) => plan.select_task(&self.view, &task),
+            _ => self.selected = card,
+        }
+        match entry.action.clone() {
             Action::Key(code) => {
                 self.graph_key(KeyEvent::new(code, KeyModifiers::NONE));
             }

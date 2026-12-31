@@ -73,6 +73,18 @@ pub(super) fn route(context: &Context<'_>, request: ConversationRequest) -> Resu
             validate_conversation_plan(core, &conversation, &plan)?;
             json!(core.review_comments(&conversation, &plan)?)
         }
+        ChangeTask {
+            conversation,
+            plan,
+            task,
+            change,
+            text,
+            ..
+        } => {
+            context.check_conversation(&conversation)?;
+            validate_conversation_plan(core, &conversation, &plan)?;
+            json!(core.change_task(&conversation, &plan, task.as_deref(), change, &text)?)
+        }
         // The lease itself changed before routing.
         TakeControl { conversation } => {
             context.check_conversation(&conversation)?;

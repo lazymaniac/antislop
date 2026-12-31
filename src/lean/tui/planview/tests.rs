@@ -537,23 +537,50 @@ fn the_agents_open_from_keys_button_and_header_in_plan_review() {
 }
 
 #[test]
-fn remove_task_targets_graph_selection_or_cursor_task_line() {
+fn a_change_is_for_the_selected_task_or_the_one_on_the_line() {
     let view = graph_view();
     let mut plan = PlanView::new("p1".into());
-    // When description is focused and cursor is not on a task line, falls back to selected graph task.
-    assert_eq!(
-        press(&mut plan, &view, KeyCode::Char('D')),
-        PlanAction::RemoveTask("t1".into())
-    );
-    // Focus graph and move to second task.
+    let selected = |plan: &PlanView| plan.selected_task(&view).unwrap().id.clone();
+    // A line that names no task leaves the task selected in the graph.
+    assert_eq!(selected(&plan), "t1");
     press(&mut plan, &view, KeyCode::Char('b'));
     press(&mut plan, &view, KeyCode::Down);
+    assert_eq!(selected(&plan), "t2");
+    for (key, action) in [('m', PlanAction::TaskMenu), ('D', PlanAction::RetireTask)] {
+        assert_eq!(press(&mut plan, &view, KeyCode::Char(key)), action);
+        let nothing = press(&mut plan, &View::default(), KeyCode::Char(key));
+        assert!(matches!(nothing, PlanAction::Unavailable(_)), "{key}");
+    }
+}
+
+#[test]
+fn the_menu_opens_from_its_words_and_from_the_second_tap_on_a_task() {
+    let theme = Theme::from_env();
+    let view = graph_view();
+    let mut plan = PlanView::new("p1".into());
+    let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    term.draw(|frame| plan.draw(frame, frame.area(), &view, &theme))
+        .unwrap();
+    let words = plan.menu_rect;
+    let shown = &screen(&term)[usize::from(words.y)];
+    let shown: String = shown
+        .chars()
+        .skip(words.x.into())
+        .take(words.width.into())
+        .collect();
+    assert_eq!(shown, "m change task");
     assert_eq!(
-        press(&mut plan, &view, KeyCode::Char('D')),
-        PlanAction::RemoveTask("t2".into())
+        plan.mouse_click(words.x, words.y, &view),
+        PlanAction::TaskMenu
     );
+    let (second, _) = plan.task_rects[1];
     assert_eq!(
-        press(&mut plan, &view, KeyCode::Backspace),
-        PlanAction::RemoveTask("t2".into())
+        plan.mouse_click(second.x, second.y, &view),
+        PlanAction::None
+    );
+    assert_eq!(plan.selected_task(&view).unwrap().id, "t2");
+    assert_eq!(
+        plan.mouse_click(second.x, second.y, &view),
+        PlanAction::TaskMenu
     );
 }

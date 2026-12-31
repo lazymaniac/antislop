@@ -1,6 +1,6 @@
 //! What will happen in a session where nothing was said yet: a card over the
-//! lower edge of the graph. It takes no key and leaves with the first message.
-//! A tap on it opens the help.
+//! lower edge of the graph. It takes no key and leaves with the first message
+//! or a code review. A tap on it opens the help.
 
 use super::App;
 use super::agent_menu::Ink;
@@ -33,12 +33,13 @@ const TYPING_KEYS: &str = "Esc leaves the text field. Then ? explains every scre
 const SHORT_TYPING_KEYS: &str = "A tap here explains more, or Esc and ?.";
 
 impl App {
-    fn nothing_was_said(&self) -> bool {
+    fn is_new_session(&self) -> bool {
         let view = &self.view;
         view.messages.is_empty()
             && view.tasks.is_empty()
             && view.goal.is_empty()
             && view.plan.is_none()
+            && !view.code_reviewed
     }
 
     /// Draws the card over the graph in `area` as long as the session is new
@@ -47,7 +48,7 @@ impl App {
         let covered = self.agent_menu.is_some()
             || self.graph_expanded.is_some()
             || !self.presence.area.is_empty();
-        if covered || area.width < NARROWEST || !self.nothing_was_said() {
+        if covered || area.width < NARROWEST || !self.is_new_session() {
             return;
         }
         let ink = Ink::new(theme, MINT);

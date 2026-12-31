@@ -105,7 +105,7 @@ impl App {
             SendResult { conversation, request_id, sent_text, result } => apply_send_result,
             CommentResult { conversation, plan, operation_id, request_id, editor, result } =>
                 apply_comment_result,
-            PlanRevisionResult { conversation, reply } => apply_plan_revision_result,
+            PlanRevisionResult { conversation, done, reply } => apply_plan_revision_result,
         }
     }
 

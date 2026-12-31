@@ -1113,9 +1113,15 @@ fn test_recover_task_review_manual_snapshot() {
         .iter()
         .map(|entry| entry["id"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(ids, ["goal", "C1", "R211", "R9001", "H011"], "{shown:?}");
-    assert_eq!(updated.feedback.as_ref().unwrap()["coverage"]["total"], 5);
-    assert_eq!(updated.feedback.as_ref().unwrap()["coverage"]["ok"], 5);
+    let expected = [
+        &["goal", "C1", "R211", "R9001"],
+        &antislop::lean::tasks::HYGIENE_OBLIGATION_IDS[..],
+    ]
+    .concat();
+    assert_eq!(ids, expected, "{shown:?}");
+    let coverage = &updated.feedback.as_ref().unwrap()["coverage"];
+    assert_eq!(coverage["total"], expected.len());
+    assert_eq!(coverage["ok"], expected.len());
     assert_eq!(
         updated.verdict.as_ref().unwrap()["coverage"]["R9001"]["status"],
         "ok"

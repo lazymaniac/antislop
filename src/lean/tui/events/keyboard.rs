@@ -45,10 +45,6 @@ impl App {
             }
             InputOwner::Config => return self.route_config(key),
             InputOwner::History => return self.route_history(key),
-            InputOwner::Flow => {
-                self.route_flow_editor(key);
-                return true;
-            }
             InputOwner::Filters => {
                 self.route_graph_filters(event::Event::Key(key));
                 return true;
@@ -593,24 +589,6 @@ impl App {
         }
     }
 
-    fn route_flow_editor(&mut self, key: KeyEvent) {
-        let Some(editor) = self.flow_editor.as_mut() else {
-            return;
-        };
-        let task_id = editor.id_input.text.clone();
-        let task_title = editor.title_input.text.clone();
-        match editor.key(key, &self.view) {
-            flow_editor::FlowEditorOutcome::None => {}
-            flow_editor::FlowEditorOutcome::Close => self.flow_editor = None,
-            flow_editor::FlowEditorOutcome::Submit {
-                revision,
-                request_ai_review,
-            } => {
-                self.send_flow_revision(*revision, request_ai_review, task_id, task_title);
-            }
-        }
-    }
-
     fn route_unblock(&mut self, key: KeyEvent) {
         if let Some(modal) = self.recovery_consent.as_mut() {
             match modal.key(key) {
@@ -724,6 +702,17 @@ impl App {
     }
 
     fn route_plan_view(&mut self, key: KeyEvent) {
+        if self.graph_link_source.is_some() && key.modifiers.is_empty() {
+            match key.code {
+                KeyCode::Esc => {
+                    self.graph_link_source = None;
+                    self.notice = Some("Dependency linking cancelled.".into());
+                    return;
+                }
+                KeyCode::Enter => return self.toggle_flow_link(),
+                _ => {}
+            }
+        }
         let Some(plan) = self.plan_view.as_mut() else {
             return;
         };

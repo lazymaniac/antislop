@@ -1,6 +1,10 @@
 use super::*;
 use crate::lean::tui::graph::{Canvas, PlanGraph};
 use crate::lean::tui::view::wrap;
+use unicode_width::UnicodeWidthStr;
+
+/// The key that changes the selected task; the words can be pressed, too.
+const MENU: &str = "m change task";
 
 impl PlanView {
     pub(super) fn draw_task_graph(
@@ -16,15 +20,26 @@ impl PlanView {
             self.graph_area = Rect::default();
             return;
         }
+        let link = self.link_source.as_ref().filter(|_| !read_only);
+        let link = link.map(|source| format!("LINKING FROM {source}"));
         let hints = if self.held {
             &["Tasks", "arrows select", "Shift+↑/↓ scroll"][..]
+        } else if let Some(link) = &link {
+            &[link.as_str(), "Enter link / unlink", "Esc cancel"][..]
         } else if read_only {
             &["Tasks (b)", "arrows select", "Shift+↑/↓ pan"][..]
         } else {
-            &["Tasks (b)", "arrows select", "D remove", "Shift+↑/↓ pan"][..]
+            &["Tasks (b)", MENU, "arrows select", "Shift+↑/↓ pan"][..]
         };
         let title = fit_hint(hints, usize::from(area.width.saturating_sub(4)), false);
-        let block = panel(&format!(" {title} "), self.graph_focused, theme);
+        if let Some(start) = title.find(MENU) {
+            let x = area.x + 1 + title[..start].width() as u16;
+            self.menu_rect = Rect::new(x, area.y, MENU.width() as u16, 1).intersection(area);
+        }
+        let mut block = panel(&format!(" {title} "), self.graph_focused, theme);
+        if link.is_some() {
+            block = block.title_style(theme.warning());
+        }
         let inner = block.inner(area);
         frame.render_widget(block, area);
         let detail_height = if inner.height >= 22 {
@@ -128,27 +143,17 @@ impl PlanView {
             task.title,
             task.kind,
             theme.glyphs().dot,
-            if task.change_kind.has_delivery() {
-                "file changes"
-            } else {
-                "report"
-            },
+            task.delivers(),
         );
-        for line in self
-            .build_lines(view)
-            .iter()
-            .filter(|line| line.task_id.as_deref() == Some(&task.id))
-        {
-            for comment in self.line_comments(view, line.number) {
-                text.push_str(&format!(
-                    "\n#{} [{}]: {}",
-                    comment.id,
-                    view.comment_state(comment.id),
-                    clean(&comment.text)
-                ));
-                if let Some(error) = view.comment_error(comment.id) {
-                    text.push_str(&format!("\nError: {}", clean(error)));
-                }
+        for comment in self.task_comments(view, task) {
+            text.push_str(&format!(
+                "\n#{} [{}]: {}",
+                comment.id,
+                view.comment_state(comment.id),
+                clean(&comment.text)
+            ));
+            if let Some(error) = view.comment_error(comment.id) {
+                text.push_str(&format!("\nError: {}", clean(error)));
             }
         }
         text.push_str(&format!(

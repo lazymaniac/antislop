@@ -368,6 +368,7 @@ fn help_plan() -> &'static [&'static str] {
         "Home / End       top / bottom",
         "←/→, Tab, Enter  choose and press a button",
         "Ctrl+S           send your comments for review",
+        "right click, second tap  menu of the task: say how to change the plan",
         "Shift+PgUp/PgDn  scroll the selected task (graph panel)",
         ":                command palette",
         "?                help",

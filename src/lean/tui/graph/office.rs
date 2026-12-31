@@ -635,7 +635,7 @@ impl<'a> Room<'a> {
         let checked = brief.task.is_some_and(|task| task.check.is_some());
         if brief.attention().at_work() && !checked {
             let worked = brief.unit.elapsed_ms(self.view);
-            let clock = super::super::flow_editor::format_clock_mm_ss(worked);
+            let clock = super::super::view::format_clock_mm_ss(worked);
             let dot = if history.is_empty() { "" } else { " · " };
             let clocked = format!("{history}{dot}{clock}");
             if clocked.width() <= room {

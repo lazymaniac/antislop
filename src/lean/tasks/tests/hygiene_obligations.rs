@@ -293,6 +293,26 @@ fn quality_rules_go_with_the_checks_they_are_about() {
 }
 
 #[test]
+fn code_that_follows_a_comparison_of_options_owes_the_hygiene_checks() {
+    for options in ["t1-options", "t1-options-2"] {
+        let mut task = code_task("t1");
+        task.depends_on = vec![options.into()];
+        assert!(task_review_applies(&task), "{options}");
+        let risks = crate::lean::risks::default_for_task(&task);
+        for prompt in [
+            reviewer_prompt("/p", &task, "report", None, &risks),
+            reviewer_followup(&task, "report", None, &risks),
+        ] {
+            assert!(prompt.contains("H006"), "{options}");
+            assert!(prompt.contains(prompts::QUALITY_CHECK_RULES), "{options}");
+        }
+        assert!(
+            reviewer_prompt("/p", &task, "report", None, &risks).contains(prompts::OPTIONS_REVIEW)
+        );
+    }
+}
+
+#[test]
 fn tasks_that_write_no_code_are_checked_only_for_texts() {
     assert!(task_review_applies(&code_task("t1")));
     let changed = |change: fn(&mut TaskContract)| {
@@ -303,8 +323,6 @@ fn tasks_that_write_no_code_are_checked_only_for_texts() {
     for task in [
         changed(|task| task.kind = crate::config::WorkKind::Options),
         changed(|task| task.options_for = Some("t1-options".into())),
-        changed(|task| task.depends_on = vec!["t1-options".into()]),
-        changed(|task| task.depends_on = vec!["t1-options-2".into()]),
         changed(|task| task.change_kind = ChangeKind::None),
     ] {
         assert!(!task_review_applies(&task));

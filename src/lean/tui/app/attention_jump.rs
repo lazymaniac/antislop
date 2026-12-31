@@ -275,7 +275,6 @@ impl App {
         if let Some(review) = self.review.as_mut() {
             review.visible = false;
         }
-        self.flow_editor = None;
         self.graph_filters = None;
         self.recovery_consent = None;
         self.unblock = None;
@@ -362,7 +361,6 @@ impl App {
         for owner in open {
             match owner {
                 InputOwner::Config => cover.settings = false,
-                InputOwner::Flow => cover.overlays.flow_editor = None,
                 InputOwner::Filters => cover.overlays.graph_filters = None,
                 InputOwner::Consent => cover.overlays.recovery_consent = None,
                 InputOwner::Recovery => cover.overlays.unblock = None,

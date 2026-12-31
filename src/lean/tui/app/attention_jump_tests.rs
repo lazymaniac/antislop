@@ -2204,7 +2204,7 @@ fn assert_review_holds(app: &mut App, updates: &UpdateReceiver) {
         app.key(key);
         app.key(key);
         assert_eq!(app.plan_view.as_ref(), Some(&returned), "{key:?}");
-        assert!(app.editor.is_none() && app.flow_editor.is_none(), "{key:?}");
+        assert!(app.editor.is_none(), "{key:?}");
         assert!(app.picker.is_none() && !app.native_focused(), "{key:?}");
     }
     assert_quiet(updates);
@@ -2293,6 +2293,13 @@ fn draft(text: &str) -> Editor {
     Editor::new("worker:t1", InputBuffer::with_text(text))
 }
 
+/// Opens the window for a change of `t2` with `text` in it.
+fn change(app: &mut App, change: &str, text: &str) {
+    let plan = app.view.plan.as_deref().expect("a plan");
+    let target = format!("change:{change}:{plan}:t2");
+    app.editor = Some(Editor::new(target, InputBuffer::with_text(text)));
+}
+
 /// Covers what `open` opens, returns it and keeps what was sent apart.
 fn returned(open: impl FnOnce(&mut App)) -> (Landings, App, UpdateReceiver) {
     let (fixture, mut app, updates) = Landings::sending();
@@ -2339,51 +2346,15 @@ fn attention_jump_returned_comment_editor_keeps_text_and_holds_sending() {
 }
 
 #[test]
-fn attention_jump_returned_retirement_is_not_sent_or_discarded_before_a_move() {
-    let (_fixture, mut app, updates) = returned(|app| app.open_flow_retire_task("t2"));
-    let mut keys = confirming_keys();
-    keys.push(key_press(KeyCode::Esc));
-    press_twice(&mut app, &updates, &keys);
-    let form = app.flow_editor.as_ref().expect("Esc is held");
-    assert!(!form.sending && !form.request_ai_review);
+fn attention_jump_returned_retirement_is_not_sent_before_a_move() {
+    let (_fixture, mut app, updates) = returned(|app| change(app, "retire", ""));
+    let commands = [key_press(KeyCode::Enter), key_ctrl('s')];
+    press_twice(&mut app, &updates, &commands);
+    assert!(app.editor.is_some(), "Enter is held");
     press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Enter);
-    assert!(app.flow_editor.as_ref().unwrap().sending);
+    assert!(app.editor.is_none(), "notice: {:?}", app.notice);
     assert_sent_once(&updates);
-}
-
-fn flow_text(app: &App) -> String {
-    let form = app.flow_editor.as_ref().expect("flow editor");
-    [&form.id_input, &form.title_input, &form.goal_input]
-        .map(|input| input.text.as_str())
-        .join("|")
-}
-
-#[test]
-fn attention_jump_returned_flow_editor_keeps_typed_and_pasted_text() {
-    let (_fixture, mut app, updates) = returned(|app| {
-        app.flow_editor = Some(flow_editor::FlowEditor::add_dependent(&app.view, "t2"));
-    });
-    let before = flow_text(&app);
-    press(&mut app, KeyCode::Char('y'));
-    app.paste("pasted");
-    let typed = flow_text(&app);
-    assert!(typed.contains("ypasted"), "{before} -> {typed}");
-    let commands = [
-        key_press(KeyCode::Enter),
-        key_ctrl('s'),
-        key_press(KeyCode::Esc),
-    ];
-    press_twice(&mut app, &updates, &commands);
-    let form = app.flow_editor.as_ref().expect("Esc is held");
-    assert!(!form.sending && form.error.is_none());
-    assert_eq!(flow_text(&app), typed);
-    press(&mut app, KeyCode::Tab);
-    app.paste("after the move");
-    assert!(flow_text(&app).contains("after the move"), "still kept");
-    press(&mut app, KeyCode::Enter);
-    let form = app.flow_editor.as_ref().unwrap();
-    assert!(form.sending || form.error.is_some(), "Enter acts again");
 }
 
 #[test]
@@ -2706,21 +2677,15 @@ const SHOWN_OVERLAYS: [Shown; 8] = [
     },
     Shown {
         name: "retirement",
-        open: |app| app.open_flow_retire_task("t2"),
-        usual: "Enter confirm",
-        offers: &[
-            "Enter confirm",
-            "Ctrl+S",
-            "Space immediate",
-            "(Space)",
-            "Esc cancel",
-        ],
+        open: |app| change(app, "retire", ""),
+        usual: "Enter retire it now",
+        offers: &["Enter retire"],
     },
     Shown {
-        name: "flow editor",
-        open: |app| app.flow_editor = Some(flow_editor::FlowEditor::add_dependent(&app.view, "t2")),
-        usual: "Ctrl+S save",
-        offers: &["Enter/Ctrl+S", "Ctrl+S save", "(Space)", "Esc close"],
+        name: "new task",
+        open: |app| change(app, "add", "text"),
+        usual: "Enter send",
+        offers: &["Enter send"],
     },
     Shown {
         name: "graph filters",

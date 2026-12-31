@@ -231,14 +231,19 @@ impl ReviewScreen {
         self.fix.at = at;
     }
 
-    /// Puts the cursor on a line it can stand on.
-    pub fn place_fix(&mut self, lines: &[FixLine], at: usize) {
-        let cursor = match lines[at] {
+    /// What the cursor stays on when it is put on `line`.
+    pub(in crate::lean::tui::review) fn cursor_on(&self, line: FixLine) -> Cursor {
+        match line {
             FixLine::Marked(row) | FixLine::Started(row) => {
                 Cursor::Finding(self.findings.listing.rows[row].id.clone())
             }
             _ => Cursor::Button,
-        };
+        }
+    }
+
+    /// Puts the cursor on a line it can stand on.
+    pub fn place_fix(&mut self, lines: &[FixLine], at: usize) {
+        let cursor = self.cursor_on(lines[at]);
         self.fix.at = at;
         self.fix.free = false;
         if self.fix.cursor != cursor {

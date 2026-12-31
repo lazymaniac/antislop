@@ -36,8 +36,9 @@ pub(super) use presentation::{
 };
 pub(in crate::lean) use presentation::{REFRAMING_HEADING, reframing_text};
 pub use presentation::{
-    agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, park_reset_label,
-    session_action_name, session_action_words, status_label, target_name, truncate, wrap,
+    agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, format_clock_mm_ss,
+    park_reset_label, session_action_name, session_action_words, status_label, target_name,
+    truncate, wrap,
 };
 pub(super) use projection::session_action_message;
 pub use rounds::{Moment, Round, RoundEnd, Story};
@@ -310,6 +311,15 @@ impl TaskRow {
         }
     }
 
+    /// What the task leaves behind, in words.
+    pub(super) fn delivers(&self) -> &'static str {
+        if self.change_kind.has_delivery() {
+            "file changes"
+        } else {
+            "report"
+        }
+    }
+
     /// What people call it: its title, for nobody has to know its id.
     pub fn name(&self) -> &str {
         let title = self.title.trim();
@@ -429,7 +439,7 @@ impl PendingApproval {
     }
 }
 
-/// Extra contract metadata per task id used by the Flow Editor and Graph UI.
+/// Extra contract metadata per task id used by changes of the plan and the graph.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TaskMeta {
     /// Approved historical result displayed while the replacement plan awaits consent.
@@ -528,6 +538,8 @@ pub struct View {
     /// The orchestrator's current activity, while it works.
     pub activity: Option<String>,
     pub idle: bool,
+    /// A code review was started here, which needs no message and no goal.
+    pub code_reviewed: bool,
     pub after: u64,
     /// Source timestamp for cards produced by the event currently being projected.
     event_created_ms: Option<i64>,
@@ -853,7 +865,7 @@ impl View {
     }
 
     pub fn task_downstream_dependents(&self, task_id: &str) -> Vec<String> {
-        super::flow_editor::downstream_unfinished_dependents(self, task_id)
+        super::plan_order::downstream_unfinished_dependents(self, task_id)
     }
 
     /// The agents of the session without those whose task has left the plan.
@@ -899,7 +911,7 @@ impl View {
     }
 
     pub fn critical_path_chain(&self) -> Vec<String> {
-        super::flow_editor::critical_path_tasks(self)
+        super::plan_order::critical_path_tasks(self)
     }
 
     pub(in crate::lean::tui) fn queued_position(&self, key: &str) -> Option<usize> {
@@ -986,7 +998,7 @@ impl View {
                 .max(0) as u64;
             Some(format!(
                 "{prefix}{}",
-                super::flow_editor::format_clock_mm_ss(elapsed_ms.saturating_add(agent.busy_ms))
+                format_clock_mm_ss(elapsed_ms.saturating_add(agent.busy_ms))
             ))
         };
         if let Some(agent) = self.agents.get(key).filter(|agent| agent.running)

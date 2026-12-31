@@ -72,9 +72,24 @@ impl CommentSend {
             self.execute_unblock(rest)
         } else if let Some(plan) = self.editor.target.strip_prefix("reject:") {
             self.execute_rejection(plan)
+        } else if let Some(change) = ChangeTarget::parse(&self.editor.target) {
+            self.execute_change(change)
         } else {
             self.execute_comment()
         }
+    }
+
+    fn execute_change(&self, change: ChangeTarget) -> Result<Value> {
+        self.client.call(&Request::Conversation(
+            crate::lean::daemon::ConversationRequest::ChangeTask {
+                conversation: self.conversation.conversation.clone(),
+                operation_id: Some(self.operation_id.clone()),
+                plan: change.plan,
+                task: change.task,
+                change: change.change,
+                text: self.text.clone(),
+            },
+        ))
     }
 
     fn execute_unblock(&self, rest: &str) -> Result<Value> {

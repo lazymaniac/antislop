@@ -1,4 +1,4 @@
-//! Direct DAG Flow Editor E2E cases (`UI-FL-001`..`UI-FL-003`).
+//! Changes of the plan from the menu of a task (`UI-FL-001`..`UI-FL-003`).
 //!
 //! Every case drives the real Cargo-built `antislop chat` binary on a
 //! controlling PTY against a live fixture daemon, verifying both visible
@@ -6,32 +6,28 @@
 
 use crate::support::{
     Fixture, Foreground, Keyboard, cases,
-    helpers::{self, CTRL_S, ENTER, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, TAB, UP},
-    providers,
+    helpers::{self, ENTER},
 };
+use antislop::lean::content::Content;
 use antislop::lean::store::Store;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-const CTRL_E: &[u8] = b"\x05";
-const CTRL_U: &[u8] = b"\x15";
-const BACKTAB: &[u8] = b"\x1b[Z";
-
 cases! {
-    ui_fl_001_edit_all_fields_and_save_modes => (
+    ui_fl_001_describe_a_change_of_a_task => (
         "UI-FL-001",
-        "edit-all-fields-and-save-modes",
-        fl_001_edit_all_fields_and_save_modes
+        "describe-a-change-of-a-task",
+        fl_001_describe_a_change_of_a_task
     );
-    ui_fl_002_add_split_hold_retire_dag => (
+    ui_fl_002_hold_and_retire_without_the_planner => (
         "UI-FL-002",
-        "add-split-hold-retire-dag",
-        fl_002_add_split_hold_retire_dag
+        "hold-and-retire-without-the-planner",
+        fl_002_hold_and_retire_without_the_planner
     );
-    ui_fl_003_validation_guardrails_and_scroll => (
+    ui_fl_003_finished_work_is_locked => (
         "UI-FL-003",
-        "validation-guardrails-and-scroll",
-        fl_003_validation_guardrails_and_scroll
+        "finished-work-is-locked",
+        fl_003_finished_work_is_locked
     );
     ui_fl_003_retire_last_task_blocked => (
         "UI-FL-003",
@@ -90,15 +86,6 @@ fn select_task_card(tui: &mut Foreground, title: &str) {
     helpers::settle(tui);
 }
 
-fn replace_field(tui: &mut Foreground, text: &str) {
-    tui.key(CTRL_E);
-    tui.key(CTRL_U);
-    if !text.is_empty() {
-        tui.key(text.as_bytes());
-    }
-    helpers::settle(tui);
-}
-
 fn load_tasks(fixture: &Fixture, plan_id: &str) -> Vec<(String, String, Value)> {
     let db = fixture.db();
     let mut stmt = db
@@ -123,479 +110,209 @@ fn find_task(fixture: &Fixture, plan_id: &str, task_id: &str) -> Option<(String,
         .map(|(_, status, spec)| (status, spec))
 }
 
-fn revision_job_count(fixture: &Fixture, plan_id: &str) -> i64 {
+/// Where a change was asked for, and in what words.
+fn asked(fixture: &Fixture) -> Vec<(String, String, String)> {
     let db = fixture.db();
-    db.query_row(
-        "SELECT COUNT(*) FROM plan_revision_jobs WHERE plan_id = ?1",
-        [plan_id],
-        |row| row.get(0),
-    )
+    let content = Content::new(&fixture.state.join("core.db"));
+    let mut rows = db
+        .prepare("SELECT target, label, text FROM comments ORDER BY id")
+        .unwrap();
+    rows.query_map([], |row| {
+        Ok((row.get(0)?, row.get(1)?, content.sql_text(row, 2)?))
+    })
     .unwrap()
+    .map(Result::unwrap)
+    .collect()
 }
 
 // ---------------------------------------------------------------------------
-// UI-FL-001: All 9 Flow Editor Fields + Immediate vs AI Plan Review
+// UI-FL-001: The window shows the task and takes one text for the planner
 // ---------------------------------------------------------------------------
 
-fn fl_001_edit_all_fields_and_save_modes() {
-    let review_provider = r#"
-answer = '```verdict\n{"approved": true, "findings": []}\n```'
-if "exec" in sys.argv:
-    print(json.dumps({"type": "thread.started", "thread_id": "fl-rev"}))
-    print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": answer}}))
-    print(json.dumps({"type": "turn.completed", "usage": {}}))
-else:
-    print(json.dumps({"event": "init", "conversation_id": "fl-rev-agy"}))
-    print(json.dumps({"event": "result", "result": {"conversation_id": "fl-rev-agy", "status": "SUCCESS", "response": answer, "usage": {}}}))
-"#;
-
+fn fl_001_describe_a_change_of_a_task() {
     let mut plan_id = String::new();
-    let mut fixture = Fixture::with_options(
-        crate::support::FixtureOptions::codex_only(),
-        |root, _| {
-            providers::install_workflow_provider(root, review_provider);
-        },
-        |store, conversation| {
-            let specs = vec![
-                task_spec(
-                    "t1",
-                    "Alpha Step",
-                    "Initial alpha goal",
-                    &[],
-                    "Alpha initial criterion",
-                ),
-                task_spec(
-                    "t2",
-                    "Beta Step",
-                    "Initial beta goal",
-                    &[],
-                    "Beta initial criterion",
-                ),
-            ];
-            plan_id = seed_active_plan(store, conversation, &specs);
-        },
-    );
-
+    let mut fixture = Fixture::new(|store, conversation| {
+        let specs = vec![
+            task_spec("t1", "Alpha Step", "Alpha goal", &[], "Alpha criterion"),
+            task_spec("t2", "Beta Step", "Beta goal", &["t1"], "Beta criterion"),
+        ];
+        plan_id = seed_active_plan(store, conversation, &specs);
+    });
+    helpers::open_writable(&fixture.state.join("core.db"))
+        .execute("UPDATE session_workflow SET phase='implementation'", [])
+        .unwrap();
+    let before = load_tasks(&fixture, &plan_id);
     let mut tui = fixture.foreground(140, 36, Keyboard::Enhanced);
     tui.wait_text("Alpha Step");
     tui.assert_active();
 
-    // Select t2 and open Flow Editor (`m`, `e`).
+    // The window says which task it changes.
     select_task_card(&mut tui, "Beta Step");
-    tui.key(b"me");
-    tui.wait_text("Flow Editor");
-    tui.wait_text("edit task t2");
+    tui.key(b"mS");
+    tui.wait_text("Split task t2");
+    for fact in [
+        "t2  Beta Step",
+        "Beta goal",
+        "Waits for  t1",
+        "C1: Beta criterion",
+    ] {
+        tui.wait_text(fact);
+    }
 
-    // Navigate and edit all 9 fields:
-    // 0: Title
-    replace_field(&mut tui, "Beta Renamed");
-    tui.wait_text("Beta Renamed");
-
-    // 1: Goal
-    tui.key(TAB);
-    replace_field(&mut tui, "Updated beta goal");
-
-    // 2: Kind (`analysis` -> Right -> `delivery` -> Space -> `implementation` -> Left -> `delivery`)
-    tui.key(TAB);
-    tui.key(RIGHT);
-    tui.wait_text("): delivery");
-    tui.key(b" ");
-    tui.wait_text("): implementation");
-    tui.key(LEFT);
-    tui.wait_text("): delivery");
-    tui.key(RIGHT);
-    tui.wait_text("): implementation");
-
-    // 3: Delivery (`none` -> Right -> `code` -> Right -> `artifact`)
-    tui.key(TAB);
-    tui.key(RIGHT);
-    tui.wait_text("code (isolated git worktree)");
-    tui.key(RIGHT);
-    tui.wait_text("artifact (declared output files)");
-
-    // 4: Dependencies (`t1`)
-    tui.key(TAB);
-    replace_field(&mut tui, "t1");
-
-    // 5: Output paths (`docs/beta.md`)
-    tui.key(TAB);
-    replace_field(&mut tui, "docs/beta.md");
-
-    // 6: Acceptance Criteria (`C1: Updated beta criterion`)
-    tui.key(TAB);
-    replace_field(&mut tui, "C1: Updated beta criterion");
-
-    // 7: Status (`Active` -> Space -> `Paused (held / deferred)`)
-    tui.key(TAB);
-    tui.key(b" ");
-    tui.wait_text("Paused (held / deferred)");
-
-    // 8: Save mode (verify default is Immediate, test BackTab & Tab round-trip)
-    tui.key(TAB);
-    tui.wait_text("Apply immediately without replanning");
-    tui.key(BACKTAB);
-    tui.key(TAB);
-
-    // Submit with Ctrl+S in Immediate mode.
-    tui.key(CTRL_S);
-    helpers::gone(&mut tui, "edit task t2");
-    tui.wait_text("Beta Renamed");
-
-    // Verify durable SQLite state and that Immediate mode did NOT invoke LLM provider.
-    crate::common::wait_until("t2 immediate edit persisted in sqlite", || {
-        find_task(&fixture, &plan_id, "t2").is_some_and(|(_, spec)| spec["title"] == "Beta Renamed")
-    });
-    let (_, spec) = find_task(&fixture, &plan_id, "t2").unwrap();
-    assert_eq!(spec["title"], "Beta Renamed");
-    assert_eq!(spec["goal"], "Updated beta goal");
-    assert_eq!(spec["kind"], "implementation");
-    assert_eq!(spec["change_kind"], "artifact");
-    assert_eq!(spec["depends_on"], json!(["t1"]));
-    assert_eq!(spec["outputs"], json!(["docs/beta.md"]));
-    assert_eq!(spec["deferred"], json!(true));
-    assert_eq!(
-        spec["acceptance_criteria"][0]["text"],
-        "Updated beta criterion"
-    );
-    assert!(
-        !fixture.provider_started(),
-        "Immediate save mode must not invoke LLM replanning/review"
-    );
-
-    // Reopen `m`, `e`, mutate Title, then cancel with Esc -> must NOT mutate plan!
-    select_task_card(&mut tui, "Beta Renamed");
-    tui.key(b"me");
-    tui.wait_text("edit task t2");
-    replace_field(&mut tui, "Should Not Save");
-    helpers::escape(&mut tui);
-    helpers::gone(&mut tui, "edit task t2");
-    tui.pump_for(Duration::from_millis(300));
-    assert_eq!(
-        find_task(&fixture, &plan_id, "t2").unwrap().1["title"],
-        "Beta Renamed",
-        "Esc must close Flow Editor without mutating the plan"
-    );
-
-    // Reopen `m`, `e`, update Title, switch Save mode (field 8) to `AI plan review`, and submit (`Enter`).
-    tui.key(b"me");
-    tui.wait_text("edit task t2");
-    replace_field(&mut tui, "Beta AI Reviewed");
-    // Jump directly to Save mode (field 8) via UP (wraps from 0 -> 8).
-    tui.key(UP);
-    tui.key(b" ");
-    tui.wait_text("AI plan review");
+    // Without a text nothing is sent, and Esc keeps what was written.
     tui.key(ENTER);
-    helpers::gone(&mut tui, "edit task t2");
+    tui.wait_text("write first what should change");
+    tui.paste("First the reader, then the writer");
+    helpers::escape(&mut tui);
+    helpers::gone(&mut tui, "Split task t2");
+    assert!(asked(&fixture).is_empty());
+    tui.key(b"mS");
+    tui.wait_text("First the reader, then the writer");
 
-    // Verify AI plan review path invoked the provider and applied the reviewed revision.
-    crate::common::wait_until("AI plan review invoked provider", || {
-        fixture.provider_started()
-    });
-    crate::common::wait_until("AI-reviewed t2 edit applied in sqlite", || {
-        find_task(&fixture, &plan_id, "t2")
-            .is_some_and(|(_, spec)| spec["title"] == "Beta AI Reviewed")
-    });
+    // The planner gets the text, and the plan waits for what it makes of it.
+    tui.key(ENTER);
+    helpers::gone(&mut tui, "Split task t2");
+    crate::common::wait_until("the change is stored", || asked(&fixture).len() == 1);
+    let (target, label, text) = asked(&fixture).remove(0);
+    assert_eq!(target, format!("plan:{plan_id}:task:t2"));
+    assert!(label.contains("\"Beta Step\""), "{label}");
     assert!(
-        revision_job_count(&fixture, &plan_id) >= 2,
-        "expected revision records for both Immediate and AI plan review saves"
+        label.contains("requested change: split this task"),
+        "{label}"
     );
+    assert_eq!(text, "First the reader, then the writer");
+    assert_eq!(load_tasks(&fixture, &plan_id), before);
 
+    // In a small terminal the task and the text still show.
+    tui.resize(40, 12);
+    helpers::settle(&mut tui);
+    tui.key(b"me");
+    tui.wait_text("Edit task t2");
+    tui.paste("Small");
+    tui.wait_text("Beta Step");
+    tui.wait_text("Small");
+    helpers::escape(&mut tui);
     helpers::quit(tui, &mut fixture);
 }
 
 // ---------------------------------------------------------------------------
-// UI-FL-002: Add Dependent (`m`, `A`), Split (`m`, `S`), HoldTask (`⏸ HELD`), Retire (`m`, `D`)
+// UI-FL-002: Hold (`m`, `H`) and retire (`m`, `D`) need no planner
 // ---------------------------------------------------------------------------
 
-fn fl_002_add_split_hold_retire_dag() {
+fn fl_002_hold_and_retire_without_the_planner() {
     let mut plan_id = String::new();
     let mut fixture = Fixture::new(|store, conversation| {
         let specs = vec![
-            task_spec(
-                "t1",
-                "Task Alpha",
-                "Alpha goal",
-                &[],
-                "Alpha inherited criterion",
-            ),
+            task_spec("t1", "Task Alpha", "Alpha goal", &[], "Alpha criterion"),
             task_spec("t2", "Task Beta", "Beta goal", &["t1"], "Beta criterion"),
+            task_spec("t3", "Task Gamma", "Gamma goal", &["t2"], "Gamma criterion"),
         ];
         plan_id = seed_active_plan(store, conversation, &specs);
     });
-
     let mut tui = fixture.foreground(160, 44, Keyboard::Enhanced);
-    tui.wait_text("Task Alpha");
     tui.wait_text("Task Beta");
     tui.assert_active();
 
-    // 1. Add Dependent (`m`, `A`) on Task Alpha.
-    select_task_card(&mut tui, "Task Alpha");
-    tui.key(b"mA");
-    tui.wait_text("add task after t1");
-    // Verify auto-suggested unique Task ID (`t3`) and inherited criterion.
-    tui.wait_text("t3");
-    tui.wait_text("Alpha inherited criterion");
-    // Cursor starts on Title (field 1): type Title and submit.
-    tui.key(b"Task Gamma");
-    tui.key(ENTER);
-    helpers::gone(&mut tui, "add task after t1");
-    tui.wait_text("Task Gamma");
-
-    crate::common::wait_until("t3 dependent persisted in sqlite", || {
-        find_task(&fixture, &plan_id, "t3").is_some()
-    });
-    let (_, t3_spec) = find_task(&fixture, &plan_id, "t3").unwrap();
-    assert_eq!(t3_spec["title"], "Task Gamma");
-    assert_eq!(t3_spec["depends_on"], json!(["t1"]));
-
-    // 2. Split (`m`, `S`) Task Beta into Step A -> Step B.
+    // Hold opens no window; the badge and the notice say what it did.
     select_task_card(&mut tui, "Task Beta");
-    tui.key(b"mS");
-    tui.wait_text("split task t2 into two steps");
-    // Field 0: Step A title
-    replace_field(&mut tui, "Beta Part One");
-    // Field 1: Step A goal
-    tui.key(TAB);
-    replace_field(&mut tui, "First half of beta");
-    // Field 2: Step B title
-    tui.key(TAB);
-    replace_field(&mut tui, "Beta Part Two");
-    // Field 3: Step B goal
-    tui.key(TAB);
-    replace_field(&mut tui, "Second half of beta");
-    tui.key(ENTER);
-    helpers::gone(&mut tui, "split task t2 into two steps");
-
-    tui.wait_text("Beta Part One");
-    crate::common::wait_until("split tasks t2_a and t2_b persisted in sqlite", || {
-        find_task(&fixture, &plan_id, "t2_a").is_some()
-            && find_task(&fixture, &plan_id, "t2_b").is_some()
-    });
-    let (t2_status, _) = find_task(&fixture, &plan_id, "t2").unwrap();
-    assert_eq!(
-        t2_status, "superseded",
-        "original split task must be superseded"
-    );
-    let (_, part_a) = find_task(&fixture, &plan_id, "t2_a").unwrap();
-    let (_, part_b) = find_task(&fixture, &plan_id, "t2_b").unwrap();
-    assert_eq!(part_a["depends_on"], json!(["t1"]));
-    assert_eq!(part_b["depends_on"], json!(["t2_a"]));
-
-    // 3. HoldTask via Command Palette on `Beta Part One` -> `⏸ HELD` badge, no modal!
-    select_task_card(&mut tui, "Beta Part One");
-    tui.key(b":");
-    tui.wait_text("Actions");
-    tui.key(b"hold");
-    tui.key(ENTER);
+    tui.key(b"mH");
+    tui.wait_text("Task t2 is held");
     tui.wait_text("⏸ HELD");
-    assert!(
-        tui.display.find("Flow Editor").is_none(),
-        "HoldTask must toggle deferred directly without opening a modal"
-    );
-    crate::common::wait_until("t2_a deferred=true in sqlite", || {
-        find_task(&fixture, &plan_id, "t2_a")
-            .is_some_and(|(_, spec)| spec["deferred"] == json!(true))
+    crate::common::wait_until("t2 deferred=true in sqlite", || {
+        find_task(&fixture, &plan_id, "t2").is_some_and(|(_, spec)| spec["deferred"] == json!(true))
     });
 
-    // Toggle HoldTask again -> resumes (clears `⏸ HELD` badge and deferred=false).
+    // The palette releases it.
     tui.key(b":");
     tui.wait_text("Actions");
     tui.key(b"hold");
     tui.key(ENTER);
     // The palette covers the badge while it is open, so the stored value comes
     // first; reading the terminal meanwhile lets the frontend keep drawing.
-    tui.wait_for("t2_a deferred=false in sqlite", |_| {
-        find_task(&fixture, &plan_id, "t2_a")
+    tui.wait_for("t2 deferred=false in sqlite", |_| {
+        find_task(&fixture, &plan_id, "t2")
             .is_some_and(|(_, spec)| !spec["deferred"].as_bool().unwrap_or(false))
     });
     helpers::gone(&mut tui, "⏸ HELD");
 
-    // 4. Retire (`m`, `D`) middle task `t2_a` -> confirm -> `t2_b` rewires to `t1`!
-    select_task_card(&mut tui, "Beta Part One");
+    // Without a text the task leaves the plan at once, and what needed it
+    // gets what it needed.
+    select_task_card(&mut tui, "Task Beta");
     tui.key(b"mD");
-    tui.wait_text("retire task t2_a");
+    tui.wait_text("Retire task t2");
+    tui.wait_text("Needed by  t3");
+    tui.wait_text("Enter retire it now");
     tui.key(ENTER);
-    helpers::gone(&mut tui, "retire task t2_a");
-    helpers::gone(&mut tui, "Beta Part One");
-
-    crate::common::wait_until("t2_a retired and t2_b rewired to t1 in sqlite", || {
-        find_task(&fixture, &plan_id, "t2_a")
+    helpers::gone(&mut tui, "Retire task t2");
+    helpers::gone(&mut tui, "Task Beta");
+    crate::common::wait_until("t2 retired and t3 joined to t1 in sqlite", || {
+        find_task(&fixture, &plan_id, "t2")
             .is_some_and(|(status, _)| status == "superseded" || status == "cancelled")
-            && find_task(&fixture, &plan_id, "t2_b")
+            && find_task(&fixture, &plan_id, "t3")
                 .is_some_and(|(_, spec)| spec["depends_on"] == json!(["t1"]))
     });
-
+    assert!(asked(&fixture).is_empty() && !fixture.provider_started());
     helpers::quit(tui, &mut fixture);
 }
 
 // ---------------------------------------------------------------------------
-// UI-FL-003: Flow Editor Validation Guardrails & PgUp/PgDn Error Scrolling
+// UI-FL-003: What cannot be changed
 // ---------------------------------------------------------------------------
 
-fn fl_003_validation_guardrails_and_scroll() {
+fn fl_003_finished_work_is_locked() {
     let mut plan_id = String::new();
     let mut fixture = Fixture::new(|store, conversation| {
         let specs = vec![
             task_spec(
-                "t-approved-long-identifier-for-scroll",
+                "t-done",
                 "Approved Anchor",
                 "Already done",
                 &[],
                 "Anchor done",
             ),
-            task_spec(
-                "t-edit",
-                "Editable Task",
-                "Original goal",
-                &[],
-                "Editable criterion",
-            ),
+            task_spec("t-edit", "Editable Task", "Goal", &[], "Editable criterion"),
         ];
         plan_id = seed_active_plan(store, conversation, &specs);
-        // Mark the first task as `approved` in SQLite and emit `task_approved` so the TUI reflects it.
         let mut tasks = store.plan(&plan_id).unwrap();
-        let approved_uuid = tasks[0].id.clone();
         tasks[0].status = "approved".into();
         tasks[0].round = 1;
         tasks[0].report = Some("Done".into());
         store.update_task(&tasks[0]).unwrap();
+        let approved = json!({
+            "id": "t-done", "task": tasks[0].id, "status": "approved", "round": 1,
+        });
         store
-            .append_event(
-                conversation,
-                None,
-                Some(&plan_id),
-                "task",
-                &json!({
-                    "id": "t-approved-long-identifier-for-scroll",
-                    "task": approved_uuid,
-                    "status": "approved",
-                    "round": 1,
-                }),
-            )
+            .append_event(conversation, None, Some(&plan_id), "task", &approved)
             .unwrap();
     });
-
+    let before = load_tasks(&fixture, &plan_id);
     let mut tui = fixture.foreground(140, 36, Keyboard::Enhanced);
-    tui.wait_text("Approved Anchor");
     tui.wait_text("Editable Task");
     tui.assert_active();
 
-    // Select `Editable Task` and open Flow Editor (`m`, `e`).
+    // The menu shows the changes, but none of them does anything.
+    select_task_card(&mut tui, "Approved Anchor");
+    tui.key(b"m");
+    tui.wait_text("FINISHED, LOCKED");
+    for key in [b"e", b"A", b"S", b"l", b"H", b"D"] {
+        tui.key(key);
+        tui.wait_text("t-done is finished, so it is locked");
+        tui.wait_text("FINISHED, LOCKED");
+    }
+    helpers::escape(&mut tui);
+    helpers::gone(&mut tui, "FINISHED, LOCKED");
+    // The palette does not go around it.
+    helpers::run_action(&mut tui, "hold");
+    tui.wait_text("t-done is finished, so it is locked");
+
+    // The task beside it can be changed.
     select_task_card(&mut tui, "Editable Task");
     tui.key(b"me");
-    tui.wait_text("edit task t-edit");
-
-    // Edit Goal first so we can verify every validation error preserves edited fields.
-    tui.key(TAB);
-    replace_field(&mut tui, "Preserved Goal Text");
-    tui.key(BACKTAB);
-
-    // (a) Empty Title.
-    replace_field(&mut tui, "");
-    tui.key(ENTER);
-    tui.wait_text("Task title must not be empty.");
-    tui.wait_text("Preserved Goal Text");
-    // Restore Title.
-    replace_field(&mut tui, "Preserved Title Text");
-
-    // (c) Self-dependency (field 4: Dependencies).
-    for _ in 0..4 {
-        tui.key(TAB);
-    }
-    replace_field(&mut tui, "t-edit");
-    tui.key(ENTER);
-    tui.wait_text("A task cannot depend on itself.");
-    tui.wait_text("Preserved Title Text");
-    tui.wait_text("Preserved Goal Text");
-    // Clear Dependencies.
-    replace_field(&mut tui, "");
-
-    // (d) Artifact delivery with empty output paths (field 3: Delivery).
-    tui.key(BACKTAB);
-    tui.key(RIGHT); // code
-    tui.key(RIGHT); // artifact
-    tui.wait_text("artifact (declared output files)");
-    tui.key(ENTER);
-    tui.wait_text("Artifact delivery needs at least one output path.");
-    tui.wait_text("Preserved Title Text");
-    // Reset Delivery back to `none`.
-    tui.key(RIGHT);
-    tui.wait_text("none (report only)");
-
-    // (e) Bad acceptance criterion format (field 6: Criteria).
-    for _ in 0..3 {
-        tui.key(TAB);
-    }
-    replace_field(&mut tui, "missing colon criterion");
-    tui.key(ENTER);
-    tui.wait_text("Use C1: description for each criterion");
-    tui.wait_text("Preserved Title Text");
-
-    // Close Edit modal without saving.
+    tui.wait_text("Edit task t-edit");
     helpers::escape(&mut tui);
-    helpers::gone(&mut tui, "edit task t-edit");
-
-    // (b) Duplicate Task ID on Add (`m`, `A`) + PgUp/PgDn error scrolling at compact 40x12!
-    tui.resize(40, 12);
-    helpers::settle(&mut tui);
-    tui.key(b"mA");
-    tui.wait_text("Flow Editor");
-    // Field 1 (Title): type a marker to verify preservation.
-    tui.key(b"Dup Title");
-    // Field 0 (ID): enter the existing long approved Task ID.
-    tui.key(BACKTAB);
-    replace_field(&mut tui, "t-approved-long-identifier-for-scroll");
-    tui.key(ENTER);
-    tui.wait_text("Err PgUp/Dn");
-    // First lines of wrapped error show the duplicate Task ID; PgDn scrolls to the tail.
-    tui.wait_text("Task ID");
-    tui.key(PAGE_DOWN);
-    tui.key(PAGE_DOWN);
-    tui.wait_text("already exists");
-    // PgUp scrolls back to the start of the error.
-    tui.key(PAGE_UP);
-    tui.key(PAGE_UP);
-    tui.wait_text("Task ID");
-    // Verify Title field is preserved.
-    tui.key(TAB);
-    tui.wait_text("Dup Title");
-    helpers::escape(&mut tui);
-    helpers::gone(&mut tui, "Flow Editor");
-
-    // Restore wide viewport and test approved task mutation guards (Hold, Split, Retire).
-    tui.resize(140, 36);
-    tui.wait_text("Approved Anchor");
-    select_task_card(&mut tui, "Approved Anchor");
-
-    // Hold on approved task -> rejected with notice.
-    tui.key(b":");
-    tui.wait_text("Actions");
-    tui.key(b"hold");
-    tui.key(ENTER);
-    tui.wait_text("The task is already approved.");
-
-    // Split on approved task -> rejected with error.
-    tui.key(b"mS");
-    tui.wait_text("split task");
-    tui.key(ENTER);
-    tui.wait_text("Approved tasks cannot be split");
-    helpers::escape(&mut tui);
-    helpers::gone(&mut tui, "split task");
-
-    // Retire on approved task -> rejected with error.
-    tui.key(b"mD");
-    tui.wait_text("retire task");
-    tui.key(ENTER);
-    tui.wait_text("An approved task cannot be retired.");
-    helpers::escape(&mut tui);
-    helpers::gone(&mut tui, "retire task");
-
-    // Verify approved task was never mutated in SQLite.
-    let (status, spec) =
-        find_task(&fixture, &plan_id, "t-approved-long-identifier-for-scroll").unwrap();
-    assert_eq!(status, "approved");
-    assert_ne!(spec["deferred"], json!(true));
-
+    tui.pump_for(Duration::from_millis(300));
+    assert_eq!(load_tasks(&fixture, &plan_id), before);
+    assert!(asked(&fixture).is_empty());
     helpers::quit(tui, &mut fixture);
 }
 
@@ -618,11 +335,11 @@ fn fl_003_retire_last_task_blocked() {
 
     select_task_card(&mut tui, "Sole Task");
     tui.key(b"mD");
-    tui.wait_text("retire task t-only");
+    tui.wait_text("Retire task t-only");
     tui.key(ENTER);
-    tui.wait_text("A plan must contain at least one task.");
+    tui.wait_text("at least one task");
     helpers::escape(&mut tui);
-    helpers::gone(&mut tui, "retire task t-only");
+    helpers::gone(&mut tui, "Retire task t-only");
 
     assert_eq!(
         find_task(&fixture, &plan_id, "t-only").unwrap().0,

@@ -26,12 +26,20 @@ impl PlanView {
         self.key(KeyEvent::new(code, KeyModifiers::NONE), view);
     }
 
+    /// The task drawn at `(col, row)`.
+    pub(in crate::lean::tui) fn task_at(&self, col: u16, row: u16) -> Option<usize> {
+        let pos = Position::new(col, row);
+        let mut tasks = self.task_rects.iter();
+        let (_, index) = tasks.find(|(rect, _)| rect.contains(pos))?;
+        Some(*index)
+    }
+
     /// Whether a click at `(col, row)` picks a button, a task or a line.
     pub(in crate::lean::tui) fn selects_at(&self, col: u16, row: u16) -> bool {
         let pos = Position::new(col, row);
         self.button_rects
             .iter()
-            .chain([&self.agents_rect])
+            .chain([&self.agents_rect, &self.menu_rect])
             .chain(self.task_rects.iter().map(|(rect, _)| rect))
             .any(|rect| rect.contains(pos))
             || self.doc_area.contains(pos)
@@ -52,13 +60,23 @@ impl PlanView {
             self.button = BottomButton::Agents;
             return PlanAction::ChooseAgents;
         }
-        if self.task_area.contains(pos) {
+        if self.menu_rect.contains(pos) {
             self.graph_focused = true;
-            if let Some((_, index)) = self.task_rects.iter().find(|(rect, _)| rect.contains(pos)) {
-                self.graph_selected = *index;
-                self.task_scroll = 0;
-                self.graph_reveal = true;
+            return self.of_task(view, PlanAction::TaskMenu);
+        }
+        if self.task_area.contains(pos) {
+            let selected = self.graph_focused.then_some(self.graph_selected);
+            self.graph_focused = true;
+            let Some(index) = self.task_at(col, row) else {
+                return PlanAction::None;
+            };
+            self.graph_selected = index;
+            self.graph_reveal = true;
+            // The second tap on a task asks what can be done with it.
+            if selected == Some(index) {
+                return PlanAction::TaskMenu;
             }
+            self.task_scroll = 0;
             return PlanAction::None;
         }
         self.click_document(col, row, view);

@@ -98,6 +98,15 @@ impl App {
         };
     }
 
+    /// The key that is written at `at`, and where its words stand.
+    pub(in crate::lean::tui) fn hint_at(
+        &self,
+        at: ratatui::layout::Position,
+    ) -> Option<(Rect, KeyCode, KeyModifiers)> {
+        let mut hints = self.chrome_keys.iter();
+        hints.find(|(area, ..)| area.contains(at)).copied()
+    }
+
     pub(in crate::lean::tui) fn press_hint(
         &mut self,
         code: KeyCode,
@@ -411,11 +420,7 @@ impl App {
         }
         if mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && (!self.selection_blocked() || self.native_focused())
-            && let Some((_, code, modifiers)) = self
-                .chrome_keys
-                .iter()
-                .find(|(area, _, _)| area.contains((mouse.column, mouse.row).into()))
-                .copied()
+            && let Some((_, code, modifiers)) = self.hint_at((mouse.column, mouse.row).into())
         {
             if self.native_focused() {
                 self.leave_native_input();
@@ -642,6 +647,9 @@ impl App {
             {
                 self.open_menu_at(mouse.column, mouse.row);
             }
+            MouseEventKind::Down(MouseButton::Right) => {
+                self.open_plan_menu_at(mouse.column, mouse.row);
+            }
             _ => {}
         }
     }
@@ -663,6 +671,7 @@ impl App {
 
     fn handle_modal_mouse(&mut self, mouse: event::MouseEvent, highlight_only: bool) -> bool {
         self.update_selection_context();
+        let at = (mouse.column, mouse.row).into();
         match self.input_owner(InputKind::Mouse) {
             InputOwner::Attention => self.attention_mouse(mouse),
             InputOwner::Filters => self.click_graph_filters(mouse),
@@ -676,9 +685,14 @@ impl App {
             InputOwner::AgentChoice => self.agent_choice_mouse(mouse),
             InputOwner::Review => self.review_mouse(mouse, highlight_only),
             InputOwner::Config => self.settings_mouse(mouse, highlight_only),
+            InputOwner::Editor if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
+                if let Some((hint, code, modifiers)) = self.hint_at(at) {
+                    self.spent_click = Some((hint, Instant::now()));
+                    self.dispatch_key(event::KeyEvent::new(code, modifiers));
+                }
+            }
             InputOwner::Confirm
             | InputOwner::History
-            | InputOwner::Flow
             | InputOwner::Consent
             | InputOwner::Editor => {}
             InputOwner::Plan

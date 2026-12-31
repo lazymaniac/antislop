@@ -5,7 +5,7 @@ use super::coverage_drawn::app;
 use super::findings::{finding, letter, listing, page, press, with};
 use super::rendering::{modes, themed};
 use super::*;
-use crate::lean::tui::review::{Findings, Grouping, Tab};
+use crate::lean::tui::review::{Finding, Findings, Grouping, Tab};
 use crate::lean::tui::tests::send_mouse;
 use crate::lean::tui::theme::Theme;
 use crossterm::event::{MouseButton, MouseEventKind};
@@ -191,9 +191,32 @@ fn a_release_without_its_press_or_over_a_changed_list_does_nothing() {
     send_mouse(&mut app, DOWN, at);
     let new = finding(5, "R053", "critical", "src/new.rs", 5);
     screen(&mut app).apply(Reply::Findings(Ok(page(vec![new], false))));
+    // The finding of the cursor came under the finger, where a tap opens it.
     themed(&mut app, PHONE, plain());
     send_mouse(&mut app, UP, at);
     assert_eq!(current(&mut app), Some(1));
+    assert!(!findings(&mut app).reading());
+}
+
+/// A stored mark makes the screen read the finding again, and that answer may
+/// come while the finger of the next tap is down.
+#[test]
+fn a_tap_counts_when_what_it_is_on_is_read_again_meanwhile() {
+    let mut app = listed();
+    let at = place(&mut app, PHONE, "[ ] high     src/two.rs", plain());
+    tap_at(&mut app, at);
+    assert_eq!(marked(&mut app), [2]);
+    themed(&mut app, PHONE, plain());
+    send_mouse(&mut app, DOWN, at);
+    let stored = Finding {
+        marked: true,
+        revision: 9,
+        ..finding(2, "R053", "high", "src/two.rs", 22)
+    };
+    screen(&mut app).apply(Reply::Findings(Ok(page(vec![stored], false))));
+    themed(&mut app, PHONE, plain());
+    send_mouse(&mut app, UP, at);
+    assert_eq!(marked(&mut app), [0; 0]);
 }
 
 #[test]
@@ -226,6 +249,25 @@ fn the_coverage_tab_folds_a_group_and_shows_the_findings_of_a_failed_check() {
     assert_eq!(screen(&mut app).tab, Tab::Coverage);
     tap(&mut app, WIDE, "cargo test");
     assert_eq!(screen(&mut app).tab, Tab::Findings);
+}
+
+#[test]
+fn a_tap_on_the_coverage_tab_does_nothing_when_another_check_moved_there() {
+    let mut screen_ = coverage(covered("running", 1));
+    letter(&mut screen_, '2');
+    let mut app = app(screen_);
+    let at = place(&mut app, WIDE, "cargo clippy", plain());
+    send_mouse(&mut app, DOWN, at);
+    let mut review = covered("running", 1);
+    review.results.retain(|check| check.check != "cmd:2");
+    let request = screen(&mut app).next_read();
+    let result = Ok(Some(review));
+    screen(&mut app).apply(Reply::Read { request, result });
+    let (_, row) = place(&mut app, WIDE, "cargo test", plain());
+    assert_eq!(row, at.1);
+    let before = screen(&mut app).coverage.clone();
+    send_mouse(&mut app, UP, at);
+    assert_eq!(screen(&mut app).coverage, before);
 }
 
 #[test]

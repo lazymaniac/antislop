@@ -203,13 +203,10 @@ pub enum Update {
         editor: Editor,
         result: std::result::Result<(), String>,
     },
+    /// The answer to a direct change of the plan; `done` says what it did.
     PlanRevisionResult {
         conversation: ConversationKey,
-        generation: u64,
-        revision: crate::lean::store::PlanRevision,
-        request_ai_review: bool,
-        task_id: String,
-        task_title: String,
+        done: String,
         reply: std::result::Result<Value, String>,
     },
 }
@@ -419,7 +416,6 @@ pub struct ConversationState {
     graph_follow: super::app::follow::Follow,
     /// Earlier scrolls of this conversation's graph.
     graph_resize_anchors: ResizeAnchors,
-    pub flow_editor: Option<flow_editor::FlowEditor>,
     pub recovery_consent: Option<consent::RecoveryConsent>,
     pub graph_link_source: Option<String>,
     pub(in crate::lean::tui) unblock: Option<unblock::Unblock>,
@@ -483,7 +479,6 @@ impl ConversationState {
         self.diff = app.diff.clone();
         self.plan_view = app.plan_view.clone();
         self.review = app.review.clone();
-        self.flow_editor = app.flow_editor.clone();
         self.graph_link_source = app.graph_link_source.clone();
         self.recovery_consent = app.recovery_consent.clone();
         self.unblock = app.unblock.clone();
@@ -539,13 +534,11 @@ impl ConversationState {
             None => self.review = saved.review,
         }
         if self.editor.is_none()
-            && self.flow_editor.is_none()
             && self.graph_filters.is_none()
             && self.recovery_consent.is_none()
             && self.unblock.is_none()
         {
             self.editor = saved.editor;
-            self.flow_editor = saved.flow_editor;
             self.graph_filters = saved.graph_filters;
             self.recovery_consent = saved.recovery_consent;
             self.unblock = saved.unblock;
@@ -606,7 +599,6 @@ impl ConversationState {
         app.diff = self.diff.clone();
         app.plan_view = self.plan_view.clone();
         app.review = self.review.clone();
-        app.flow_editor = self.flow_editor.clone();
         app.graph_link_source = self.graph_link_source.clone();
         app.recovery_consent = self.recovery_consent.clone();
         app.unblock = self.unblock.clone();

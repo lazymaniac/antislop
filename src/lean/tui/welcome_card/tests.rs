@@ -33,6 +33,20 @@ fn a_new_session_says_how_it_goes_on_until_it_has_a_goal() {
     assert!(app.welcome_area.is_empty());
 }
 
+/// Its session has no message, goal, task or plan, however long it works.
+#[test]
+fn a_code_review_takes_the_card_away_before_its_first_agent_starts() {
+    for size in [WIDE, PHONE] {
+        let mut app = App::test_app();
+        assert_says(&mut app, size, &["This is how it goes"]);
+        let progress = serde_json::json!({"seq": 1, "kind": "code_review_progress",
+            "payload": {"review": "r1", "revision": 1, "state": "running"}});
+        app.view.apply(&progress);
+        assert!(!drawn(&mut app, size).contains("This is how it goes"));
+        assert!(app.welcome_area.is_empty());
+    }
+}
+
 #[test]
 fn the_card_names_the_keys_that_work_now() {
     let mut app = App::test_app();

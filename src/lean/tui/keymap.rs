@@ -133,6 +133,7 @@ pub(super) type Keys = &'static [(char, &'static str)];
 const COMMENT: (char, &str) = ('c', "comment: agent, check, line or file");
 const TERMINAL: (char, &str) = ('t', "terminal (Ctrl+] returns)");
 const CHANGES: (char, &str) = ('v', "changes");
+const MENU: (char, &str) = ('m', "menu of the selected card, also to change the plan");
 const PANEL: (char, &str) = ('b', "side panel: show, hide or focus");
 const PREVIOUS: (char, &str) = ('[', "previous round, page, file or plan");
 const NEXT: (char, &str) = (']', "next round, page, file or plan");
@@ -156,7 +157,7 @@ pub(super) const GRAPH: Keys = &[
     COMMENT,
     PANEL,
     ('f', "filters"),
-    ('m', "menu of the selected card, also to edit the graph"),
+    MENU,
     PREVIOUS,
     NEXT,
     ('z', "fold / unfold card"),
@@ -196,6 +197,7 @@ pub(super) const PLAN: Keys = &[
     everywhere('M'),
     RESOLVE,
     DELETE,
+    MENU,
     ('D', "retire task"),
     PANEL,
     everywhere('J'),

@@ -50,6 +50,9 @@ fn plan_target_name(rest: &str) -> String {
     if let Some((plan, line)) = rest.split_once(":line:") {
         return format!("Plan {plan} line {line}");
     }
+    if let Some((_, task)) = rest.split_once(":task:") {
+        return format!("Task {task} in the plan");
+    }
     if let Some(line) = rest.strip_prefix("line:") {
         return format!("Plan line {line}");
     }
@@ -274,6 +277,19 @@ pub fn fit_hint(parts: &[&str], width: usize, keep_last: bool) -> String {
         shown.remove(shown.len() - floor);
     }
     joined(&shown)
+}
+
+/// Minutes and seconds, with the hours only when there are some.
+pub fn format_clock_mm_ss(ms: u64) -> String {
+    let total_secs = ms / 1000;
+    let hours = total_secs / 3600;
+    let mins = (total_secs % 3600) / 60;
+    let secs = total_secs % 60;
+    if hours > 0 {
+        format!("{hours:02}:{mins:02}:{secs:02}")
+    } else {
+        format!("{mins:02}:{secs:02}")
+    }
 }
 
 /// One line of at most `width` columns.

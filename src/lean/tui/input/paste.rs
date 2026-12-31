@@ -107,11 +107,6 @@ impl App {
     /// False when `owner` has no modal editor that takes text.
     fn paste_modal_editor(&mut self, owner: InputOwner, text: &str) -> bool {
         match owner {
-            InputOwner::Flow => {
-                if let Some(editor) = self.flow_editor.as_mut() {
-                    editor.paste(text);
-                }
-            }
             InputOwner::Config => {
                 if let Some(screen) = self.settings.as_mut() {
                     screen.paste(text);

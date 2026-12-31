@@ -415,7 +415,7 @@ fn activity_record(agent: &Agent) -> Rc<DetailRecord> {
         let elapsed = progress.saturating_sub(start).max(0) as u64;
         lines.push(plain(format!(
             "Last provider progress at {} into this turn",
-            crate::lean::tui::flow_editor::format_clock_mm_ss(elapsed)
+            crate::lean::tui::view::format_clock_mm_ss(elapsed)
         )));
     }
     record(lines, " ")

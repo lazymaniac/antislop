@@ -20,6 +20,9 @@ and checks it. You decide wherever it matters.
 
 - Write at any time. The line above the text field names who gets it, and
   `Ctrl+R` there changes it.
+- `m` on a task changes the plan, also while you review it. Say in your own
+  words how to change or split the task, and the planner does the rest. Finished
+  tasks are locked.
 - `Space` does the next step: it pauses, continues or runs again what stopped.
 - `J` goes to what needs you. `Enter` on a card opens its terminal, changes,
   checks and messages.

@@ -2,7 +2,7 @@
 //! Cards are separated by background and accents, not heavy borders;
 //! NO_COLOR keeps only modifiers, and ASCII mode keeps only ASCII glyphs.
 
-#[cfg(test)]
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 #[cfg(test)]
@@ -42,6 +42,32 @@ pub(super) use wrapping::{Paragraphs, wrapped_rows};
 /// The eager API collects the same producer used by bounded previews.
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
     wrapped_rows([text], width, Paragraphs::Split).collect()
+}
+
+/// Like [`wrap`], but at most `max` lines; a cut text ends in `…`.
+pub(super) fn fit_lines(text: &str, width: usize, max: usize) -> Vec<String> {
+    if width == 0 || max == 0 {
+        return Vec::new();
+    }
+    let mut lines = wrap(text, width);
+    if lines.len() > max {
+        lines.truncate(max);
+        let last = lines
+            .last_mut()
+            .expect("a wrapped text has at least one line");
+        // Force an ellipsis even when the final visible line has spare columns.
+        let mut used = 0;
+        let prefix: String = last
+            .trim_end()
+            .graphemes(true)
+            .take_while(|g| {
+                used += g.width();
+                used < width
+            })
+            .collect();
+        *last = format!("{prefix}…");
+    }
+    lines
 }
 
 mod rows;
