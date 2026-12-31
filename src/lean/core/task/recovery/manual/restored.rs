@@ -45,11 +45,7 @@ fn applied(task: &Task, subject: &Subject) -> bool {
 /// A restart asked for while waiting for the locks takes the task from the
 /// review; any other cancellation is the caller's to record.
 fn restarting(core: &Core, task: &str, error: Error) -> Result<()> {
-    let restarts = core
-        .activity
-        .task_restarts
-        .lock()
-        .expect("task restart mutex");
+    let restarts = core.activity.lock_task_restarts();
     if restarts.contains_key(task) {
         Ok(())
     } else {

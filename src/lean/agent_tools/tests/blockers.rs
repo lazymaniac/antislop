@@ -29,8 +29,7 @@ fn worker_blocker_ends_the_turn_without_approving_or_releasing_dependents() {
         let role = format!("worker:{}", task.id);
         let turn = core
             .store
-            .start_turn(&conversation, &role, "fixture", 1, Some(&task.plan_id))
-            .unwrap();
+            .test_turn(&conversation, &role, 1, Some(&task.plan_id));
         let gateway = mcp::Gateway::start().unwrap();
         gateway.set_role(&role).unwrap();
         gateway.set_task_contract(spec.clone()).unwrap();
@@ -109,8 +108,7 @@ fn blockers_require_a_worker_and_a_concrete_resume_condition() {
         let role = format!("reviewer:{}", task.id);
         let turn = core
             .store
-            .start_turn(&conversation, &role, "fixture", 0, Some(&task.plan_id))
-            .unwrap();
+            .test_turn(&conversation, &role, 0, Some(&task.plan_id));
         let error = core
             .agent_tool(
                 &conversation,
@@ -132,8 +130,7 @@ fn blockers_require_a_worker_and_a_concrete_resume_condition() {
     let role = format!("worker:{}", tasks[0].id);
     let turn = core
         .store
-        .start_turn(&conversation, &role, "fixture", 0, Some(&tasks[0].plan_id))
-        .unwrap();
+        .test_turn(&conversation, &role, 0, Some(&tasks[0].plan_id));
     let error = core
         .agent_tool(
             &conversation,
@@ -150,12 +147,7 @@ fn blockers_require_a_worker_and_a_concrete_resume_condition() {
 fn options_tasks(core: &Core, conversation: &str) -> Vec<Task> {
     let message = core
         .store
-        .add_message(
-            conversation,
-            "user",
-            "Select a viable approach before continuing.",
-        )
-        .unwrap();
+        .test_user_message(conversation, "Select a viable approach before continuing.");
     let run = core
         .store
         .create_scope(conversation, &message.text)

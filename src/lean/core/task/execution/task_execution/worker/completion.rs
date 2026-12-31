@@ -211,9 +211,7 @@ mod tests {
             let spec: TaskContract = serde_json::from_value(json!({"id":id,"title":summary,"acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":summary,"change_kind":"code","kind":"implementation"})).unwrap();
             let mut task = core
                 .store
-                .add_plan(&conversation.id, &[serde_json::to_value(&spec).unwrap()])
-                .unwrap()
-                .remove(0);
+                .test_task(&conversation.id, &serde_json::to_value(&spec).unwrap());
             task.base = Some(base.clone());
             core.store.update_task(&task).unwrap();
             let worktree = directory.path().join(format!("{id}-worker"));
@@ -310,10 +308,7 @@ mod tests {
             ".antislop/appendix.md".to_owned(),
         ];
         let spec: TaskContract = serde_json::from_value(json!({"id":"report","title":"Przygotuj raport i napraw błędne załączniki","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Dostarcz analizę zgodnie z ustaleniami rozmowy","kind":"analysis","change_kind":"artifact","outputs":outputs,"delivery":"untracked"})).unwrap();
-        let mut task = store
-            .add_plan(&conversation.id, &[serde_json::to_value(&spec).unwrap()])
-            .unwrap()
-            .remove(0);
+        let mut task = store.test_task(&conversation.id, &serde_json::to_value(&spec).unwrap());
         let worktree = directory.path().join("worker");
         git::add_worktree(&project, &worktree, "antislop/report", &base).unwrap();
         task.base = Some(base.clone());

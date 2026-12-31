@@ -6,19 +6,16 @@ fn fixture() -> (tempfile::TempDir, Store, String, Task, Turn) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.test_conversation(dir.path()).id;
-    let mut task = store.add_plan(&conversation,&[json!({"id":"local","title":"Local change","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Expose an API","change_kind": "code", "kind":"implementation","outputs":["api"],"reviewer":{"summary": "Inspect API"}})]).unwrap().remove(0);
+    let mut task = store.test_task(&conversation, &json!({"id":"local","title":"Local change","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Expose an API","change_kind": "code", "kind":"implementation","outputs":["api"],"reviewer":{"summary": "Inspect API"}}));
     task.round = 1;
     task.status = "working".into();
     store.update_task(&task).unwrap();
-    let turn = store
-        .start_turn(
-            &conversation,
-            &format!("worker:{}", task.id),
-            "fixture",
-            0,
-            Some(&task.plan_id),
-        )
-        .unwrap();
+    let turn = store.test_turn(
+        &conversation,
+        &format!("worker:{}", task.id),
+        0,
+        Some(&task.plan_id),
+    );
     (dir, store, conversation, task, turn)
 }
 
@@ -137,11 +134,7 @@ fn a_restart_resumes_a_cli_wait_but_not_a_task_waiting_for_its_answer() {
 fn the_accepted_plan_is_the_latest_one_the_user_accepted() {
     let (_dir, store, conversation, _, _) = fixture();
     let spec = json!({"id":"next","title":"Next","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Go on","change_kind": "none", "kind":"analysis","reviewer":{"summary": "Check"}});
-    let first = store
-        .add_plan(&conversation, std::slice::from_ref(&spec))
-        .unwrap()[0]
-        .plan_id
-        .clone();
+    let first = store.test_task(&conversation, &spec).plan_id;
     store.queue_plan(&conversation, &first).unwrap();
     assert_eq!(
         store.accepted_plan(&conversation).unwrap(),
@@ -393,15 +386,12 @@ fn input_changes_invalidate_questions_without_leaking_them_into_the_new_turn() {
             .answer_agent_question(&conversation, &request, "Old answer")
             .is_err()
     );
-    let next = store
-        .start_turn(
-            &conversation,
-            &format!("worker:{}", task.id),
-            "fixture",
-            0,
-            Some(&task.plan_id),
-        )
-        .unwrap();
+    let next = store.test_turn(
+        &conversation,
+        &format!("worker:{}", task.id),
+        0,
+        Some(&task.plan_id),
+    );
     assert!(store.local_questions(&next.id).unwrap().is_empty());
     assert!(
         store
@@ -723,7 +713,7 @@ fn delivered_receipts_are_scoped_and_failure_artifacts_remain_in_history() {
         receipt
     );
     let command = "__runtime_preflight project config state";
-    let artifact = store.add_message(&conversation, "user", command).unwrap();
+    let artifact = store.test_user_message(&conversation, command);
     store
         .classify_preflight_failure(
             &conversation,
@@ -766,9 +756,7 @@ fn delivered_receipts_are_scoped_and_failure_artifacts_remain_in_history() {
 fn planning_and_comment_stages_accept_only_messages_for_their_selected_run() {
     let (_directory, store, conversation, _, _) = fixture();
     for role in [crate::lean::PLANNER, crate::lean::COMMENT_ORCHESTRATOR] {
-        let turn = store
-            .start_turn(&conversation, role, "fixture", 0, None)
-            .unwrap();
+        let turn = store.test_turn(&conversation, role, 0, None);
         let mut message = crate::lean::store::AgentMessage {
             conversation: conversation.clone(),
             plan: None,

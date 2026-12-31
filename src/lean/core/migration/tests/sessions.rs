@@ -27,16 +27,11 @@ impl Legacy {
             tip,
         };
         session.write_record(fixture);
-        fixture
-            .store()
-            .append_event(
-                conversation,
-                None,
-                None,
-                "session_started",
-                &json!({"branch": branch}),
-            )
-            .unwrap();
+        fixture.store().test_session_event(
+            conversation,
+            "session_started",
+            &json!({"branch": branch}),
+        );
         session
     }
 

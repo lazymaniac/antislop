@@ -450,7 +450,7 @@ src
    apply/tasks
    apply.rs
   plan_revision.rs PlanRevision,RevisionLease(C)
-  plan_tests
+  plan_tests +analysis_spec
   preferences Preferences(C)
   process_tree +kill_descendants,marker
   progress Run(C) +blocks
@@ -869,7 +869,7 @@ src
       inspector.rs +footer,role_window
       summary
      graph.rs
-     portrait +draw_portrait,portrait_height
+     portrait +draw_portrait
     specialized_screens.rs +draw_secondary_or_main
     specialized_summary +draw
     transcript
@@ -981,6 +981,6 @@ src
   json
  transport.rs
 ‥ optional facts omitted — NEVER guess; read source before relying on them
-· 394,907 LOC · input 3,645,244 · output 5,982 tokens · state b48d6a11f1ec · features constants,private · targets AGENTS.md · budget 6000 A9
+· 393,359 LOC · input 3,634,683 · output 5,982 tokens · state a2ebc4f20a75 · features constants,private · targets AGENTS.md · budget 6000 A9
 ```
 <!-- hologram:end -->

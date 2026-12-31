@@ -7,13 +7,7 @@ fn sel(id: &str, text: &str) -> ReviewRiskSelection {
 }
 
 fn make_task(store: &Store, conversation: &str, name: &str) -> Task {
-    store
-        .add_plan(
-            conversation,
-            &[json!({"id": name, "title": name, "acceptance_criteria": [{"id": "C1", "text": "verified"}], "goal": format!("Inspect {name}"), "change_kind": "none", "kind": "analysis", "reviewer": {"summary": "Check"}})],
-        )
-        .unwrap()
-        .remove(0)
+    store.test_task(conversation, &json!({"id": name, "title": name, "acceptance_criteria": [{"id": "C1", "text": "verified"}], "goal": format!("Inspect {name}"), "change_kind": "none", "kind": "analysis", "reviewer": {"summary": "Check"}}))
 }
 
 fn default_selection(task: &Task) -> Vec<ReviewRiskSelection> {
@@ -669,18 +663,13 @@ fn legacy_and_required_review_risk_bindings_are_distinct_after_reopen() {
     let spec_before = task.spec.clone();
 
     // Genuine pre-activation review: legacy start_turn, no binding tables used.
-    let legacy_turn = store
-        .start_turn(
-            &conversation,
-            &format!("reviewer:{}", task.id),
-            "fixture",
-            0,
-            Some(&task.plan_id),
-        )
-        .unwrap();
-    store
-        .finish_turn(&legacy_turn.id, TurnStatus::Done, None)
-        .unwrap();
+    let legacy_turn = store.test_turn(
+        &conversation,
+        &format!("reviewer:{}", task.id),
+        0,
+        Some(&task.plan_id),
+    );
+    store.test_turn_done(&legacy_turn.id);
 
     // Simulate a prechange database: no binding tables at all.
     store
@@ -888,18 +877,13 @@ fn legacy_and_required_review_risk_bindings_are_distinct_after_reopen() {
 
     // The legacy default-only turn path still works for fresh reviews.
     let fresh = make_task(&store, &conversation, "fresh-legacy");
-    let fresh_turn = store
-        .start_turn(
-            &conversation,
-            &format!("reviewer:{}", fresh.id),
-            "fixture",
-            0,
-            Some(&fresh.plan_id),
-        )
-        .unwrap();
-    store
-        .finish_turn(&fresh_turn.id, TurnStatus::Done, None)
-        .unwrap();
+    let fresh_turn = store.test_turn(
+        &conversation,
+        &format!("reviewer:{}", fresh.id),
+        0,
+        Some(&fresh.plan_id),
+    );
+    store.test_turn_done(&fresh_turn.id);
     assert_eq!(
         store.review_risk_binding(&fresh.id, 0).unwrap(),
         ReviewRiskBinding::Legacy(default_selection(&fresh))
@@ -961,12 +945,12 @@ fn legacy_and_required_review_risk_bindings_are_distinct_after_reopen() {
                 .get_or_pin_review_risks(&both.id, 0, 0, &custom)
                 .is_err()
         );
-        store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+        store.test_turn_done(&turn.id);
     }
 
     // Deletion cleans markers and pins, including turn bindings.
     for turn in [&marked.id, &empty_turn.id] {
-        store.finish_turn(turn, TurnStatus::Done, None).unwrap();
+        store.test_turn_done(turn);
     }
     store.delete_session(&conversation).unwrap();
     let db = rusqlite::Connection::open(&path).unwrap();

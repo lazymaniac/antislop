@@ -55,12 +55,10 @@ impl Store {
             .unwrap();
         let question: crate::lean::interview::Question =
             serde_json::from_value(request.payload["question"].clone()).unwrap();
-        self.add_message(
+        self.test_user_message(
             conversation,
-            "user",
             &format!("Interview answer ({})\nAnswer: Confirm scope", question.id),
-        )
-        .unwrap();
+        );
         assert!(self.workflow(conversation).unwrap().planning());
     }
 

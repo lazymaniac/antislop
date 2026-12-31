@@ -113,9 +113,7 @@ fn held_request(role: &str) -> Fixture {
         let store = &fixture.core.store;
         start_planned(fixture, &[spec("t1", "Inspect")]);
         record_worker_sessions(fixture, 1);
-        let asked = store
-            .add_message(&fixture.conversation, "user", "what next?")
-            .unwrap();
+        let asked = store.test_user_message(&fixture.conversation, "what next?");
         store
             .start_turn(&fixture.conversation, role, "codex", asked.seq, None)
             .unwrap();

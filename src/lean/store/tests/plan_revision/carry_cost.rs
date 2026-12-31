@@ -429,10 +429,7 @@ fn carry_cache_distinguishes_artifact_sets_and_normalizes_identical_sets() {
 fn carry_keeps_newest_checkpoint_exact_generation_result_and_evidence() {
     for revision_present in [false, true] {
         let (_dir, store, conversation, scope, sources, _) = prepared_fixture(false);
-        let mut checkpoint = store
-            .add_plan(&conversation, &[sources[0].spec.clone()])
-            .unwrap()
-            .remove(0);
+        let mut checkpoint = store.test_task(&conversation, &sources[0].spec);
         checkpoint.spec["goal"] = "newer checkpoint contract".into();
         checkpoint.status = "failed".into();
         checkpoint.round = 3;
@@ -466,15 +463,12 @@ fn carry_keeps_newest_checkpoint_exact_generation_result_and_evidence() {
             params![checkpoint.id, sources[0].id],
         )
         .unwrap();
-        let worker = store
-            .start_turn(
-                &conversation,
-                &format!("worker:{}", checkpoint.id),
-                "fixture",
-                0,
-                Some(&checkpoint.plan_id),
-            )
-            .unwrap();
+        let worker = store.test_turn(
+            &conversation,
+            &format!("worker:{}", checkpoint.id),
+            0,
+            Some(&checkpoint.plan_id),
+        );
         let evidence = store
             .record_evidence(
                 &worker.id,
@@ -491,9 +485,7 @@ fn carry_keeps_newest_checkpoint_exact_generation_result_and_evidence() {
         store
             .save_turn_result_with_evidence(&worker.id, &result, std::slice::from_ref(&evidence))
             .unwrap();
-        store
-            .finish_turn(&worker.id, TurnStatus::Done, None)
-            .unwrap();
+        store.test_turn_done(&worker.id);
         // A generation-zero revision must not prove generation seven unchanged.
         store
             .db()
@@ -502,10 +494,7 @@ fn carry_keeps_newest_checkpoint_exact_generation_result_and_evidence() {
                 [&checkpoint.id],
             )
             .unwrap();
-        let next = store
-            .add_plan(&conversation, &[sources[0].spec.clone()])
-            .unwrap()
-            .remove(0);
+        let next = store.test_task(&conversation, &sources[0].spec);
         store
             .bind_plan_scope(&conversation, &next.plan_id, &scope)
             .unwrap();
@@ -626,15 +615,11 @@ fn carry_accepts_an_unrelated_concurrent_store_write() {
                     .try_lock()
                     .expect("Store must be available during Git preparation"),
             );
-            writer
-                .append_event(
-                    &writer_conversation,
-                    None,
-                    None,
-                    "unrelated_observation",
-                    &json!({"preserve":true}),
-                )
-                .unwrap();
+            writer.test_session_event(
+                &writer_conversation,
+                "unrelated_observation",
+                &json!({"preserve":true}),
+            );
         })
         .join()
         .unwrap();
@@ -663,7 +648,7 @@ fn carry_revalidates_a_legacy_result_producers_actual_generation() {
     let (_dir, store, conversation, _, sources, targets) = prepared_fixture(false);
     let mut spec = sources[0].spec.clone();
     spec["id"] = "legacy-producer".into();
-    let mut producer = store.add_plan(&conversation, &[spec]).unwrap().remove(0);
+    let mut producer = store.test_task(&conversation, &spec);
     producer.status = "approved".into();
     producer.round = 1;
     producer.report = Some("legacy producer result".into());
@@ -845,18 +830,13 @@ fn carried_review_preserves_origin_catalog() {
     // source spec, and pins them on the destination.
     {
         let (_dir, store, conversation, _, sources, targets) = prepared_fixture(false);
-        let legacy_turn = store
-            .start_turn(
-                &conversation,
-                &format!("reviewer:{}", sources[0].id),
-                "fixture",
-                0,
-                Some(&sources[0].plan_id),
-            )
-            .unwrap();
-        store
-            .finish_turn(&legacy_turn.id, TurnStatus::Done, None)
-            .unwrap();
+        let legacy_turn = store.test_turn(
+            &conversation,
+            &format!("reviewer:{}", sources[0].id),
+            0,
+            Some(&sources[0].plan_id),
+        );
+        store.test_turn_done(&legacy_turn.id);
         let contract: crate::lean::tasks::TaskContract =
             serde_json::from_value(sources[0].spec.clone()).unwrap();
         let expected: Vec<ReviewRiskSelection> = crate::lean::risks::default_for_task(&contract)

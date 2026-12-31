@@ -14,23 +14,16 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Task) {
     let conversation = core.store.test_conversation(dir.path());
     let _message = core
         .store
-        .add_message(&conversation.id, "user", "Keep all context")
-        .unwrap();
+        .test_user_message(&conversation.id, "Keep all context");
     let run = core
         .store
         .create_scope(&conversation.id, "Keep all context")
         .unwrap();
     let task = core
-        .store
-        .add_plan(
-            &conversation.id,
-            &[json!({
+        .store.test_task(&conversation.id, &json!({
 
             "id":"task", "title":"Round task", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Keep all context",
-                "change_kind": "none", "kind":"implementation", "reviewer":{"summary": "Check everything"}})],
-        )
-        .unwrap()
-        .remove(0);
+                "change_kind": "none", "kind":"implementation", "reviewer":{"summary": "Check everything"}}));
     core.store
         .bind_plan_scope(&conversation.id, &task.plan_id, &run.id)
         .unwrap();
@@ -209,9 +202,7 @@ fn handoff_recovers_latest_report_after_interruption_without_older_reports() {
             &json!({"type":"tool","name":"shell","detail":"HISTORICAL TOOL NEVER IN HANDOFF"}),
         )
         .unwrap();
-    core.store
-        .finish_turn(&historical.id, TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&historical.id);
     task.round = 2;
     task.report = Some("Latest complete report\n".repeat(2000));
     task.verdict = Some(json!({"findings":[{"message":"Fix this", "evidence":"file:12"}]}));
@@ -770,16 +761,12 @@ fn a_turn_that_started_no_cli_neither_hides_nor_ends_the_fallbacks_session() {
         };
         let ran = queued_turn(&core, &task, role, &fallback);
         started(&core, &ran, &fallback, "kept");
-        core.store
-            .finish_turn(&ran.id, store::TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&ran.id);
         let passed = queued_turn(&core, &task, role, &main);
         let successor = taken_over(&core, &passed, &fallback, false);
 
         assert_eq!(lookup().as_deref(), Some("kept"), "{role}");
-        core.store
-            .finish_turn(&successor.id, store::TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&successor.id);
     }
 }
 
@@ -798,9 +785,7 @@ fn a_profile_that_ran_since_ends_the_session_of_the_last_in_its_chain() {
     for (profile, session) in [(&last, "kept"), (&main, "mains")] {
         let turn = queued_turn(&core, &task, "orchestrator", profile);
         started(&core, &turn, profile, session);
-        core.store
-            .finish_turn(&turn.id, store::TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&turn.id);
     }
     // As the chain stands once its other profiles were tried.
     let chain = ProfileChain {

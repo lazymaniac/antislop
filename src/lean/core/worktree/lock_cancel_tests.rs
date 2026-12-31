@@ -72,8 +72,7 @@ fn wait_for_waiters(f: &Fixture, count: usize) {
 fn writer_task(f: &Fixture, status: &str) -> Task {
     let spec = json!({"id":"write","title":"Write","goal":"Create hello.txt","kind":"implementation",
         "change_kind":"code","acceptance_criteria":[{"id":"C1","text":"The file exists"}]});
-    let mut tasks = f.core.store.add_plan(&f.conversation, &[spec]).unwrap();
-    let mut task = tasks.remove(0);
+    let mut task = f.core.store.test_task(&f.conversation, &spec);
     task.status = status.into();
     f.core.store.update_task(&task).unwrap();
     task
@@ -126,8 +125,7 @@ fn resolved_merge(f: &Fixture) -> String {
     let payload = json!({"cleanup_complete":true,"branch":branch,"summary":"Done"});
     f.core
         .store
-        .append_event(&f.conversation, None, None, "session_completed", &payload)
-        .unwrap();
+        .test_session_event(&f.conversation, "session_completed", &payload);
     let turn = f
         .core
         .store

@@ -19,7 +19,7 @@ struct Route {
 pub(super) fn paint(
     art: &mut Art,
     graph: &Graph,
-    shown: &[(&Edge, Vec<(u16, u16)>)],
+    shown: &[routing::RoutedEdge<'_>],
     states: &HashMap<&str, State>,
     selected: &str,
     tick: i32,

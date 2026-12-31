@@ -16,15 +16,11 @@ fn approved_outputs_follow_completion_order_and_stay_with_their_project() {
         task.base = Some(format!("base-{index}"));
         task.result = Some(format!("result-{index}"));
         store.update_task(task).unwrap();
-        store
-            .append_event(
-                &conversation.id,
-                None,
-                None,
-                "task",
-                &serde_json::json!({"task": task.id, "status": "approved"}),
-            )
-            .unwrap();
+        store.test_session_event(
+            &conversation.id,
+            "task",
+            &serde_json::json!({"task": task.id, "status": "approved"}),
+        );
     }
     let other = store.create_conversation("/other-project").unwrap();
     let mut task = store.add_plan(&other.id, &specs[..1]).unwrap().remove(0);
@@ -32,15 +28,11 @@ fn approved_outputs_follow_completion_order_and_stay_with_their_project() {
     task.base = Some("other-base".into());
     task.result = Some("other-result".into());
     store.update_task(&task).unwrap();
-    store
-        .append_event(
-            &other.id,
-            None,
-            None,
-            "task",
-            &serde_json::json!({"task": task.id, "status": "approved"}),
-        )
-        .unwrap();
+    store.test_session_event(
+        &other.id,
+        "task",
+        &serde_json::json!({"task": task.id, "status": "approved"}),
+    );
     assert_eq!(
         store.approved_writer_results("/project").unwrap(),
         [
@@ -115,10 +107,7 @@ fn verdict_check_batches_commit_rows_with_their_events_or_neither() {
     let path = dir.path().join("core.db");
     let store = Store::open(&path).unwrap();
     let conversation = store.create_conversation("/project").unwrap().id;
-    let mut task = store
-        .add_plan(&conversation, &[serde_json::json!({"id": "t1"})])
-        .unwrap()
-        .remove(0);
+    let mut task = store.test_task(&conversation, &serde_json::json!({"id": "t1"}));
     task.round = 1;
     let update = |id: &str, status: Option<&str>, note: &str| CheckUpdate {
         id: id.into(),
@@ -298,9 +287,7 @@ fn rows_and_events_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/p").unwrap();
-    let first = store
-        .add_message(&conversation.id, "user", "hello")
-        .unwrap();
+    let first = store.test_user_message(&conversation.id, "hello");
     let turn = store
         .start_turn(&conversation.id, "orchestrator", "codex", first.seq, None)
         .unwrap();
@@ -349,10 +336,7 @@ fn content_collection_retains_reports_and_verdicts_from_previous_rounds() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/project").unwrap();
-    let mut task = store
-        .add_plan(&conversation.id, &[serde_json::json!({"id": "t1"})])
-        .unwrap()
-        .remove(0);
+    let mut task = store.test_task(&conversation.id, &serde_json::json!({"id": "t1"}));
     task.round = 1;
     task.status = "queued".into();
     task.report = Some("First round report".into());

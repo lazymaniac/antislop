@@ -29,7 +29,7 @@ impl Wait {
         let task = parked.task.as_ref().map(|task| task.id.clone());
         let cancel = Arc::new(AtomicBool::new(false));
         {
-            let mut recovered = core.activity.recovered.lock().expect("recovered parks");
+            let mut recovered = core.activity.lock_recovered();
             if recovered.contains_key(&turn) {
                 return None;
             }
@@ -38,23 +38,17 @@ impl Wait {
                 (conversation.clone(), parked.context.role.clone()),
             );
         }
-        core.activity
-            .operations
-            .lock()
-            .expect("operation leases")
-            .insert(
-                operation_id(&turn),
-                ScopedOperation {
-                    conversation: conversation.clone(),
-                    task: task.clone(),
-                    cancel: cancel.clone(),
-                },
-            );
+        core.activity.lock_operations().insert(
+            operation_id(&turn),
+            ScopedOperation {
+                conversation: conversation.clone(),
+                task: task.clone(),
+                cancel: cancel.clone(),
+            },
+        );
         if let Some(task) = &task {
             core.activity
-                .task_cancels
-                .lock()
-                .expect("task cancel mutex")
+                .lock_task_cancels()
                 .insert(task.clone(), (conversation, cancel.clone()));
         }
         Some(Self {
@@ -70,7 +64,7 @@ impl Wait {
     fn release_role(&self) {
         let activity = &self.core.activity;
         if let Some(task) = &self.task {
-            let mut active = activity.task_cancels.lock().expect("task cancel mutex");
+            let mut active = activity.lock_task_cancels();
             if active
                 .get(task)
                 .is_some_and(|(_, flag)| Arc::ptr_eq(flag, &self.cancel))
@@ -78,11 +72,7 @@ impl Wait {
                 active.remove(task);
             }
         }
-        activity
-            .recovered
-            .lock()
-            .expect("recovered parks")
-            .remove(&self.turn);
+        activity.lock_recovered().remove(&self.turn);
     }
 }
 
@@ -91,9 +81,7 @@ impl Drop for Wait {
         self.release_role();
         self.core
             .activity
-            .operations
-            .lock()
-            .expect("operation leases")
+            .lock_operations()
             .remove(&operation_id(&self.turn));
     }
 }
@@ -107,9 +95,7 @@ fn operation_id(turn: &str) -> String {
 impl Core {
     fn any_recovering(&self, matches: impl Fn(&str, &str) -> bool) -> bool {
         self.activity
-            .recovered
-            .lock()
-            .expect("recovered parks")
+            .lock_recovered()
             .values()
             .any(|(conversation, role)| matches(conversation, role))
     }
@@ -138,13 +124,7 @@ impl Core {
         setup: &TurnSetup<'_>,
     ) -> Result<Option<Option<String>>> {
         let key = (setup.conversation.to_owned(), setup.role.clone());
-        let Some(result) = self
-            .activity
-            .recovered_results
-            .lock()
-            .expect("recovered results")
-            .remove(&key)
-        else {
+        let Some(result) = self.activity.lock_recovered_results().remove(&key) else {
             return Ok(None);
         };
         let current = match task_role(&setup.role) {
@@ -165,9 +145,7 @@ impl Core {
     pub(in crate::lean) fn finish_recovered(&self, conversation: &str, role: &str) {
         let kept = self
             .activity
-            .recovered_results
-            .lock()
-            .expect("recovered results")
+            .lock_recovered_results()
             .contains_key(&(conversation.to_owned(), role.to_owned()));
         if !kept
             && !self.fenced()
@@ -184,9 +162,7 @@ impl Core {
     /// took the recovered result it came from.
     pub(in crate::lean) fn drop_published_audit(&self, conversation: &str, plan: &str) {
         self.activity
-            .recovered_results
-            .lock()
-            .expect("recovered results")
+            .lock_recovered_results()
             .retain(|(owner, role), result| {
                 owner != conversation || role != AUDITOR || result.plan.as_deref() != Some(plan)
             });
@@ -218,20 +194,16 @@ impl Core {
         cancel: &Arc<AtomicBool>,
     ) {
         let context = &parked.context;
-        self.activity
-            .recovered_results
-            .lock()
-            .expect("recovered results")
-            .insert(
-                (context.conversation.clone(), context.role.clone()),
-                RecoveredResult {
-                    plan: parked.plan_id.clone(),
-                    generation: parked.task.as_ref().map(|task| task.generation),
-                    answer,
-                    cancel: cancel.clone(),
-                    turn: context.turn_id.clone(),
-                },
-            );
+        self.activity.lock_recovered_results().insert(
+            (context.conversation.clone(), context.role.clone()),
+            RecoveredResult {
+                plan: parked.plan_id.clone(),
+                generation: parked.task.as_ref().map(|task| task.generation),
+                answer,
+                cancel: cancel.clone(),
+                turn: context.turn_id.clone(),
+            },
+        );
     }
 
     pub(in crate::lean) fn restore_parks(self: &Arc<Self>) -> Result<()> {
@@ -299,9 +271,7 @@ impl Core {
 
     fn recovered_wait_runs(&self, turn: &str) -> bool {
         self.activity
-            .operations
-            .lock()
-            .expect("operation leases")
+            .lock_operations()
             .contains_key(&operation_id(turn))
     }
 
@@ -315,9 +285,7 @@ impl Core {
     ) -> Result<bool> {
         let recovering: Vec<String> = self
             .activity
-            .operations
-            .lock()
-            .expect("operation leases")
+            .lock_operations()
             .iter()
             .filter(|(_, operation)| operation.conversation == conversation)
             .filter_map(|(id, _)| id.strip_prefix(OPERATION).map(str::to_owned))
@@ -347,9 +315,7 @@ impl Core {
     pub(in crate::lean) fn cancel_unwaited_parks(&self, conversation: &str) {
         let mut dropped = Vec::new();
         self.activity
-            .recovered_results
-            .lock()
-            .expect("recovered results")
+            .lock_recovered_results()
             .retain(|(owner, _), result| {
                 if owner != conversation {
                     return true;
@@ -367,12 +333,7 @@ impl Core {
                 let Some(parked) = self.store.parked_turn(&turn)? else {
                     continue;
                 };
-                let waited = self
-                    .activity
-                    .recovered
-                    .lock()
-                    .expect("recovered parks")
-                    .contains_key(&turn);
+                let waited = self.activity.lock_recovered().contains_key(&turn);
                 let lock = self.turn_lock(conversation, &parked.context.role);
                 if !waited && lock.try_lock().is_ok() {
                     self.store.finish_parked(
@@ -699,9 +660,7 @@ fn drop_result(core: &Core, turn: &str) -> Result<()> {
 
 fn forget_result(core: &Core, turn: &str) {
     core.activity
-        .recovered_results
-        .lock()
-        .expect("recovered results")
+        .lock_recovered_results()
         .retain(|_, result| result.turn != turn);
 }
 
@@ -811,12 +770,7 @@ fn continue_task(
 
 /// Starts the agent restart the user asked for while the turn was parked.
 fn restart_task(core: &Arc<Core>, conversation: &str, owner: &ParkedTask) -> Result<()> {
-    let restart = core
-        .activity
-        .task_restarts
-        .lock()
-        .expect("task restart mutex")
-        .remove(&owner.id);
+    let restart = core.activity.lock_task_restarts().remove(&owner.id);
     if let Some(mut request) = restart {
         request.freshness_token =
             core.task_freshness_token(conversation, &request.plan, &request.task)?;

@@ -394,11 +394,7 @@ mod tests {
     #[test]
     fn marked_generation_with_missing_pin_rejects_turn_registration_and_results() {
         let (dir, core, conversation) = Core::example_session();
-        let plan = core
-            .store
-            .add_plan(&conversation, &[spec("marked")])
-            .unwrap();
-        let task = &plan[0];
+        let task = &core.store.test_task(&conversation, &spec("marked"));
         let pinned = vec![ReviewRiskSelection::new(
             "R9001",
             "Custom. How to check: inspect",
@@ -447,21 +443,13 @@ mod tests {
         );
         assert!(core.task_checks(&task.plan_id, "marked").is_err());
         // A genuine legacy unmarked generation still derives defaults.
-        let legacy = core
-            .store
-            .add_plan(&conversation, &[spec("legacy")])
-            .unwrap()
-            .remove(0);
-        let legacy_turn = core
-            .store
-            .start_turn(
-                &conversation,
-                &format!("reviewer:{}", legacy.id),
-                "fixture",
-                0,
-                Some(&legacy.plan_id),
-            )
-            .unwrap();
+        let legacy = core.store.test_task(&conversation, &spec("legacy"));
+        let legacy_turn = core.store.test_turn(
+            &conversation,
+            &format!("reviewer:{}", legacy.id),
+            0,
+            Some(&legacy.plan_id),
+        );
         let binding = core
             .store
             .review_risk_binding_for_turn(&legacy_turn.id)
@@ -473,11 +461,7 @@ mod tests {
 
         // Invalidation between pinning and turn registration must not pin
         // the next generation with the previous generation's selection.
-        let fresh = core
-            .store
-            .add_plan(&conversation, &[spec("fresh")])
-            .unwrap()
-            .remove(0);
+        let fresh = core.store.test_task(&conversation, &spec("fresh"));
         let contract = serde_json::from_value(fresh.spec.clone()).unwrap();
         core.pin_review_risks(&fresh, &contract).unwrap();
         core.store

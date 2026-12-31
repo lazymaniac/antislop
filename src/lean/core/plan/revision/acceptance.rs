@@ -38,15 +38,17 @@ fn unaccepted_plan_error(core: &Core, conversation: &str, plan: &str) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::plan_tests::analysis_spec;
 
     #[test]
     fn plan_activation_is_required_and_bound_to_its_conversation() {
         let (dir, core, conversation) = Core::example_session();
         let foreign = core.store.test_conversation(dir.path()).id;
-        let tasks = core.store.add_plan(&conversation, &[json!({
-            "id":"inspect", "title":"Inspect", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Inspect the project", "change_kind": "none", "kind":"analysis"
-        })]).unwrap();
-        let plan = &tasks[0].plan_id;
+        let task = core.store.test_task(
+            &conversation,
+            &analysis_spec("inspect", "Inspect", "Inspect the project"),
+        );
+        let plan = &task.plan_id;
         assert!(
             ensure_accepted_plan(&core, &conversation, plan)
                 .unwrap_err()

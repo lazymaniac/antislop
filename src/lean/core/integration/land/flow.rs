@@ -200,10 +200,7 @@ mod tests {
         let core = Core::open(&state, config.clone()).unwrap();
         let conversation = core.store.test_conversation(&project);
         let request_text = "Write the declared output";
-        let request = core
-            .store
-            .add_message(&conversation.id, "user", request_text)
-            .unwrap();
+        let request = core.store.test_user_message(&conversation.id, request_text);
         core.store
             .interview_summary(&conversation.id, request_text, request.seq)
             .unwrap();
@@ -215,10 +212,7 @@ mod tests {
             .create_scope(&conversation.id, request_text)
             .unwrap();
         let mut task = core
-            .store
-            .add_plan(
-                &conversation.id,
-                &[json!({
+            .store.test_task(&conversation.id, &json!({
                     "id":"writer",
                     "title":"Write outputs",
                     "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Create the declared text file",
@@ -228,10 +222,7 @@ mod tests {
 
                     "outputs":["brief.md", "image.md"],
                     "reviewer":{"summary":"Check outputs"}
-                })],
-            )
-            .unwrap()
-            .remove(0);
+                }));
         core.store
             .bind_plan_scope(&conversation.id, &task.plan_id, &run.id)
             .unwrap();
@@ -289,10 +280,7 @@ mod tests {
         let core = Core::open(&state, config.clone()).unwrap();
         let conversation = core.store.test_conversation(&project);
         let mut task = core
-            .store
-            .add_plan(
-                &conversation.id,
-                &[json!({
+            .store.test_task(&conversation.id, &json!({
                     "id":"writer",
                     "title":"Write output",
                     "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Create the declared text file",
@@ -301,10 +289,7 @@ mod tests {
                     "delivery":"untracked",
                     "outputs":["brief.md"],
                     "reviewer":{"summary":"Check output"}
-                })],
-            )
-            .unwrap()
-            .remove(0);
+                }));
         let spec: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
         let cancel = AtomicBool::new(false);
         let integration = WriterIntegration {
@@ -356,22 +341,18 @@ mod tests {
             let core = Core::open(&state, config.clone()).unwrap();
             let conversation = core.store.test_conversation(&project).id;
             core.create_session_branch(&conversation, &project).unwrap();
-            let mut task = core
-                .store
-                .add_plan(
-                    &conversation,
-                    &[json!({
-                        "id":"writer",
-                        "title":"Write greeting",
-                        "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],
-                        "goal":"Create hello.txt",
-                        "kind":"implementation",
-                        "change_kind":"code",
-                        "reviewer":{"summary":"Check greeting"}
-                    })],
-                )
-                .unwrap()
-                .remove(0);
+            let mut task = core.store.test_task(
+                &conversation,
+                &json!({
+                    "id":"writer",
+                    "title":"Write greeting",
+                    "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],
+                    "goal":"Create hello.txt",
+                    "kind":"implementation",
+                    "change_kind":"code",
+                    "reviewer":{"summary":"Check greeting"}
+                }),
+            );
             task.base = Some(base.clone());
             let spec = serde_json::from_value(task.spec.clone()).unwrap();
             let worktree = directory.path().join("writer");

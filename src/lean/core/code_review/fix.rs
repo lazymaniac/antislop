@@ -84,14 +84,14 @@ impl Core {
         {
             // A plan that starts publishes itself under this lock.
             let _integration = self.locks.integration();
-            let plans = self.activity.plans.lock().expect("plans mutex");
+            let plans = self.activity.lock_plans();
             self.require_free_for_fix(conversation, &plans)?;
             drop(plans);
             self.catch_up_with_main(conversation, project, start)?;
         }
         let before = self.store.latest_plan(conversation)?;
         {
-            let plans = self.activity.plans.lock().expect("plans mutex");
+            let plans = self.activity.lock_plans();
             let _lifecycle = self.locks.lifecycle();
             self.require_accepting()?;
             self.require_free_for_fix(conversation, &plans)?;

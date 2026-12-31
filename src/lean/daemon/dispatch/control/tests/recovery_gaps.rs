@@ -1,7 +1,7 @@
 use super::*;
 use crate::lean::store::{Turn, WorkflowAssignment};
 use crate::lean::turn_result::TurnResult;
-use crate::lean::{AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, PLANNER, TurnStatus};
+use crate::lean::{AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, PLANNER};
 use rusqlite::params;
 
 pub(super) fn turn(
@@ -37,9 +37,7 @@ fn plan(fixture: &Fixture) -> (String, String) {
     let task = fixture
         .core
         .store
-        .add_plan(&fixture.conversation, &[contract("Inspect")])
-        .unwrap()
-        .remove(0);
+        .test_task(&fixture.conversation, &contract("Inspect"));
     (task.plan_id, task.id)
 }
 
@@ -60,10 +58,7 @@ fn a_committed_orchestration_receipt_is_applied_once_without_rerunning_its_agent
         let fixture = fixture(AgentSet::NONE);
         let core = &fixture.core;
         let conversation = &fixture.conversation;
-        let message = core
-            .store
-            .add_message(conversation, "user", "what next?")
-            .unwrap();
+        let message = core.store.test_user_message(conversation, "what next?");
         let asked = turn(&fixture, role, message.seq, None, "");
         let reply: TurnResult =
             serde_json::from_value(json!({"type":"report","text":"the reply"})).unwrap();
@@ -171,9 +166,7 @@ fn a_finished_repair_is_not_interrupted_work_whatever_became_of_its_task() {
                 None,
             )
             .unwrap();
-        core.store
-            .finish_turn(&repair.id, TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&repair.id);
         core.store
             .db()
             .execute(
@@ -201,9 +194,7 @@ fn an_earlier_audit_does_not_settle_a_later_one() {
         )
         .unwrap();
     let again = turn(&fixture, AUDITOR, 0, Some(&plan_id), "audit");
-    core.store
-        .finish_turn(&again.id, TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&again.id);
     core.store.interrupt_running_turns().unwrap();
     assert!(
         core.store

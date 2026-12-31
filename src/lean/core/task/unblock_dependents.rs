@@ -209,7 +209,7 @@ mod start_tests {
         let (_directory, core, id) = Core::example_session();
         let task = json!({"id":"only","title":"Only","goal":"List inputs","kind":"analysis",
             "change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Done"}]});
-        let mut task = core.store.add_plan(&id, &[task]).unwrap().remove(0);
+        let mut task = core.store.test_task(&id, &task);
         task.status = status::QUEUED.into();
         core.store.update_task(&task).unwrap();
         let starting = core.locks.turn(&id, "plan-start");

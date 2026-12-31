@@ -14,16 +14,7 @@ pub struct Node {
 
 impl Default for Node {
     fn default() -> Self {
-        Self {
-            key: String::new(),
-            x: 0,
-            y: 0,
-            width: WIDTH,
-            height: HEIGHT,
-            visible: true,
-            group: None,
-            collapsed: false,
-        }
+        Self::new(String::new(), 0, 0)
     }
 }
 

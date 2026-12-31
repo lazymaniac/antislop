@@ -375,10 +375,10 @@ mod tests {
     #[test]
     fn reviewer_uses_retained_evidence_only_when_the_report_matches_the_reference() {
         let (_dir, core, conversation) = crate::lean::Core::example_session();
-        let task = core.store.add_plan(&conversation, &[json!({
+        let task = core.store.test_task(&conversation, &json!({
             "id":"writer", "title":"Writer", "goal":"Preserve drafts", "kind":"implementation",
             "change_kind":"code", "acceptance_criteria":[{"id":"C1","text":"Drafts survive switching"}],
-        })]).unwrap().remove(0);
+        }));
         let spec = serde_json::from_value::<TaskContract>(task.spec.clone()).unwrap();
         let report = "Retained evidence é👩‍💻\n".repeat(600);
         core.store.test_completion(&task, &report);
@@ -394,8 +394,7 @@ mod tests {
         let role = format!("reviewer:{}", task.id);
         let turn = core
             .store
-            .start_turn(&conversation, &role, "fixture", 0, Some(&task.plan_id))
-            .unwrap();
+            .test_turn(&conversation, &role, 0, Some(&task.plan_id));
         let result = core
             .agent_tool(
                 &conversation,

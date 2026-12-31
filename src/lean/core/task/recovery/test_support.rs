@@ -1,11 +1,11 @@
 use super::*;
+use crate::lean::plan_tests::analysis_spec;
 
 pub(super) fn recovery_fixture() -> (tempfile::TempDir, Arc<Core>, String, Task, store::Turn) {
     let (directory, core, conversation) = Core::example_session();
     let message = core
         .store
-        .add_message(&conversation, "user", "Validate results")
-        .unwrap();
+        .test_user_message(&conversation, "Validate results");
     core.store
         .interview_summary(&conversation, &message.text, message.seq)
         .unwrap();
@@ -14,12 +14,8 @@ pub(super) fn recovery_fixture() -> (tempfile::TempDir, Arc<Core>, String, Task,
         .store
         .create_scope(&conversation, &message.text)
         .unwrap();
-    let spec = json!({"id":"integration-gate","title":"Integration","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Validate","change_kind": "none", "kind":"analysis",});
-    let mut accepted = core
-        .store
-        .add_plan(&conversation, &[spec])
-        .unwrap()
-        .remove(0);
+    let spec = analysis_spec("integration-gate", "Integration", "Validate");
+    let mut accepted = core.store.test_task(&conversation, &spec);
     core.store
         .bind_plan_scope(&conversation, &accepted.plan_id, &run.id)
         .unwrap();
@@ -44,14 +40,7 @@ pub(super) fn recovery_fixture() -> (tempfile::TempDir, Arc<Core>, String, Task,
         .seq;
     let turn = core
         .store
-        .start_turn(
-            &conversation,
-            ORCHESTRATOR,
-            "fixture",
-            upto,
-            Some(&accepted.plan_id),
-        )
-        .unwrap();
+        .test_turn(&conversation, ORCHESTRATOR, upto, Some(&accepted.plan_id));
     core.pause(&conversation, true).unwrap();
     core.activity
         .running

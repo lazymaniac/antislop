@@ -274,11 +274,7 @@ impl Core {
     }
 
     fn cancel_affected_tasks(&self, affected: &BTreeSet<String>) -> BTreeSet<String> {
-        let tasks = self
-            .activity
-            .task_cancels
-            .lock()
-            .expect("task cancel mutex");
+        let tasks = self.activity.lock_task_cancels();
         let mut interrupted = BTreeSet::new();
         for id in affected {
             if let Some((_, cancel)) = tasks.get(id)
@@ -322,9 +318,7 @@ impl Core {
         while self.under_review(affected)
             || self
                 .activity
-                .task_cancels
-                .lock()
-                .expect("task cancel mutex")
+                .lock_task_cancels()
                 .keys()
                 .any(|id| affected.contains(id))
         {
@@ -431,11 +425,7 @@ pub(super) struct RevisionBarrier {
 
 impl RevisionBarrier {
     pub(super) fn new(core: &Arc<Core>, ids: BTreeSet<String>) -> Self {
-        core.revisions
-            .revising
-            .lock()
-            .expect("revision mutex")
-            .extend(ids.iter().cloned());
+        core.revisions.lock_revising().extend(ids.iter().cloned());
         Self {
             core: core.clone(),
             ids,
@@ -447,9 +437,7 @@ impl Drop for RevisionBarrier {
     fn drop(&mut self) {
         self.core
             .revisions
-            .revising
-            .lock()
-            .expect("revision mutex")
+            .lock_revising()
             .retain(|id| !self.ids.contains(id));
     }
 }
@@ -536,6 +524,7 @@ fn previous_specs(context: &ReviewContext<'_>) -> Vec<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::plan_tests::analysis_spec;
     use serde_json::json;
 
     #[test]
@@ -638,14 +627,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let core = Core::open_example(&directory.path().join("state"));
         let conversation = core.store.create_conversation("fixture").unwrap();
-        let task = core
-            .store
-            .add_plan(
-                &conversation.id,
-                &[json!({"id":"analysis","title":"Analysis","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report","change_kind": "none", "kind":"analysis"})],
-            )
-            .unwrap()
-            .remove(0);
+        let task = core.store.test_task(
+            &conversation.id,
+            &analysis_spec("analysis", "Analysis", "Report"),
+        );
         let revision = PlanRevision::new(task.plan_id.clone(), 0, "Repair findings".into());
         for attempt in 0..5 {
             for severity in ["low", "medium", "high", "critical"] {
@@ -691,7 +676,7 @@ mod tests {
         let index = std::fs::read(project.join(".git/index")).unwrap();
         let core = Core::open_example(&directory.path().join("state"));
         let conversation = core.store.test_conversation(&project);
-        let task=core.store.add_plan(&conversation.id,&[json!({"id":"work","title":"Work","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Change source","change_kind": "code", "kind":"implementation"})]).unwrap().remove(0);
+        let task=core.store.test_task(&conversation.id, &json!({"id":"work","title":"Work","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Change source","change_kind": "code", "kind":"implementation"}));
         let path = crate::lean::core::worktree::paths::worktree_path(&core.state, &task).unwrap();
         let branch =
             crate::lean::core::worktree::paths::worktree_branch(&core.state, &task).unwrap();

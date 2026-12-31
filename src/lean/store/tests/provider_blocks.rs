@@ -23,9 +23,7 @@ pub(super) fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.test_conversation(dir.path()).id;
-    store
-        .add_message(&conversation, "user", "keep this request")
-        .unwrap();
+    store.test_user_message(&conversation, "keep this request");
     let message = store.messages_after(&conversation, 0).unwrap()[0].seq;
     Fixture {
         dir,
@@ -61,13 +59,7 @@ impl Fixture {
     }
 
     pub(super) fn task(&self) -> Task {
-        self.store
-            .add_plan(
-                &self.conversation,
-                &[json!({"id":"local","title":"Local","acceptance_criteria":[{"id":"C1","text":"verified"}],"goal":"g","change_kind":"code","kind":"implementation","reviewer":{"summary":"Check"}})],
-            )
-            .unwrap()
-            .remove(0)
+        self.store.test_task(&self.conversation, &json!({"id":"local","title":"Local","acceptance_criteria":[{"id":"C1","text":"verified"}],"goal":"g","change_kind":"code","kind":"implementation","reviewer":{"summary":"Check"}}))
     }
 
     fn kinds(&self, kind: &str) -> Vec<Event> {

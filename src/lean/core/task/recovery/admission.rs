@@ -27,7 +27,7 @@ fn cancel_recovery(
     core: &Core,
     preview: &mut RecoveryWork,
 ) -> Result<Option<TaskRecoveryResponse>> {
-    let operations = core.activity.operations.lock().expect("operation leases");
+    let operations = core.activity.lock_operations();
     let mut matching = operations
         .values()
         .filter(|op| {

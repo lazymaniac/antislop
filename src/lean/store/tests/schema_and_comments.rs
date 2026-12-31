@@ -165,38 +165,26 @@ fn deferred_plan_comment_claims_expire_after_user_input_or_plan_publication() {
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/project").unwrap();
     let id = &conversation.id;
-    let user = store
-        .add_message(id, "user", "revise only the first comment")
-        .unwrap();
+    let user = store.test_user_message(id, "revise only the first comment");
     assert_eq!(store.pending_plan_comment_ids(id).unwrap(), None);
-    store
-        .append_event(
-            id,
-            None,
-            None,
-            "plan_comments_addressed",
-            &serde_json::json!({"ids":[1],"upto_message":user.seq}),
-        )
-        .unwrap();
+    store.test_session_event(
+        id,
+        "plan_comments_addressed",
+        &serde_json::json!({"ids":[1],"upto_message":user.seq}),
+    );
     store
         .add_message(id, "requirements-planner", "regenerate the plan")
         .unwrap();
     assert_eq!(store.pending_plan_comment_ids(id).unwrap(), Some(vec![1]));
-    let next = store.add_message(id, "user", "new scope").unwrap();
+    let next = store.test_user_message(id, "new scope");
     assert_eq!(store.pending_plan_comment_ids(id).unwrap(), None);
-    store
-        .append_event(
-            id,
-            None,
-            None,
-            "plan_comments_addressed",
-            &serde_json::json!({"ids":[],"upto_message":next.seq}),
-        )
-        .unwrap();
+    store.test_session_event(
+        id,
+        "plan_comments_addressed",
+        &serde_json::json!({"ids":[],"upto_message":next.seq}),
+    );
     assert_eq!(store.pending_plan_comment_ids(id).unwrap(), Some(vec![]));
-    store
-        .append_event(id, None, None, "plan_proposed", &serde_json::json!({}))
-        .unwrap();
+    store.test_session_event(id, "plan_proposed", &serde_json::json!({}));
     assert_eq!(store.pending_plan_comment_ids(id).unwrap(), None);
 }
 
@@ -206,16 +194,14 @@ fn plan_review_progress_survives_restart_and_resets_for_new_user_input() {
     let path = dir.path().join("core.db");
     let store = Store::open(&path).unwrap();
     let conversation = store.create_conversation("project").unwrap().id;
-    store
-        .add_message(&conversation, "user", "Plan this request")
-        .unwrap();
+    store.test_user_message(&conversation, "Plan this request");
     assert!(
         store
             .previous_plan_rejection(&conversation)
             .unwrap()
             .is_none()
     );
-    store.append_event(&conversation,None,None,"plan_review",&serde_json::json!({"plan":"draft","approved":false,"findings":[{"id":"missing-input","severity":"high","issue":"Input is missing","where":"task"}]})).unwrap();
+    store.test_session_event(&conversation, "plan_review", &serde_json::json!({"plan":"draft","approved":false,"findings":[{"id":"missing-input","severity":"high","issue":"Input is missing","where":"task"}]}));
     drop(store);
     let store = Store::open(&path).unwrap();
     let review = store
@@ -225,9 +211,7 @@ fn plan_review_progress_survives_restart_and_resets_for_new_user_input() {
     assert_eq!(review.findings[0]["id"], "missing-input");
     let other = store.create_conversation("other-project").unwrap().id;
     assert!(store.previous_plan_rejection(&other).unwrap().is_none());
-    store
-        .add_message(&conversation, "user", "Reconsider using this new input")
-        .unwrap();
+    store.test_user_message(&conversation, "Reconsider using this new input");
     assert!(
         store
             .previous_plan_rejection(&conversation)

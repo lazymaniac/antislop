@@ -126,7 +126,7 @@ fn complete_with_payload(
     payload: Option<&str>,
 ) {
     let turn = start_assignment(store, conversation, task, assignment, payload);
-    store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+    store.test_turn_done(&turn.id);
 }
 
 fn start_assignment(

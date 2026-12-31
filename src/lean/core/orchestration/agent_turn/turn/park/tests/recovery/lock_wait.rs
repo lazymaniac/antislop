@@ -20,8 +20,7 @@ fn finished_worker() -> (Harness, PathBuf, store::Task, String) {
         "kind":"implementation","change_kind":"code",
         "acceptance_criteria":[{"id":"C1","text":"The file exists"}]});
     let store = &harness.core.store;
-    let mut task = store.add_plan(&harness.conversation, &[spec]).unwrap();
-    let mut task = task.remove(0);
+    let mut task = store.test_task(&harness.conversation, &spec);
     harness.accept(&task.plan_id);
     task.status = "working".into();
     task.round = 1;

@@ -11,8 +11,7 @@ fn code_review_tables_install_on_reopen() {
     let fixture = Fixture::new();
     fixture
         .store
-        .add_message(&fixture.conversation, "user", "keep me")
-        .unwrap();
+        .test_user_message(&fixture.conversation, "keep me");
     let messages = fixture.store.messages_after(&fixture.conversation, 0);
     let messages = messages.unwrap();
     for table in ["fixes", "findings", "results", "parts", "skipped"] {

@@ -538,22 +538,18 @@ mod tests {
             let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
             let core = Core::open_example(&state);
             let conversation = core.store.test_conversation(&project).id;
-            let mut task = core
-                .store
-                .add_plan(
-                    &conversation,
-                    &[json!({
-                        "id": "t1",
-                        "title": "Add greeting",
-                        "acceptance_criteria": [{"id": "C1", "text": "The task goal is verified"}],
-                        "goal": "Create hello.txt",
-                        "kind": "implementation",
-                        "change_kind": "code",
-                        "reviewer": {"summary": "file content"},
-                    })],
-                )
-                .unwrap()
-                .remove(0);
+            let mut task = core.store.test_task(
+                &conversation,
+                &json!({
+                    "id": "t1",
+                    "title": "Add greeting",
+                    "acceptance_criteria": [{"id": "C1", "text": "The task goal is verified"}],
+                    "goal": "Create hello.txt",
+                    "kind": "implementation",
+                    "change_kind": "code",
+                    "reviewer": {"summary": "file content"},
+                }),
+            );
             task.base = Some(base.clone());
             core.store.update_task(&task).unwrap();
             let worktree = directory.path().join("writer");
@@ -664,9 +660,7 @@ mod tests {
         core.store
             .save_turn_result(&repair_turn.id, &result)
             .unwrap();
-        core.store
-            .finish_turn(&repair_turn.id, TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&repair_turn.id);
 
         // The stop falls after the first write of the apply step: the report
         // is recorded, the change is not transplanted, and `onto` cannot be

@@ -41,15 +41,11 @@ fn completion_receipts_survive_a_stop_before_wake_and_concurrent_socket_retries(
     install_orchestrator_fixture(directory);
     let store = crate::lean::Store::open(&state.join("core.db")).unwrap();
     let completed = || {
-        store
-            .append_event(
-                &conversation,
-                None,
-                None,
-                "session_completed",
-                &json!({"cleanup_complete":true}),
-            )
-            .unwrap()
+        store.test_session_event(
+            &conversation,
+            "session_completed",
+            &json!({"cleanup_complete":true}),
+        )
     };
     let request = |completion| {
         Request::Session(SessionRequest::CompletionAction {

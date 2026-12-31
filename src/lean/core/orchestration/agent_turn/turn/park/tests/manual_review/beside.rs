@@ -57,12 +57,12 @@ fn deliver(core: &Core, project: &Path) {
         "outputs":["delivered.md"],"acceptance_criteria":[{"id":"C1","text":"Written"}]});
     let spec: TaskContract = serde_json::from_value(value).unwrap();
     let encoded = serde_json::to_value(&spec).unwrap();
-    let mut task = core.store.add_plan(&conversation, &[encoded]).unwrap();
-    let change = committed_report(core, &mut task[0], &spec, project);
-    let base = task[0].base.clone().unwrap();
+    let mut task = core.store.test_task(&conversation, &encoded);
+    let change = committed_report(core, &mut task, &spec, project);
+    let base = task.base.clone().unwrap();
     let cancel = AtomicBool::new(false);
     let outcome = core
-        .deliver_artifact_change(&task[0], &spec, project, &base, &change, &cancel)
+        .deliver_artifact_change(&task, &spec, project, &base, &change, &cancel)
         .unwrap();
     assert_eq!(outcome, git::Integration::Applied);
 }
@@ -118,13 +118,6 @@ fn orchestrator_turn(manual: &Manual) -> String {
     let store = &manual.harness.core.store;
     let plan = Some(manual.task.plan_id.as_str());
     store
-        .start_turn(
-            &manual.harness.conversation,
-            ORCHESTRATOR,
-            "fixture",
-            0,
-            plan,
-        )
-        .unwrap()
+        .test_turn(&manual.harness.conversation, ORCHESTRATOR, 0, plan)
         .id
 }

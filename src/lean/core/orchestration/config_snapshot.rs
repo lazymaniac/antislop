@@ -254,12 +254,7 @@ impl Core {
             .conversation_ids()?
             .into_iter()
             .map(|id| {
-                let orchestrating = self
-                    .activity
-                    .running
-                    .lock()
-                    .expect("running mutex")
-                    .contains_key(&id);
+                let orchestrating = self.activity.lock_running().contains_key(&id);
                 let live = Liveness {
                     busy: !self.is_idle(&id),
                     orchestrating,

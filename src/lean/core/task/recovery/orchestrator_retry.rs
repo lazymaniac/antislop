@@ -14,52 +14,6 @@ impl Core {
         expected: (u32, i64),
         resolution: &str,
     ) -> Result<serde_json::Value> {
-        let request = self.resume_request(conversation, role, turn, name, expected, resolution)?;
-        self.recover_task_as(request, "orchestrator")?;
-        Ok(json!({"resumed": name,"inputs_changed":false,"authorization_renewed":false}))
-    }
-
-    pub(in crate::lean) fn retry_failed_task(
-        self: &Arc<Self>,
-        conversation: &str,
-        role: &str,
-        turn: &str,
-        name: &str,
-        guidance: &str,
-    ) -> Result<serde_json::Value> {
-        let request = self.retry_request(conversation, role, turn, name, guidance)?;
-        self.recover_task_as(request, "orchestrator")?;
-        Ok(json!({"retried": name}))
-    }
-
-    fn retry_request(
-        &self,
-        conversation: &str,
-        role: &str,
-        turn: &str,
-        name: &str,
-        guidance: &str,
-    ) -> Result<TaskRecoveryRequest> {
-        let (plan, task) = self.recovery_task(conversation, role, turn, name)?;
-        require(
-            task.status == status::FAILED,
-            &format!(
-                "task {name} currently has status {} in plan {plan}; retry_task only accepts failed tasks. Use resume_task only for a resolved prerequisite under the unchanged contract; hand contract changes to the Planner with request_replan",
-                task.status
-            ),
-        )?;
-        self.unchanged_recovery_request(conversation, plan, task, guidance)
-    }
-
-    fn resume_request(
-        &self,
-        conversation: &str,
-        role: &str,
-        turn: &str,
-        name: &str,
-        expected: (u32, i64),
-        resolution: &str,
-    ) -> Result<TaskRecoveryRequest> {
         let (plan, task) = self.recovery_task(conversation, role, turn, name)?;
         require(
             (task.round, task.input_generation) == expected,
@@ -74,33 +28,56 @@ impl Core {
             !matches!(self.store.open_user_decision(conversation)?, Some(Some(_))),
             "an unanswered user decision is open; resume_task cannot bypass it",
         )?;
-        self.unchanged_recovery_request(
+        self.recover_unchanged(
             conversation,
             plan,
             task,
             &format!(
                 "Continue retained work with no runtime access limits or execution budgets: {resolution}"
             ),
-        )
+        )?;
+        Ok(json!({"resumed": name,"inputs_changed":false,"authorization_renewed":false}))
     }
 
-    fn unchanged_recovery_request(
-        &self,
+    pub(in crate::lean) fn retry_failed_task(
+        self: &Arc<Self>,
+        conversation: &str,
+        role: &str,
+        turn: &str,
+        name: &str,
+        guidance: &str,
+    ) -> Result<serde_json::Value> {
+        let (plan, task) = self.recovery_task(conversation, role, turn, name)?;
+        require(
+            task.status == status::FAILED,
+            &format!(
+                "task {name} currently has status {} in plan {plan}; retry_task only accepts failed tasks. Use resume_task only for a resolved prerequisite under the unchanged contract; hand contract changes to the Planner with request_replan",
+                task.status
+            ),
+        )?;
+        self.recover_unchanged(conversation, plan, task, guidance)?;
+        Ok(json!({"retried": name}))
+    }
+
+    fn recover_unchanged(
+        self: &Arc<Self>,
         conversation: &str,
         plan: String,
         task: Task,
         guidance: &str,
-    ) -> Result<TaskRecoveryRequest> {
+    ) -> Result<()> {
         self.store.assert_task_inputs(&task)?;
-        Ok(TaskRecoveryRequest {
+        let request = TaskRecoveryRequest {
             conversation: conversation.into(),
-            plan: plan.clone(),
             freshness_token: self.task_freshness_token(conversation, &plan, &task.id)?,
+            plan,
             task: task.id,
             action: RecoveryAction::RetryWithGuidance,
             consent_files: None,
             message: Some(guidance.into()),
-        })
+        };
+        self.recover_task_as(request, ORCHESTRATOR)?;
+        Ok(())
     }
 
     pub(super) fn recovery_task(

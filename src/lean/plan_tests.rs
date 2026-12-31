@@ -2,6 +2,15 @@ use super::*;
 use crate::lean::core::plan::helpers::*;
 use crate::lean::tasks::{AgentSet, OptionalAgent};
 
+/// A read-only task for tests that exercise the lifecycle of a plan.
+pub(super) fn analysis_spec(id: &str, title: &str, goal: &str) -> serde_json::Value {
+    json!({
+        "id": id, "title": title, "goal": goal,
+        "kind": "analysis", "change_kind": "none",
+        "acceptance_criteria": [{"id":"C1","text":"The task goal is verified"}],
+    })
+}
+
 fn test_tempdir() -> crate::test_resources::TestDir {
     crate::test_resources::tempdir()
 }
@@ -431,7 +440,12 @@ fn deferred_future_work_keeps_its_options_and_gates_held_across_finalization() {
     let planned: tasks::PlannedTask = serde_json::from_value(json!({"id":"future","title":"Future","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Preserve code work","change_kind": "code", "kind":"implementation","deferred":true,"open_decisions":["Choose how to retain old records"]})).unwrap();
     let writer = planned.into_contract();
     assert!(writer.deferred);
-    let diagnostic: TaskContract = serde_json::from_value(json!({"id":"diagnose","title":"Diagnose","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Read retained results","change_kind": "none", "kind":"analysis"})).unwrap();
+    let diagnostic: TaskContract = serde_json::from_value(analysis_spec(
+        "diagnose",
+        "Diagnose",
+        "Read retained results",
+    ))
+    .unwrap();
     assert!(!diagnostic.deferred);
     assert!(
         serde_json::to_value(&diagnostic)

@@ -2,7 +2,6 @@ use super::super::recovery_gaps::pending;
 use super::super::review_resume::notices;
 use super::super::review_resume::superseded::{HELD, assert_quiet_restart};
 use super::*;
-use crate::lean::TurnStatus;
 use crate::lean::native::reset_time::ParkTiming;
 use crate::lean::turn_result::TurnResult;
 
@@ -105,7 +104,7 @@ fn what_a_stopped_consultation_delivers_late_is_rejected() {
     settled(&fixture);
     let late: TurnResult = serde_json::from_value(json!({"type":"report","text":"late"})).unwrap();
     assert!(store.save_turn_result(&turn, &late).is_err());
-    store.finish_turn(&turn, TurnStatus::Done, None).unwrap();
+    store.test_turn_done(&turn);
     let status: String = store
         .db()
         .query_value("SELECT status FROM turns WHERE id=?1", [&turn])

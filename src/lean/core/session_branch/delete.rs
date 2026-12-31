@@ -53,7 +53,7 @@ impl Core {
     /// No work starts in a session while its resources are removed.
     fn reserve_deletion<'a>(&'a self, conversation: &'a str) -> Result<FinishLease<'a>> {
         // Keep the established plan-to-running lock order used by idle checks.
-        let plans = self.activity.plans.lock().expect("plans mutex");
+        let plans = self.activity.lock_plans();
         let _lifecycle = self.locks.lifecycle();
         require(
             self.is_idle_with_plans(conversation, &plans),

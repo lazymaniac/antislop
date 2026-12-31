@@ -904,8 +904,7 @@ fn parked_final_audit_keeps_the_completed_goal_open() {
     fixture.store.park(&request(&turn, None)).unwrap();
     fixture
         .store
-        .add_message(&fixture.conversation, "user", "How is it going?")
-        .unwrap();
+        .test_user_message(&fixture.conversation, "How is it going?");
     let phase: String = fixture
         .store
         .db()

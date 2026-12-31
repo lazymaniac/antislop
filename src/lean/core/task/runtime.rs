@@ -493,7 +493,7 @@ mod tests {
             "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],
             "goal":"Provide evidence","kind":"analysis","change_kind":"none"
         });
-        let task = store.add_plan(&conversation, &[spec]).unwrap().remove(0);
+        let task = store.test_task(&conversation, &spec);
         (store, task)
     }
 

@@ -24,6 +24,7 @@ pub(super) fn load(core: &Core, conversation: &str) -> Result<PlanView> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::plan_tests::analysis_spec;
 
     #[test]
     fn current_plan_snapshot_contains_recovery_states_without_polluting_contracts() {
@@ -51,7 +52,7 @@ mod tests {
         core.store
             .add_plan(
                 &conversation,
-                &[json!({"id":"obsolete","title":"Draft","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Draft","change_kind": "none", "kind":"analysis"})],
+                &[analysis_spec("obsolete", "Draft", "Draft")],
             )
             .unwrap();
         tasks[0].feedback = Some(json!({"reason":"binary apply failed ".repeat(130_000)}));

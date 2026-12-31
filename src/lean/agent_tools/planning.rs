@@ -588,12 +588,8 @@ fn prepared_with_report(core: &Core, conversation: &str, report: &str) -> Vec<Va
             .collect();
         let request = json!({"reference":reference,"role":role,"kind":tasks::work_kind_name(kind),"basis":basis,"inputs":inputs});
         core.store
-            .append_event(conversation, None, None, "planning_consultation", &request)
-            .unwrap();
-        let turn = core
-            .store
-            .start_turn(conversation, &role, "fixture", 0, None)
-            .unwrap();
+            .test_session_event(conversation, "planning_consultation", &request);
+        let turn = core.store.test_turn(conversation, &role, 0, None);
         core.store
             .append_event(
                 conversation,
@@ -603,9 +599,7 @@ fn prepared_with_report(core: &Core, conversation: &str, report: &str) -> Vec<Va
                 &json!({"text":report}),
             )
             .unwrap();
-        core.store
-            .finish_turn(&turn.id, TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&turn.id);
         requests.push(request);
     }
     requests
@@ -735,10 +729,7 @@ mod tests {
         );
         for scenario in ["draft", "correction"] {
             assert_eq!(collect(), index);
-            let turn = core
-                .store
-                .start_turn(&conversation, PLANNER, "fixture", 0, None)
-                .unwrap();
+            let turn = core.store.test_turn(&conversation, PLANNER, 0, None);
             let mut response_bytes = 0;
             for request in &requests {
                 let reference = &request["reference"];
@@ -767,9 +758,7 @@ mod tests {
                 }
                 assert_eq!(actual, body);
             }
-            core.store
-                .finish_turn(&turn.id, TurnStatus::Done, None)
-                .unwrap();
+            core.store.test_turn_done(&turn.id);
             eprintln!(
                 "{scenario}: inline report index before={} after={} MCP response bytes={response_bytes}",
                 previous.len(),
@@ -795,10 +784,7 @@ mod tests {
             "UPDATE session_workflow SET phase='planning', summary='Redesign the settings surface' WHERE conversation_id=?1",
             [&conversation],
         ).unwrap();
-        let turn = core
-            .store
-            .start_turn(&conversation, PLANNER, "fixture", 0, None)
-            .unwrap();
+        let turn = core.store.test_turn(&conversation, PLANNER, 0, None);
         // Every kind, chosen for the goal or not, is refused with
         // the same clear error; nothing is scheduled and no CLI starts, so
         // the planner turn cannot stall behind the one serial execution slot.
@@ -870,10 +856,7 @@ mod tests {
     fn planning_requires_completed_inputs_and_reuses_them_across_corrections() {
         let (_dir, core, conversation) = Core::example_session();
         core.store.db().execute("UPDATE session_workflow SET phase='planning',summary='Preserve drafts' WHERE conversation_id=?1", [&conversation]).unwrap();
-        let turn = core
-            .store
-            .start_turn(&conversation, PLANNER, "fixture", 0, None)
-            .unwrap();
+        let turn = core.store.test_turn(&conversation, PLANNER, 0, None);
         assert!(
             core.require_planning_inputs(&conversation, &turn.id)
                 .unwrap_err()
@@ -923,13 +906,13 @@ mod tests {
                 .count(),
             2
         );
-        let plan = core.store.add_plan(&conversation, &[json!({"id":"inspect","title":"Inspect","goal":"Report findings","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Findings are supported"}]})]).unwrap();
+        let plan = core.store.test_task(&conversation, &json!({"id":"inspect","title":"Inspect","goal":"Report findings","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Findings are supported"}]}));
         let scope = core
             .store
             .create_scope(&conversation, "Preserve drafts")
             .unwrap();
         core.store
-            .bind_plan_scope(&conversation, &plan[0].plan_id, &scope.id)
+            .bind_plan_scope(&conversation, &plan.plan_id, &scope.id)
             .unwrap();
         core.require_planning_inputs(&conversation, &turn.id)
             .unwrap();
@@ -950,12 +933,9 @@ mod tests {
                 "Preserve unsent drafts during conversation switching",
             )
             .unwrap();
-        let next = core
-            .store
-            .add_plan(&conversation, &[plan[0].spec.clone()])
-            .unwrap();
+        let next = core.store.test_task(&conversation, &plan.spec);
         core.store
-            .bind_plan_scope(&conversation, &next[0].plan_id, &changed.id)
+            .bind_plan_scope(&conversation, &next.plan_id, &changed.id)
             .unwrap();
         core.require_planning_inputs(&conversation, &turn.id)
             .unwrap();
@@ -981,10 +961,7 @@ mod tests {
     #[test]
     fn refreshing_a_producer_invalidates_only_its_consumers_and_history_stays_readable() {
         let (_dir, core, conversation) = Core::example_session();
-        let turn = core
-            .store
-            .start_turn(&conversation, PLANNER, "fixture", 0, None)
-            .unwrap();
+        let turn = core.store.test_turn(&conversation, PLANNER, 0, None);
         let requests = prepared(&core, &conversation);
         let mut new_analysis = requests[0].clone();
         new_analysis["reference"] = json!(format!("planning:{}", crate::id()));
@@ -1020,10 +997,7 @@ mod tests {
         assert_eq!(old["state"], "done");
         assert_eq!(old["historical"], true);
         let other = core.store.create_conversation("other").unwrap();
-        let foreign = core
-            .store
-            .start_turn(&other.id, PLANNER, "fixture", 0, None)
-            .unwrap();
+        let foreign = core.store.test_turn(&other.id, PLANNER, 0, None);
         assert!(
             core.agent_tool(
                 &other.id,
@@ -1046,10 +1020,7 @@ mod tests {
                 [&conversation],
             )
             .unwrap();
-        let turn = core
-            .store
-            .start_turn(&conversation, PLANNER, "fixture", 0, None)
-            .unwrap();
+        let turn = core.store.test_turn(&conversation, PLANNER, 0, None);
         let error = core
             .agent_tool(
                 &conversation,
@@ -1171,10 +1142,7 @@ mod tests {
                 [&conversation],
             )
             .unwrap();
-        let turn = core
-            .store
-            .start_turn(&conversation, PLANNER, "fixture", 0, None)
-            .unwrap();
+        let turn = core.store.test_turn(&conversation, PLANNER, 0, None);
         let basis = core.planning_basis(&conversation).unwrap();
         let reference = format!("planning:{}", crate::id());
         let role = format!(
@@ -1184,12 +1152,8 @@ mod tests {
         let request =
             json!({"reference":reference,"role":role,"kind":"ui_design","basis":basis,"inputs":[]});
         core.store
-            .append_event(&conversation, None, None, "planning_consultation", &request)
-            .unwrap();
-        let report_turn = core
-            .store
-            .start_turn(&conversation, &role, "fixture", 0, None)
-            .unwrap();
+            .test_session_event(&conversation, "planning_consultation", &request);
+        let report_turn = core.store.test_turn(&conversation, &role, 0, None);
         core.store
             .append_event(
                 &conversation,
@@ -1199,9 +1163,7 @@ mod tests {
                 &json!({"text":"UI design findings and an ASCII sketch."}),
             )
             .unwrap();
-        core.store
-            .finish_turn(&report_turn.id, TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&report_turn.id);
         let result = core
             .agent_tool(
                 &conversation,
@@ -1260,10 +1222,7 @@ mod tests {
                 [&conversation],
             )
             .unwrap();
-        let turn = core
-            .store
-            .start_turn(&conversation, PLANNER, "fixture", 0, None)
-            .unwrap();
+        let turn = core.store.test_turn(&conversation, PLANNER, 0, None);
         // No cached consultation: this is the real on-demand request path.
         let result = core
             .agent_tool(
@@ -1331,10 +1290,7 @@ mod tests {
                 [&conversation],
             )
             .unwrap();
-        let turn = core
-            .store
-            .start_turn(&conversation, PLANNER, "fixture", 0, None)
-            .unwrap();
+        let turn = core.store.test_turn(&conversation, PLANNER, 0, None);
         let _requests = prepared(&core, &conversation);
         core.require_planning_inputs(&conversation, &turn.id)
             .unwrap();
@@ -1383,10 +1339,7 @@ mod tests {
             .unwrap();
         let agents = tasks::AgentSet::NONE.with(tasks::OptionalAgent::Testing);
         core.store.choose_agents(&conversation, agents).unwrap();
-        let turn = core
-            .store
-            .start_turn(&conversation, PLANNER, "fixture", 0, None)
-            .unwrap();
+        let turn = core.store.test_turn(&conversation, PLANNER, 0, None);
         let call = |tool: &str, args: Value| {
             core.agent_tool(&conversation, PLANNER, &turn.id, tool, &args)
         };

@@ -6,9 +6,7 @@ fn original_documents_remain_external_immutable_and_bound_to_the_scope_after_reo
     let path = dir.path().join("core.db");
     let store = Store::open(&path).unwrap();
     let conversation = store.create_conversation("project").unwrap().id;
-    store
-        .add_message(&conversation, "user", "Build an exporter 👩‍💻")
-        .unwrap();
+    store.test_user_message(&conversation, "Build an exporter 👩‍💻");
     let text = format!(
         "{}\nNever send private records over the network.\n{}",
         "before\n".repeat(10_000),
@@ -31,9 +29,7 @@ fn original_documents_remain_external_immutable_and_bound_to_the_scope_after_reo
             .unwrap()
             .contains("Additional original document")
     );
-    store
-        .add_message(&conversation, "user", "Later correction")
-        .unwrap();
+    store.test_user_message(&conversation, "Later correction");
     drop(store);
     let store = Store::open(&path).unwrap();
     assert_eq!(store.source_text(&conversation, &source.id).unwrap(), text);

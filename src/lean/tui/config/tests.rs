@@ -2,7 +2,7 @@ use super::model::kind_names;
 use crate::lean::tui::tests::{key_ctrl, key_press, terminal_text};
 
 use super::*;
-use crate::config::{EVERY_ROUTE_TOML, ListingSource};
+use crate::config::{EVERY_ROUTE_TOML, ListingSource, discovery_script};
 use crate::lean::tui::{App, Help};
 use ratatui::{Terminal, backend::TestBackend};
 use std::fs;
@@ -801,22 +801,11 @@ use super::spawn_discovery_fetch;
 use crate::lean::tui::{Update, update_channel};
 use std::time::Duration;
 
-fn executable_script(directory: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
-    let path = directory.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    path
-}
-
 /// The example configuration with every provider binary the test needs
 /// replaced by a fixture script; the draft stays a valid configuration.
 fn picker_source(directory: &std::path::Path) -> (String, std::path::PathBuf, std::path::PathBuf) {
-    let list_a = executable_script(directory, "list-a", "printf 'alpha-model\\nbeta-model\\n'");
-    let list_b = executable_script(directory, "list-b", "printf 'lab/omega\\nlab/sigma\\n'");
+    let list_a = discovery_script(directory, "list-a", "printf 'alpha-model\\nbeta-model\\n'");
+    let list_b = discovery_script(directory, "list-b", "printf 'lab/omega\\nlab/sigma\\n'");
     let source = crate::config::EXAMPLE_TOML
         .replace(
             "binary = \"agy\"",
@@ -833,22 +822,18 @@ fn ctrl_o() -> KeyEvent {
     key_ctrl('o')
 }
 
-fn field_index(editor: &ConfigEditor, path: [&str; 3]) -> usize {
+pub(in crate::lean::tui) fn field_index<const N: usize>(
+    editor: &ConfigEditor,
+    path: [&str; N],
+) -> usize {
     editor
         .fields
         .iter()
-        .position(|field| {
-            field.path.len() == 3
-                && field
-                    .path
-                    .iter()
-                    .zip(path)
-                    .all(|(component, expected)| component == expected)
-        })
+        .position(|field| field.path == path)
         .unwrap_or_else(|| panic!("no field {path:?}"))
 }
 
-fn model_index(editor: &ConfigEditor) -> usize {
+pub(in crate::lean::tui) fn model_index(editor: &ConfigEditor) -> usize {
     field_index(editor, ["profiles", "agent", "model"])
 }
 
@@ -1071,7 +1056,7 @@ fn picker_dismiss_leaves_typed_model_untouched() {
 }
 
 fn failed_provider_source(directory: &std::path::Path) -> String {
-    let broken = executable_script(
+    let broken = discovery_script(
         directory,
         "broken-list",
         "echo listing exploded >&2; exit 1",
@@ -2053,13 +2038,13 @@ fn presentation_order_scales_linearly_and_stays_correct_after_edits() {
     assert_eq!(editor.presentation_stops().len(), editor.fields.len());
 }
 
-fn logging_wrapper(
+pub(in crate::lean::tui) fn logging_wrapper(
     directory: &std::path::Path,
     name: &str,
     log: &std::path::Path,
     model: &str,
 ) -> std::path::PathBuf {
-    executable_script(
+    discovery_script(
         directory,
         name,
         &format!(
@@ -2070,7 +2055,7 @@ fn logging_wrapper(
     )
 }
 
-fn log_count(path: &std::path::Path) -> usize {
+pub(in crate::lean::tui) fn log_count(path: &std::path::Path) -> usize {
     std::fs::read_to_string(path)
         .map(|text| text.lines().count())
         .unwrap_or(0)
@@ -2084,8 +2069,8 @@ fn relative_wrapper_source() -> String {
 fn discovery_uses_owner_directory_for_relative_binary_and_cache_is_owner_scoped() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
-    executable_script(a.path(), "wrapper", "printf 'a-model\\n'");
-    executable_script(b.path(), "wrapper", "printf 'b-model\\n'");
+    discovery_script(a.path(), "wrapper", "printf 'a-model\\n'");
+    discovery_script(b.path(), "wrapper", "printf 'b-model\\n'");
     let source = relative_wrapper_source();
     // The same global config path for both owners: the config file's
     // directory must not decide where the relative binary runs.

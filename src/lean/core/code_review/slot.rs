@@ -263,7 +263,7 @@ impl Core {
     fn join_code_review(&self, review: &str) -> Option<PartsSlot> {
         let job = self.code_review_job(review)?;
         // Under the mutex in which a job gives its slot up.
-        let reviews = self.activity.reviews.lock().expect("reviews mutex");
+        let reviews = self.activity.lock_reviews();
         let flag = reviews.get(&job.conversation);
         let holds = flag.is_some_and(|flag| Arc::ptr_eq(flag, &job.cancel));
         let free = holds && !job.was_stopped() && !job.runs_parts();
@@ -299,7 +299,7 @@ impl Core {
     /// Runs `take` if nothing else keeps a review from running here, under the
     /// locks that keep it so.
     fn while_admitted<T>(&self, conversation: &str, take: impl FnOnce() -> Result<T>) -> Result<T> {
-        let plans_before_lifecycle = self.activity.plans.lock().expect("plans mutex");
+        let plans_before_lifecycle = self.activity.lock_plans();
         let _lifecycle = self
             .locks
             .session_lifecycle

@@ -55,7 +55,7 @@ impl Core {
         // Cancellation after queue's commit belongs to the runner too. Keep
         // the preparation lease until the runner slot has been published.
         let cancel = operation.cancel.clone();
-        let mut plans = self.activity.plans.lock().expect("plans mutex");
+        let mut plans = self.activity.lock_plans();
         plans.insert(conversation.to_owned(), cancel.clone());
         drop(plans);
         drop(integration);

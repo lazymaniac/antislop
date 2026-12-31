@@ -99,12 +99,7 @@ mod tests {
         let spec = json!({"id":"inspect", "title":"Inspect", "goal":"Check", "kind":"analysis",
             "change_kind":"none", "acceptance_criteria":[{"id":"C1","text":"Check the behavior"}]});
         let add = |summary: &str| {
-            let plan = core
-                .store
-                .add_plan(&conversation, std::slice::from_ref(&spec))
-                .unwrap()
-                .remove(0)
-                .plan_id;
+            let plan = core.store.test_task(&conversation, &spec).plan_id;
             let scope = core.store.create_scope(&conversation, summary).unwrap();
             core.store
                 .bind_plan_scope(&conversation, &plan, &scope.id)

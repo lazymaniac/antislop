@@ -371,8 +371,7 @@ fn parked_recovery_lifecycle_gates_every_orchestration_wake() {
     harness
         .core
         .store
-        .add_message(&harness.conversation, "user", "another request")
-        .unwrap();
+        .test_user_message(&harness.conversation, "another request");
     let cut_off = harness.running(&parked(COMMENT_ORCHESTRATOR), None);
     harness.queue_mail(ORCHESTRATOR);
     harness.reopen(Startup::Resume);
@@ -758,8 +757,7 @@ fn parked_recovery_lifecycle_delivers_orchestrator_reply_and_retained_result() {
         let seq = harness
             .core
             .store
-            .add_message(&harness.conversation, "user", "please answer me")
-            .unwrap()
+            .test_user_message(&harness.conversation, "please answer me")
             .seq;
         let record = Parked {
             upto_message: seq,
@@ -818,8 +816,7 @@ fn parked_recovery_cancel_starts_no_turn_for_queued_message() {
     harness
         .core
         .store
-        .add_message(&harness.conversation, "user", "queued while parked")
-        .unwrap();
+        .test_user_message(&harness.conversation, "queued while parked");
     harness.reopen(Startup::Resume);
     harness.core.cancel(&harness.conversation);
     assert_eq!(harness.settled(&turn), store::TurnStatus::Cancelled);
@@ -904,11 +901,7 @@ fn reuses_recovered_task_reviewer_verdict(receipt: bool) {
             params![&worker_turn, &completed],
         )
         .unwrap();
-    harness
-        .core
-        .store
-        .finish_turn(&worker_turn, store::TurnStatus::Done, None)
-        .unwrap();
+    harness.core.store.test_turn_done(&worker_turn);
     task.status = "reviewing".into();
     task.round = 1;
     task.report = Some("worker report".into());
@@ -1027,20 +1020,17 @@ impl Harness {
     /// The only task of an accepted plan in execution.
     pub(super) fn accepted_task(&self) -> store::Task {
         let store = &self.core.store;
-        let task = store
-            .add_plan(
-                &self.conversation,
-                &[json!({
-                    "id": "only",
-                    "title": "Only",
-                    "acceptance_criteria": [{"id": "C1", "text": "Done"}],
-                    "goal": "List inputs",
-                    "change_kind": "none",
-                    "kind": "analysis"
-                })],
-            )
-            .unwrap()
-            .remove(0);
+        let task = store.test_task(
+            &self.conversation,
+            &json!({
+                "id": "only",
+                "title": "Only",
+                "acceptance_criteria": [{"id": "C1", "text": "Done"}],
+                "goal": "List inputs",
+                "change_kind": "none",
+                "kind": "analysis"
+            }),
+        );
         self.accept(&task.plan_id);
         task
     }
@@ -1101,8 +1091,7 @@ impl Harness {
     fn asked(&self, text: &str) -> u64 {
         self.core
             .store
-            .add_message(&self.conversation, "user", text)
-            .unwrap()
+            .test_user_message(&self.conversation, text)
             .seq
     }
 

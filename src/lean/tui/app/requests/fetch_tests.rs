@@ -1,8 +1,10 @@
 use super::*;
-use crate::config::ProviderKind;
+use crate::config::{ProviderKind, discovery_script};
 use crate::lean::daemon::socket;
 use crate::lean::tui::UpdateReceiver;
-use crate::lean::tui::config::DiscoveryTarget;
+use crate::lean::tui::config::{
+    ConfigEditor, DiscoveryTarget, field_index, log_count, logging_wrapper, model_index,
+};
 use crate::lean::tui::tests::{key_ctrl, key_press};
 use crate::transport::{read, write};
 use crossterm::event::KeyEvent;
@@ -536,54 +538,19 @@ fn round_shortcuts_fetch_each_selected_snapshot_and_scrolling_does_not_refetch_i
 
 #[test]
 fn apply_model_candidates_drops_stale_generation() {
-    use crate::lean::tui::config::ConfigEditor;
     let dir = tempdir().unwrap();
     let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
-    app.config_editor =
-        Some(ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap());
-    let model = app
-        .config_editor
-        .as_ref()
-        .unwrap()
-        .fields
-        .iter()
-        .position(|field| {
-            field.path
-                == [
-                    "profiles".to_owned(),
-                    "agent".to_owned(),
-                    "model".to_owned(),
-                ]
-        })
-        .unwrap();
-    {
-        let editor = app.config_editor.as_mut().unwrap();
-        editor.selected = model;
-        editor.key(key_ctrl('o'));
-    }
-    // Opening the picker established the current discovery generation.
-    let generation = app
-        .config_editor
-        .as_ref()
-        .unwrap()
-        .discovery
-        .as_ref()
-        .unwrap()
-        .generation;
-    let profile_path = vec!["profiles".to_owned(), "agent".to_owned()];
-    let reply =
-        |generation: u64, provider: ProviderKind, models: Vec<&str>| Update::ModelCandidates {
-            project: dir.path().to_string_lossy().into_owned(),
-            editor_path: "antislop.toml".into(),
-            profile_path: profile_path.clone(),
-            target: agy_target(provider, vec![]),
+    let (editor, model, generation) = open_model_picker();
+    app.config_editor = Some(editor);
+    let reply = |generation, provider, models| {
+        model_candidates(
+            dir.path().to_string_lossy().into_owned(),
             generation,
-            result: crate::config::ModelListing {
-                models: models.into_iter().map(str::to_owned).collect(),
-                source: crate::config::ListingSource::Live,
-                failure: None,
-            },
-        };
+            provider,
+            vec![],
+            models,
+        )
+    };
     // An out-of-order reply from an older or later generation changes nothing.
     app.apply_update(reply(generation + 1, ProviderKind::Agy, vec!["stale"]));
     let editor = app.config_editor.as_ref().unwrap();
@@ -607,55 +574,60 @@ fn apply_model_candidates_drops_stale_generation() {
     );
 }
 
-fn agy_target(provider: ProviderKind, args: Vec<String>) -> DiscoveryTarget {
-    DiscoveryTarget {
-        provider,
-        binary: PathBuf::from("agy"),
-        args,
-        workspace: PathBuf::new(),
-    }
+fn open_model_picker() -> (ConfigEditor, usize, u64) {
+    let mut editor = config_editor_for_test();
+    let model = model_index(&editor);
+    editor.selected = model;
+    editor.key(key_ctrl('o'));
+    let generation = editor.discovery.as_ref().unwrap().generation;
+    (editor, model, generation)
 }
 
-#[test]
-fn apply_model_candidates_routes_to_background_project_draft() {
-    use crate::lean::tui::config::ConfigEditor;
-    let dir = tempfile::tempdir().unwrap();
-    let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
-    // The editor that started the fetch was for a project since switched
-    // away from; it now lives in `config_drafts` under its project key.
-    let mut background =
-        ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap();
-    let model = background
-        .fields
-        .iter()
-        .position(|field| {
-            field.path
-                == [
-                    "profiles".to_owned(),
-                    "agent".to_owned(),
-                    "model".to_owned(),
-                ]
-        })
-        .unwrap();
-    background.selected = model;
-    background.key(key_ctrl('o'));
-    let generation = background.discovery.as_ref().unwrap().generation;
-    let background_key = "background-project".to_owned();
-    app.config_drafts.insert(background_key.clone(), background);
-    // A different editor is active for the current project.
-    app.config_editor =
-        Some(ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap());
-    let reply = |generation: u64, args: Vec<String>, models: Vec<&str>| Update::ModelCandidates {
-        project: background_key.clone(),
+fn model_candidates(
+    project: String,
+    generation: u64,
+    provider: ProviderKind,
+    args: Vec<String>,
+    models: Vec<&str>,
+) -> Update {
+    Update::ModelCandidates {
+        project,
         editor_path: "antislop.toml".into(),
         profile_path: vec!["profiles".to_owned(), "agent".to_owned()],
-        target: agy_target(ProviderKind::Agy, args),
+        target: DiscoveryTarget {
+            provider,
+            binary: PathBuf::from("agy"),
+            args,
+            workspace: PathBuf::new(),
+        },
         generation,
         result: crate::config::ModelListing {
             models: models.into_iter().map(str::to_owned).collect(),
             source: crate::config::ListingSource::Live,
             failure: None,
         },
+    }
+}
+
+#[test]
+fn apply_model_candidates_routes_to_background_project_draft() {
+    let dir = tempdir().unwrap();
+    let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
+    // The editor that started the fetch was for a project since switched
+    // away from; it now lives in `config_drafts` under its project key.
+    let (background, model, generation) = open_model_picker();
+    let background_key = "background-project".to_owned();
+    app.config_drafts.insert(background_key.clone(), background);
+    // A different editor is active for the current project.
+    app.config_editor = Some(config_editor_for_test());
+    let reply = |generation, args, models| {
+        model_candidates(
+            background_key.clone(),
+            generation,
+            ProviderKind::Agy,
+            args,
+            models,
+        )
     };
     // Args drift: the reply belongs to a different command and is dropped.
     app.apply_update(reply(generation, vec!["--other".into()], vec!["stale"]));
@@ -684,21 +656,16 @@ fn apply_model_candidates_routes_to_background_project_draft() {
     assert!(app.config_editor.as_ref().unwrap().discovery.is_none());
 }
 
-fn config_editor_for_test() -> crate::lean::tui::config::ConfigEditor {
-    crate::lean::tui::config::ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into())
-        .unwrap()
+fn config_editor_for_test() -> ConfigEditor {
+    ConfigEditor::new(crate::config::EXAMPLE_TOML, "antislop.toml".into()).unwrap()
 }
 
 #[test]
 fn inactive_config_failures_stay_on_the_owning_draft() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir().unwrap();
     let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
     let mut background = config_editor_for_test();
-    let index = background
-        .fields
-        .iter()
-        .position(|field| field.path == ["policy", "local_commits"])
-        .unwrap();
+    let index = field_index(&background, ["policy", "local_commits"]);
     background.fields[index].input = InputBuffer::with_text("false");
     let background_inputs = background.inputs();
     let background_key = "background-project".to_owned();
@@ -747,7 +714,7 @@ fn inactive_config_failures_stay_on_the_owning_draft() {
 
 #[test]
 fn inactive_config_failure_without_a_draft_is_labelled_with_its_owner() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir().unwrap();
     let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
     app.config_editor = Some(config_editor_for_test());
     app.apply_update(Update::Config {
@@ -762,52 +729,35 @@ fn inactive_config_failure_without_a_draft_is_labelled_with_its_owner() {
     assert_eq!(app.config_editor.as_ref().unwrap().status, "");
 }
 
-fn discovery_editor_for_test(source: &str, path: &str) -> crate::lean::tui::config::ConfigEditor {
-    let mut editor = crate::lean::tui::config::ConfigEditor::new(source, path.into()).unwrap();
-    let model = editor
-        .fields
-        .iter()
-        .position(|field| {
-            field.path
-                == [
-                    "profiles".to_owned(),
-                    "agent".to_owned(),
-                    "model".to_owned(),
-                ]
-        })
-        .unwrap();
-    editor.fields[model].input = crate::lean::tui::InputBuffer::with_text("typed-model");
+fn wrapper_config() -> String {
+    crate::config::EXAMPLE_TOML.replace("binary = \"agy\"", "binary = \"./wrapper\"")
+}
+
+fn discovery_editor_for_test(source: &str) -> ConfigEditor {
+    let mut editor = ConfigEditor::new(source, "/global/antislop.toml".into()).unwrap();
+    let model = model_index(&editor);
+    editor.fields[model].input = InputBuffer::with_text("typed-model");
     editor.selected = model;
     editor
 }
 
-fn write_relative_wrapper(project: &Path, model: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    let wrapper = project.join("wrapper");
-    fs::write(&wrapper, format!("#!/bin/sh\nprintf '{model}\\n'")).unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 #[test]
 fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
-    let project_a = tempfile::tempdir().unwrap();
-    let project_b = tempfile::tempdir().unwrap();
-    let state_a = tempfile::tempdir().unwrap();
-    let state_b = tempfile::tempdir().unwrap();
-    write_relative_wrapper(project_a.path(), "a-model");
-    write_relative_wrapper(project_b.path(), "b-model");
+    let project_a = tempdir().unwrap();
+    let project_b = tempdir().unwrap();
+    let state_a = tempdir().unwrap();
+    let state_b = tempdir().unwrap();
+    discovery_script(project_a.path(), "wrapper", "printf 'a-model\\n'");
+    discovery_script(project_b.path(), "wrapper", "printf 'b-model\\n'");
     let a = project_a.path().canonicalize().unwrap();
     let b = project_b.path().canonicalize().unwrap();
     // One shared global config for both projects: its directory must not
     // decide where the relative `wrapper` runs.
-    let source = crate::config::EXAMPLE_TOML.replace("binary = \"agy\"", "binary = \"./wrapper\"");
-    let (mut app, receiver) = App::test_app_with_client(Client::at(state_a.path()));
-    app.projects = vec![
-        workspace::ProjectConn::new(a.clone(), Client::at(state_a.path())),
-        workspace::ProjectConn::new(b.clone(), Client::at(state_b.path())),
-    ];
-    app.active_project = 0;
-    app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
+    let (mut app, receiver) = discovery_app_for(project_a.path(), state_a.path());
+    app.projects.push(workspace::ProjectConn::new(
+        project_b.path().canonicalize().unwrap(),
+        Client::at(state_b.path()),
+    ));
     // Frontend launched in A: Ctrl+O spawns in A.
     app.config_key(key_ctrl('o'));
     let update_a = recv_candidates(&receiver);
@@ -824,7 +774,7 @@ fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
     let state_b_key = state_b.path().to_string_lossy().into_owned();
     app.config_drafts.insert(
         state_b_key.clone(),
-        discovery_editor_for_test(&source, "/global/antislop.toml"),
+        discovery_editor_for_test(&wrapper_config()),
     );
     app.switch_project(1, Some("b-conv".into()));
     assert_eq!(app.active_project, 1);
@@ -848,16 +798,7 @@ fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
         ["b-model"],
         "project B must return B wrapper's model"
     );
-    assert_eq!(
-        editor
-            .fields
-            .iter()
-            .find(|field| field.path.last().map(String::as_str) == Some("model"))
-            .unwrap()
-            .input
-            .text,
-        "typed-model"
-    );
+    assert_typed_model(editor);
     // The in-flight A reply reaches only A's background draft.
     let state_a_key = state_a.path().to_string_lossy().into_owned();
     app.apply_update(update_a);
@@ -880,45 +821,26 @@ fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
         ["b-model"],
         "A's reply must not overwrite B"
     );
-    assert_eq!(
-        app.config_drafts[&state_a_key]
-            .fields
-            .iter()
-            .find(|field| field.path.last().map(String::as_str) == Some("model"))
-            .unwrap()
-            .input
-            .text,
-        "typed-model"
-    );
+    assert_typed_model(&app.config_drafts[&state_a_key]);
 }
 
 #[test]
 fn discovery_shutdown_retires_slow_child_and_descendant_before_timeout() {
-    let project = tempfile::tempdir().unwrap();
-    let state = tempfile::tempdir().unwrap();
+    let project = tempdir().unwrap();
+    let state = tempdir().unwrap();
     let pid_file = project.path().join("child.pid");
     let desc_file = project.path().join("desc.pid");
     const SLEEP: &str = "30.123";
-    let wrapper = project.path().join("wrapper");
-    fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\necho \"$$\" > {}\nsleep {SLEEP} &\necho \"$!\" > {}\nsleep {SLEEP}\n",
+    discovery_script(
+        project.path(),
+        "wrapper",
+        &format!(
+            "echo \"$$\" > {}\nsleep {SLEEP} &\necho \"$!\" > {}\nsleep {SLEEP}\n",
             pid_file.display(),
             desc_file.display()
         ),
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
-    let source = crate::config::EXAMPLE_TOML.replace("binary = \"agy\"", "binary = \"./wrapper\"");
-    let (mut app, _receiver) = App::test_app_with_client(Client::at(state.path()));
-    app.projects = vec![workspace::ProjectConn::new(
-        project.path().canonicalize().unwrap(),
-        Client::at(state.path()),
-    )];
-    app.active_project = 0;
-    app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
+    );
+    let (mut app, _receiver) = discovery_app_for(project.path(), state.path());
     app.config_key(key_ctrl('o'));
     assert_eq!(app.discovery_runs.len(), 1, "fetch must be frontend-owned");
     let child_pid = wait_for_pid_file(&pid_file, "child");
@@ -947,46 +869,28 @@ fn discovery_shutdown_retires_slow_child_and_descendant_before_timeout() {
     )));
 }
 
-fn write_release_gated_wrapper(project: &Path, model: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    let counter = project.join("counter.log");
-    let child = project.join("child.pid");
-    let desc = project.join("desc.pid");
-    let release = project.join("release");
-    let wrapper = project.join("wrapper");
-    fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\nprintf 'invoked\\n' >> {}\necho \"$$\" > {}\nsleep 30.777 &\necho \"$!\" > {}\nwhile [ ! -f {} ]; do sleep 0.05; done\nprintf '{model}\\n'\n",
-            counter.display(),
-            child.display(),
-            desc.display(),
-            release.display(),
+fn write_gated_wrapper(project: &Path, reply: &str) {
+    discovery_script(
+        project,
+        "wrapper",
+        &format!(
+            r#"printf 'invoked\n' >> {}
+echo "$$" > {}
+sleep 30.777 &
+echo "$!" > {}
+while [ ! -f {} ]; do sleep 0.05; done
+{reply}
+"#,
+            project.join("counter.log").display(),
+            project.join("child.pid").display(),
+            project.join("desc.pid").display(),
+            project.join("release").display(),
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    );
 }
 
-fn write_args_gated_wrapper(project: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let counter = project.join("counter.log");
-    let child = project.join("child.pid");
-    let desc = project.join("desc.pid");
-    let release = project.join("release");
-    let wrapper = project.join("wrapper");
-    fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\nprintf 'invoked\\n' >> {}\necho \"$$\" > {}\nsleep 30.777 &\necho \"$!\" > {}\nwhile [ ! -f {} ]; do sleep 0.05; done\nif [ \"$1\" = \"--changed\" ]; then printf 'changed-model\\n'; else printf 'original-model\\n'; fi\n",
-            counter.display(),
-            child.display(),
-            desc.display(),
-            release.display(),
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+fn write_release_gated_wrapper(project: &Path, model: &str) {
+    write_gated_wrapper(project, &format!("printf '{model}\\n'"));
 }
 
 fn recv_candidates(receiver: &UpdateReceiver) -> Update {
@@ -1026,9 +930,7 @@ fn wait_until_dead(pid: i32, label: &str) {
 }
 
 fn counter_count(project: &Path) -> usize {
-    fs::read_to_string(project.join("counter.log"))
-        .map(|text| text.lines().count())
-        .unwrap_or(0)
+    log_count(&project.join("counter.log"))
 }
 
 fn wait_for_counter(project: &Path, expected: usize) {
@@ -1044,35 +946,18 @@ fn wait_for_counter(project: &Path, expected: usize) {
 
 fn set_args_via_app(app: &mut App, text: &str) {
     let editor = app.config_editor.as_mut().unwrap();
-    let index = editor
-        .fields
-        .iter()
-        .position(|field| {
-            field.path == ["profiles".to_owned(), "agent".to_owned(), "args".to_owned()]
-        })
-        .unwrap();
+    let index = field_index(editor, ["profiles", "agent", "args"]);
     editor.fields[index].input = InputBuffer::with_text(text);
     editor.selected = index;
 }
 
 fn select_model_via_app(app: &mut App) {
     let editor = app.config_editor.as_mut().unwrap();
-    editor.selected = editor
-        .fields
-        .iter()
-        .position(|field| {
-            field.path
-                == [
-                    "profiles".to_owned(),
-                    "agent".to_owned(),
-                    "model".to_owned(),
-                ]
-        })
-        .unwrap();
+    editor.selected = model_index(editor);
 }
 
-fn assert_typed_model(app: &App) {
-    let editor = app.config_editor.as_ref().unwrap();
+#[track_caller]
+fn assert_typed_model(editor: &ConfigEditor) {
     let model = editor
         .fields
         .iter()
@@ -1082,21 +967,28 @@ fn assert_typed_model(app: &App) {
 }
 
 fn discovery_app_for(project: &Path, state: &Path) -> (App, UpdateReceiver) {
-    let source = crate::config::EXAMPLE_TOML.replace("binary = \"agy\"", "binary = \"./wrapper\"");
+    discovery_app_with_editor(project, state, discovery_editor_for_test(&wrapper_config()))
+}
+
+fn discovery_app_with_editor(
+    project: &Path,
+    state: &Path,
+    editor: ConfigEditor,
+) -> (App, UpdateReceiver) {
     let (mut app, receiver) = App::test_app_with_client(Client::at(state));
     app.projects = vec![workspace::ProjectConn::new(
         project.canonicalize().unwrap(),
         Client::at(state),
     )];
     app.active_project = 0;
-    app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
+    app.config_editor = Some(editor);
     (app, receiver)
 }
 
 #[test]
 fn discovery_repeated_open_coalesces_one_slow_launch() {
-    let project = tempfile::tempdir().unwrap();
-    let state = tempfile::tempdir().unwrap();
+    let project = tempdir().unwrap();
+    let state = tempdir().unwrap();
     write_release_gated_wrapper(project.path(), "slow-model");
     let (mut app, receiver) = discovery_app_for(project.path(), state.path());
     app.config_key(key_ctrl('o'));
@@ -1147,16 +1039,7 @@ fn discovery_repeated_open_coalesces_one_slow_launch() {
         editor.discovery.as_ref().unwrap().candidates,
         ["slow-model"]
     );
-    assert_eq!(
-        editor
-            .fields
-            .iter()
-            .find(|f| f.path.last().map(String::as_str) == Some("model"))
-            .unwrap()
-            .input
-            .text,
-        "typed-model"
-    );
+    assert_typed_model(editor);
     app.shutdown_discovery();
     wait_until_dead(child, "child");
     wait_until_dead(desc, "descendant");
@@ -1164,9 +1047,12 @@ fn discovery_repeated_open_coalesces_one_slow_launch() {
 
 #[test]
 fn discovery_args_drift_retires_without_navigation_launch_and_ctrl_o_replaces() {
-    let project = tempfile::tempdir().unwrap();
-    let state = tempfile::tempdir().unwrap();
-    write_args_gated_wrapper(project.path());
+    let project = tempdir().unwrap();
+    let state = tempdir().unwrap();
+    write_gated_wrapper(
+        project.path(),
+        r#"if [ "$1" = "--changed" ]; then printf 'changed-model\n'; else printf 'original-model\n'; fi"#,
+    );
     let (mut app, receiver) = discovery_app_for(project.path(), state.path());
     app.config_key(key_ctrl('o'));
     let first_child = wait_for_pid_file(&project.path().join("child.pid"), "first child");
@@ -1215,24 +1101,15 @@ fn discovery_args_drift_retires_without_navigation_launch_and_ctrl_o_replaces() 
         editor.discovery.as_ref().unwrap().candidates,
         ["changed-model"]
     );
-    assert_eq!(
-        editor
-            .fields
-            .iter()
-            .find(|f| f.path.last().map(String::as_str) == Some("model"))
-            .unwrap()
-            .input
-            .text,
-        "typed-model"
-    );
+    assert_typed_model(editor);
     app.shutdown_discovery();
     wait_until_dead(second_child, "replacement child");
 }
 
 #[test]
 fn discovery_invalid_edit_retires_slow_run_and_valid_return_refetches() {
-    let project = tempfile::tempdir().unwrap();
-    let state = tempfile::tempdir().unwrap();
+    let project = tempdir().unwrap();
+    let state = tempdir().unwrap();
     write_release_gated_wrapper(project.path(), "slow-model");
     let (mut app, receiver) = discovery_app_for(project.path(), state.path());
     app.config_key(key_ctrl('o'));
@@ -1272,39 +1149,28 @@ fn discovery_invalid_edit_retires_slow_run_and_valid_return_refetches() {
             .candidates,
         ["slow-model"]
     );
-    assert_typed_model(&app);
+    assert_typed_model(app.config_editor.as_ref().unwrap());
     app.shutdown_discovery();
 }
 
 #[test]
 fn discovery_project_switch_preserves_slow_run_for_other_owner() {
-    let project_a = tempfile::tempdir().unwrap();
-    let project_b = tempfile::tempdir().unwrap();
-    let state_a = tempfile::tempdir().unwrap();
-    let state_b = tempfile::tempdir().unwrap();
+    let project_a = tempdir().unwrap();
+    let project_b = tempdir().unwrap();
+    let state_a = tempdir().unwrap();
+    let state_b = tempdir().unwrap();
     write_release_gated_wrapper(project_a.path(), "a-model");
     write_release_gated_wrapper(project_b.path(), "b-model");
-    let source = crate::config::EXAMPLE_TOML.replace("binary = \"agy\"", "binary = \"./wrapper\"");
-    let (mut app, receiver) = App::test_app_with_client(Client::at(state_a.path()));
-    app.projects = vec![
-        workspace::ProjectConn::new(
-            project_a.path().canonicalize().unwrap(),
-            Client::at(state_a.path()),
-        ),
-        workspace::ProjectConn::new(
-            project_b.path().canonicalize().unwrap(),
-            Client::at(state_b.path()),
-        ),
-    ];
-    app.active_project = 0;
-    app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
+    let (mut app, receiver) = discovery_app_for(project_a.path(), state_a.path());
+    app.projects.push(workspace::ProjectConn::new(
+        project_b.path().canonicalize().unwrap(),
+        Client::at(state_b.path()),
+    ));
     app.config_key(key_ctrl('o'));
     let a_child = wait_for_pid_file(&project_a.path().join("child.pid"), "A child");
     let state_b_key = state_b.path().to_string_lossy().into_owned();
-    app.config_drafts.insert(
-        state_b_key,
-        discovery_editor_for_test(&source, "/global/antislop.toml"),
-    );
+    app.config_drafts
+        .insert(state_b_key, discovery_editor_for_test(&wrapper_config()));
     app.switch_project(1, Some("b-conv".into()));
     assert_eq!(app.active_project, 1);
     assert_eq!(
@@ -1351,20 +1217,14 @@ fn discovery_project_switch_preserves_slow_run_for_other_owner() {
 
 #[test]
 fn discovery_cache_hit_does_not_relaunch_at_app_level() {
-    use std::os::unix::fs::PermissionsExt;
-    let project = tempfile::tempdir().unwrap();
-    let state = tempfile::tempdir().unwrap();
-    let counter = project.path().join("counter.log");
-    let wrapper = project.path().join("wrapper");
-    fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\nprintf 'invoked\\n' >> {}\nprintf 'fast-model\\n'\n",
-            counter.display()
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let project = tempdir().unwrap();
+    let state = tempdir().unwrap();
+    logging_wrapper(
+        project.path(),
+        "wrapper",
+        &project.path().join("counter.log"),
+        "fast-model",
+    );
     let (mut app, receiver) = discovery_app_for(project.path(), state.path());
     app.config_key(key_ctrl('o'));
     let update = recv_candidates(&receiver);
@@ -1409,42 +1269,26 @@ fn discovery_cache_hit_does_not_relaunch_at_app_level() {
 
 #[test]
 fn discovery_binary_drift_retires_slow_child_at_app_level() {
-    use std::os::unix::fs::PermissionsExt;
-    let project = tempfile::tempdir().unwrap();
-    let state = tempfile::tempdir().unwrap();
+    let project = tempdir().unwrap();
+    let state = tempdir().unwrap();
     write_release_gated_wrapper(project.path(), "a-model");
-    let fast = project.path().join("fast-wrapper");
-    fs::write(&fast, "#!/bin/sh\nprintf 'b-model\\n'\n").unwrap();
-    fs::set_permissions(&fast, fs::Permissions::from_mode(0o755)).unwrap();
+    let fast = discovery_script(project.path(), "fast-wrapper", "printf 'b-model\\n'\n");
     let source = crate::config::EXAMPLE_TOML.replace(
         "binary = \"agy\"",
         &format!("binary = \"{}\"", project.path().join("wrapper").display()),
     );
-    let (mut app, receiver) = App::test_app_with_client(Client::at(state.path()));
-    app.projects = vec![workspace::ProjectConn::new(
-        project.path().canonicalize().unwrap(),
-        Client::at(state.path()),
-    )];
-    app.active_project = 0;
-    app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
+    let (mut app, receiver) = discovery_app_with_editor(
+        project.path(),
+        state.path(),
+        discovery_editor_for_test(&source),
+    );
     app.config_key(key_ctrl('o'));
     let first_child = wait_for_pid_file(&project.path().join("child.pid"), "first child");
     let first_desc = wait_for_pid_file(&project.path().join("desc.pid"), "first descendant");
     app.config_key(key_press(KeyCode::Esc));
     {
         let editor = app.config_editor.as_mut().unwrap();
-        let index = editor
-            .fields
-            .iter()
-            .position(|field| {
-                field.path
-                    == [
-                        "profiles".to_owned(),
-                        "agent".to_owned(),
-                        "binary".to_owned(),
-                    ]
-            })
-            .unwrap();
+        let index = field_index(editor, ["profiles", "agent", "binary"]);
         editor.fields[index].input = InputBuffer::with_text(fast.display().to_string());
         editor.selected = index;
     }
@@ -1470,40 +1314,19 @@ fn discovery_binary_drift_retires_slow_child_at_app_level() {
             .candidates,
         ["b-model"]
     );
-    assert_typed_model(&app);
+    assert_typed_model(app.config_editor.as_ref().unwrap());
     app.shutdown_discovery();
 }
 
 #[test]
 fn discovery_reload_retires_slow_run_and_clears_cache() {
-    use serde_json::json;
-    let project = tempfile::tempdir().unwrap();
-    let state = tempfile::tempdir().unwrap();
+    let project = tempdir().unwrap();
+    let state = tempdir().unwrap();
     write_release_gated_wrapper(project.path(), "slow-model");
-    let source = crate::config::EXAMPLE_TOML.replace("binary = \"agy\"", "binary = \"./wrapper\"");
-    let (mut app, _receiver) = App::test_app_with_client(Client::at(state.path()));
-    app.projects = vec![workspace::ProjectConn::new(
-        project.path().canonicalize().unwrap(),
-        Client::at(state.path()),
-    )];
-    app.active_project = 0;
-    let mut editor =
-        crate::lean::tui::config::ConfigEditor::new(&source, "/global/antislop.toml".into())
-            .unwrap();
-    let model = editor
-        .fields
-        .iter()
-        .position(|field| {
-            field.path
-                == [
-                    "profiles".to_owned(),
-                    "agent".to_owned(),
-                    "model".to_owned(),
-                ]
-        })
-        .unwrap();
-    editor.selected = model;
-    app.config_editor = Some(editor);
+    let source = wrapper_config();
+    let mut editor = ConfigEditor::new(&source, "/global/antislop.toml".into()).unwrap();
+    editor.selected = model_index(&editor);
+    let (mut app, _receiver) = discovery_app_with_editor(project.path(), state.path(), editor);
     app.config_key(key_ctrl('o'));
     let child = wait_for_pid_file(&project.path().join("child.pid"), "child");
     let desc = wait_for_pid_file(&project.path().join("desc.pid"), "descendant");

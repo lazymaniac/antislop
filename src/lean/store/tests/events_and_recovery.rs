@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::plan_tests::analysis_spec;
 use crate::lean::turn_result::TurnResult;
 use serde_json::json;
 
@@ -30,19 +31,11 @@ fn deleting_a_session_removes_history_and_its_external_content() {
         store.conversation_goal(&conversation.id).unwrap(),
         "Remove this recorded goal"
     );
-    let task = store
-        .add_plan(
-            &conversation.id,
-            &[json!({"id":"remove-me","title":"Purge","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Remove the stored plan","change_kind":"none","kind":"analysis","reviewer":{"summary":"Check purge"}})],
-        )
-        .unwrap()
-        .remove(0);
+    let task = store.test_task(&conversation.id, &json!({"id":"remove-me","title":"Purge","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Remove the stored plan","change_kind":"none","kind":"analysis","reviewer":{"summary":"Check purge"}}));
     store
         .bind_plan_scope(&conversation.id, &task.plan_id, &run.id)
         .unwrap();
-    store
-        .add_message(&conversation.id, "user", &"history ".repeat(20_000))
-        .unwrap();
+    store.test_user_message(&conversation.id, &"history ".repeat(20_000));
     let content_dir = dir.path().join("session-content");
     assert_eq!(std::fs::read_dir(&content_dir).unwrap().count(), 1);
     store.delete_session(&conversation.id).unwrap();
@@ -129,15 +122,11 @@ fn large_agent_text_is_kept_out_of_the_sqlite_event_row() {
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/p").unwrap();
     let text = "x".repeat(200_000);
-    let seq = store
-        .append_event(
-            &conversation.id,
-            None,
-            None,
-            "agent",
-            &json!({"type": "text", "text": text}),
-        )
-        .unwrap();
+    let seq = store.test_session_event(
+        &conversation.id,
+        "agent",
+        &json!({"type": "text", "text": text}),
+    );
     let stored: String = store
         .db()
         .query_value("SELECT payload FROM events WHERE seq=?1", [seq as i64])
@@ -213,24 +202,12 @@ fn history_budget_keeps_oversized_first_event_and_continues_from_its_sequence() 
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/p").unwrap();
     let after_setup = store.latest_event_seq(&conversation.id).unwrap();
-    let first = store
-        .append_event(
-            &conversation.id,
-            None,
-            None,
-            "message",
-            &json!({"text": "é".repeat(80)}),
-        )
-        .unwrap();
-    let second = store
-        .append_event(
-            &conversation.id,
-            None,
-            None,
-            "message",
-            &json!({"text": "next"}),
-        )
-        .unwrap();
+    let first = store.test_session_event(
+        &conversation.id,
+        "message",
+        &json!({"text": "é".repeat(80)}),
+    );
+    let second = store.test_session_event(&conversation.id, "message", &json!({"text": "next"}));
 
     let page = store
         .events_since_budget(&conversation.id, after_setup, 10, 8)
@@ -255,12 +232,8 @@ fn repeated_events_keep_distinct_sequences_and_exclusive_cursor_order() {
     let cursor = store.latest_event_seq(&conversation.id).unwrap();
     let payload = json!({"type": "agent_status", "status": "working"});
 
-    let first = store
-        .append_event(&conversation.id, None, None, "agent", &payload)
-        .unwrap();
-    let second = store
-        .append_event(&conversation.id, None, None, "agent", &payload)
-        .unwrap();
+    let first = store.test_session_event(&conversation.id, "agent", &payload);
+    let second = store.test_session_event(&conversation.id, "agent", &payload);
 
     assert!(second > first, "repeated events remain append-only");
     let events = store.events_since(&conversation.id, cursor, 10).unwrap();
@@ -319,13 +292,18 @@ fn restarting_queued_tasks_does_not_invent_reports_or_accumulate_notices() {
     let dir = test_tempdir();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/p").unwrap();
-    let mut tasks = store.add_plan(&conversation.id, &[
-        json!({"id":"fresh","title":"Fresh","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run","change_kind": "none", "kind":"analysis"}),
-        json!({"id":"legacy","title":"Legacy","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run","change_kind": "none", "kind":"analysis"}),
-        json!({"id":"checkpoint","title":"Checkpoint","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Continue","change_kind": "none", "kind":"analysis"}),
-        json!({"id":"working","title":"Working","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Continue","change_kind": "none", "kind":"analysis"}),
-        json!({"id":"reviewing","title":"Reviewing","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Continue","change_kind": "none", "kind":"analysis"})
-    ]).unwrap();
+    let mut tasks = store
+        .add_plan(
+            &conversation.id,
+            &[
+                analysis_spec("fresh", "Fresh", "Run"),
+                analysis_spec("legacy", "Legacy", "Run"),
+                analysis_spec("checkpoint", "Checkpoint", "Continue"),
+                analysis_spec("working", "Working", "Continue"),
+                analysis_spec("reviewing", "Reviewing", "Continue"),
+            ],
+        )
+        .unwrap();
     for task in &mut tasks {
         task.status = "queued".into();
         store.update_task(task).unwrap();
@@ -389,9 +367,7 @@ fn interruption_claim_survives_late_finish() {
     let dir = test_tempdir();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/p").unwrap();
-    let turn = store
-        .start_turn(&conversation.id, "orchestrator", "fixture", 3, None)
-        .unwrap();
+    let turn = store.test_turn(&conversation.id, "orchestrator", 3, None);
     store.interrupt_running_turns().unwrap();
     let claim = store
         .interruption_claim_for_turn(&turn.id)
@@ -400,7 +376,7 @@ fn interruption_claim_survives_late_finish() {
     assert_eq!(claim.disposition, "pending");
     assert_eq!(claim.role.as_deref(), Some("orchestrator"));
     assert_eq!(claim.upto_message, Some(3));
-    store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+    store.test_turn_done(&turn.id);
     store
         .finish_turn(&turn.id, TurnStatus::Failed, Some("late"))
         .unwrap();
@@ -447,9 +423,7 @@ fn committed_turn_result_is_reconciled_without_replay() {
     let dir = test_tempdir();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/p").unwrap();
-    let turn = store
-        .start_turn(&conversation.id, "worker:task", "fixture", 4, None)
-        .unwrap();
+    let turn = store.test_turn(&conversation.id, "worker:task", 4, None);
     let result = TurnResult::Completed {
         summary: "done".into(),
         report: "committed report".into(),
@@ -499,9 +473,7 @@ fn only_completed_turns_prove_delivered_prompt_sections() {
         ("done", TurnStatus::Done),
         ("interrupted", TurnStatus::Interrupted),
     ] {
-        let turn = store
-            .start_turn(&conversation.id, "orchestrator", "fixture", 0, None)
-            .unwrap();
+        let turn = store.test_turn(&conversation.id, "orchestrator", 0, None);
         store.set_session(&turn.id, "S1").unwrap();
         store
             .append_event(
@@ -526,9 +498,7 @@ fn explicit_cancellation_is_not_forced_interruption() {
     let dir = test_tempdir();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/p").unwrap();
-    let turn = store
-        .start_turn(&conversation.id, "orchestrator", "fixture", 0, None)
-        .unwrap();
+    let turn = store.test_turn(&conversation.id, "orchestrator", 0, None);
     store
         .record_explicit_cancellation(&conversation.id)
         .unwrap();
@@ -547,7 +517,7 @@ fn explicit_cancellation_is_not_forced_interruption() {
             .unwrap()
             .is_none()
     );
-    store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+    store.test_turn_done(&turn.id);
     assert_eq!(
         store
             .last_turn(&conversation.id, "orchestrator")
@@ -563,9 +533,7 @@ fn recovery_successor_persists_its_origin_once() {
     let dir = test_tempdir();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/p").unwrap();
-    let origin = store
-        .start_turn(&conversation.id, "orchestrator", "fixture", 2, None)
-        .unwrap();
+    let origin = store.test_turn(&conversation.id, "orchestrator", 2, None);
     store.interrupt_running_turns().unwrap();
     let successor = start_successor(&store, &conversation.id, 2, &origin.id).unwrap();
     assert_eq!(
@@ -589,9 +557,7 @@ fn interrupted_steering_and_successors_stay_recoverable_once() {
     let dir = test_tempdir();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/p").unwrap();
-    let origin = store
-        .start_turn(&conversation.id, "orchestrator", "fixture", 1, None)
-        .unwrap();
+    let origin = store.test_turn(&conversation.id, "orchestrator", 1, None);
     let mail = store
         .add_mail(
             &conversation.id,
@@ -709,9 +675,7 @@ fn deleting_a_session_removes_pending_and_completed_interview_reframings() {
             )
             .unwrap();
         let turn = |session| {
-            let turn = store
-                .start_turn(&conversation, "orchestrator", "fixture", request.seq, None)
-                .unwrap();
+            let turn = store.test_turn(&conversation, "orchestrator", request.seq, None);
             store.set_session(&turn.id, session).unwrap();
             turn.id
         };
@@ -729,7 +693,7 @@ fn deleting_a_session_removes_pending_and_completed_interview_reframings() {
                 },
             )
             .unwrap();
-        store.finish_turn(&origin, TurnStatus::Done, None).unwrap();
+        store.test_turn_done(&origin);
         if complete {
             let fresh = turn("fresh");
             let entry = store.pending_interview_reframings(&conversation).unwrap()[0].entry_seq;
@@ -739,7 +703,7 @@ fn deleting_a_session_removes_pending_and_completed_interview_reframings() {
             store
                 .complete_interview_reframing(&conversation, entry, &fresh, "fresh")
                 .unwrap();
-            store.finish_turn(&fresh, TurnStatus::Done, None).unwrap();
+            store.test_turn_done(&fresh);
         }
         (conversation, request.seq)
     };

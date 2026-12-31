@@ -10,6 +10,8 @@ pub(crate) mod review_risks;
 mod risk_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::discovery_script;
 pub mod validation;
 pub use model::*;
 pub use validation::ValidationIssue;

@@ -53,34 +53,39 @@ pub(in crate::lean::core) struct RecoveredResult {
     pub(in crate::lean::core) turn: String,
 }
 
+type CancellationFlags = HashMap<String, Arc<AtomicBool>>;
+type TaskCancellations = HashMap<String, (String, Arc<AtomicBool>)>;
+type RevisionViews = HashMap<String, Option<(String, i64)>>;
+type RecoveredResults = HashMap<(String, String), RecoveredResult>;
+
 /// Work running per conversation and the flags that cancel it.
 #[derive(Default)]
 pub(in crate::lean) struct Activity {
     /// Conversations with an orchestrator loop running, and its cancel flag.
-    pub(in crate::lean::core) running: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub(in crate::lean::core) running: Mutex<CancellationFlags>,
     /// Scoped preparation/recovery work participates in handoff and deletion.
     pub(in crate::lean::core) operations: Mutex<HashMap<String, ScopedOperation>>,
     /// Conversations with a plan running, and its cancel flag.
-    pub(in crate::lean::core) plans: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub(in crate::lean::core) plans: Mutex<CancellationFlags>,
     /// Conversations with a code review the user asked for, and its flag.
-    pub(in crate::lean::core) reviews: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub(in crate::lean::core) reviews: Mutex<CancellationFlags>,
     /// The review jobs that hold such a slot, by review id.
     pub(in crate::lean::core) code_reviews: Mutex<HashMap<String, Weak<Slot>>>,
-    pub(in crate::lean::core) agent_reviews: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub(in crate::lean::core) agent_reviews: Mutex<CancellationFlags>,
     /// Tasks whose manual snapshot review runs in this process, by the
     /// operation that reviews them.
     manual_reviews: Mutex<HashMap<String, String>>,
     /// Active task processes can be cancelled independently.
-    pub(in crate::lean::core) task_cancels: Mutex<HashMap<String, (String, Arc<AtomicBool>)>>,
+    pub(in crate::lean::core) task_cancels: Mutex<TaskCancellations>,
     pub(in crate::lean::core) task_restarts: Mutex<HashMap<String, TaskRecoveryRequest>>,
     /// Conversations removing their finished session's checkouts, and the flag.
-    pub(in crate::lean) finishing: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub(in crate::lean) finishing: Mutex<CancellationFlags>,
     /// Set once the daemon stops; ends the waits of the task clean-up.
     pub(in crate::lean::core) stopping: Arc<AtomicBool>,
     /// Finished sessions keep their checkouts while this is set.
     pub(in crate::lean::core) keep_finished: AtomicBool,
-    pub(in crate::lean) recovered: Mutex<HashMap<String, (String, String)>>,
-    pub(in crate::lean::core) recovered_results: Mutex<HashMap<(String, String), RecoveredResult>>,
+    recovered: Mutex<HashMap<String, (String, String)>>,
+    pub(in crate::lean::core) recovered_results: Mutex<RecoveredResults>,
     /// The blocked report last handed to each conversation's orchestrator,
     /// so that an unchanged block is told once.
     pub(in crate::lean::core) blocked_seen: Mutex<HashMap<String, String>>,
@@ -89,14 +94,29 @@ pub(in crate::lean) struct Activity {
 /// Plan revisions in flight.
 #[derive(Default)]
 pub(in crate::lean) struct RevisionState {
-    pub(in crate::lean::core) revising: Mutex<BTreeSet<String>>,
-    pub(in crate::lean::core) jobs: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    revising: Mutex<BTreeSet<String>>,
+    pub(in crate::lean::core) jobs: Mutex<CancellationFlags>,
     /// Per conversation, the plan and revision its orchestrator was last
     /// shown; `revise_plan` edits exactly that graph.
-    pub(in crate::lean::core) views: Mutex<HashMap<String, Option<(String, i64)>>>,
+    views: Mutex<RevisionViews>,
 }
 
 impl RevisionState {
+    #[track_caller]
+    pub(super) fn lock_revising(&self) -> MutexGuard<'_, BTreeSet<String>> {
+        self.revising.lock().expect("revision mutex")
+    }
+
+    #[track_caller]
+    pub(super) fn lock_jobs(&self) -> MutexGuard<'_, CancellationFlags> {
+        self.jobs.lock().expect("revision jobs mutex")
+    }
+
+    #[track_caller]
+    pub(super) fn lock_views(&self) -> MutexGuard<'_, RevisionViews> {
+        self.views.lock().expect("revision views mutex")
+    }
+
     /// Whether a revision of the plan in `conversation` is being reviewed.
     pub(in crate::lean) fn running(&self, conversation: &str) -> bool {
         has(&self.jobs, conversation)
@@ -149,14 +169,7 @@ pub(in crate::lean) struct OperationLease<'a> {
 }
 impl OperationLease<'_> {
     pub(in crate::lean) fn bind_task(&self, task: &str) {
-        if let Some(operation) = self
-            .core
-            .activity
-            .operations
-            .lock()
-            .expect("operation leases")
-            .get_mut(&self.id)
-        {
+        if let Some(operation) = self.core.activity.lock_operations().get_mut(&self.id) {
             operation.task = Some(task.into());
         }
     }
@@ -165,39 +178,35 @@ impl OperationLease<'_> {
     pub(in crate::lean) fn claim_review(&self, task: &str) {
         self.core
             .activity
-            .manual_reviews
-            .lock()
-            .expect("manual reviews")
+            .lock_manual_reviews()
             .insert(self.id.clone(), task.into());
     }
 }
 impl Drop for OperationLease<'_> {
     fn drop(&mut self) {
-        self.core
-            .activity
-            .manual_reviews
-            .lock()
-            .expect("manual reviews")
-            .remove(&self.id);
-        self.core
-            .activity
-            .operations
-            .lock()
-            .expect("operation leases")
-            .remove(&self.id);
+        self.core.activity.lock_manual_reviews().remove(&self.id);
+        self.core.activity.lock_operations().remove(&self.id);
     }
 }
 impl Core {
+    #[track_caller]
+    pub(in crate::lean) fn lock_activation(&self) -> MutexGuard<'_, ()> {
+        self.runtime_activation_lock
+            .lock()
+            .expect("runtime activation mutex")
+    }
+    #[track_caller]
+    pub(in crate::lean) fn lock_activation_cancels(&self) -> MutexGuard<'_, CancellationFlags> {
+        self.runtime_activation_cancels
+            .lock()
+            .expect("activation cancellations")
+    }
+
     /// Cleanup removes the session's checkouts, so no work starts in them until
     /// it ends. Callers hold the lifecycle admission fence.
     pub(in crate::lean) fn require_not_finishing(&self, conversation: &str) -> Result<()> {
         require(
-            !self
-                .activity
-                .finishing
-                .lock()
-                .expect("session finish mutex")
-                .contains_key(conversation),
+            !self.activity.lock_finishing().contains_key(conversation),
             "the session is finalizing its result; retry when cleanup finishes",
         )
     }
@@ -213,9 +222,7 @@ impl Core {
     }
     pub(in crate::lean) fn cancel_task_operations(&self, conversation: &str, task: &str) -> usize {
         self.activity
-            .operations
-            .lock()
-            .expect("operation leases")
+            .lock_operations()
             .values()
             .filter(|operation| {
                 if operation.conversation == conversation && operation.task.as_deref() == Some(task)
@@ -255,18 +262,14 @@ impl Core {
         self.require_not_finishing(conversation)?;
         let id = crate::id();
         let cancel = Arc::new(AtomicBool::new(false));
-        self.activity
-            .operations
-            .lock()
-            .expect("operation leases")
-            .insert(
-                id.clone(),
-                ScopedOperation {
-                    conversation: conversation.into(),
-                    task: None,
-                    cancel: cancel.clone(),
-                },
-            );
+        self.activity.lock_operations().insert(
+            id.clone(),
+            ScopedOperation {
+                conversation: conversation.into(),
+                task: None,
+                cancel: cancel.clone(),
+            },
+        );
         Ok(OperationLease {
             core: self,
             id,
@@ -317,13 +320,70 @@ impl Locks {
 }
 
 impl Activity {
+    #[track_caller]
+    pub(super) fn lock_running(&self) -> MutexGuard<'_, CancellationFlags> {
+        self.running.lock().expect("running mutex")
+    }
+
+    #[track_caller]
+    pub(super) fn lock_operations(&self) -> MutexGuard<'_, HashMap<String, ScopedOperation>> {
+        self.operations.lock().expect("operation leases")
+    }
+
+    #[track_caller]
+    pub(super) fn lock_plans(&self) -> MutexGuard<'_, CancellationFlags> {
+        self.plans.lock().expect("plans mutex")
+    }
+
+    #[track_caller]
+    pub(super) fn lock_reviews(&self) -> MutexGuard<'_, CancellationFlags> {
+        self.reviews.lock().expect("reviews mutex")
+    }
+
+    #[track_caller]
+    pub(super) fn lock_agent_reviews(&self) -> MutexGuard<'_, CancellationFlags> {
+        self.agent_reviews.lock().expect("agent reviews mutex")
+    }
+
+    #[track_caller]
+    fn lock_manual_reviews(&self) -> MutexGuard<'_, HashMap<String, String>> {
+        self.manual_reviews.lock().expect("manual reviews")
+    }
+
+    #[track_caller]
+    pub(super) fn lock_task_cancels(&self) -> MutexGuard<'_, TaskCancellations> {
+        self.task_cancels.lock().expect("task cancel mutex")
+    }
+
+    #[track_caller]
+    pub(super) fn lock_task_restarts(
+        &self,
+    ) -> MutexGuard<'_, HashMap<String, TaskRecoveryRequest>> {
+        self.task_restarts.lock().expect("task restart mutex")
+    }
+
+    #[track_caller]
+    pub(in crate::lean) fn lock_finishing(&self) -> MutexGuard<'_, CancellationFlags> {
+        self.finishing.lock().expect("session finish mutex")
+    }
+
+    #[track_caller]
+    pub(super) fn lock_recovered(&self) -> MutexGuard<'_, HashMap<String, (String, String)>> {
+        self.recovered.lock().expect("recovered parks")
+    }
+
+    #[track_caller]
+    pub(super) fn lock_recovered_results(&self) -> MutexGuard<'_, RecoveredResults> {
+        self.recovered_results.lock().expect("recovered results")
+    }
+
     /// Registers an orchestrator loop for `conversation` and returns its
     /// cancel flag, or `None` when one already runs.
     pub(in crate::lean) fn start_orchestrator(
         &self,
         conversation: &str,
     ) -> Option<Arc<AtomicBool>> {
-        let mut running = self.running.lock().expect("running mutex");
+        let mut running = self.lock_running();
         if running.contains_key(conversation) {
             return None;
         }
@@ -354,9 +414,7 @@ impl Activity {
 
     /// Whether task `task` is under a manual snapshot review.
     pub(in crate::lean) fn manual_review_running(&self, task: &str) -> bool {
-        self.manual_reviews
-            .lock()
-            .expect("manual reviews")
+        self.lock_manual_reviews()
             .values()
             .any(|reviewed| reviewed == task)
     }
@@ -383,11 +441,7 @@ impl Activity {
 }
 
 #[cfg(test)]
-fn set_running_for_test(
-    jobs: &Mutex<HashMap<String, Arc<AtomicBool>>>,
-    conversation: &str,
-    running: bool,
-) {
+fn set_running_for_test(jobs: &Mutex<CancellationFlags>, conversation: &str, running: bool) {
     let mut jobs = jobs.lock().expect("jobs mutex");
     if running {
         jobs.insert(conversation.to_owned(), Arc::new(AtomicBool::new(false)));
@@ -400,12 +454,7 @@ impl RevisionState {
     /// The plan and revision a revision in `conversation` is reviewed
     /// against, while one is.
     pub(in crate::lean) fn view(&self, conversation: &str) -> Option<(String, i64)> {
-        self.views
-            .lock()
-            .expect("revision views mutex")
-            .get(conversation)
-            .cloned()
-            .flatten()
+        self.lock_views().get(conversation).cloned().flatten()
     }
 
     #[cfg(test)]
@@ -414,10 +463,7 @@ impl RevisionState {
         conversation: &str,
         view: Option<(String, i64)>,
     ) {
-        self.views
-            .lock()
-            .expect("revision views mutex")
-            .insert(conversation.to_owned(), view);
+        self.lock_views().insert(conversation.to_owned(), view);
     }
 }
 
@@ -459,7 +505,7 @@ mod scope_tests {
     #[test]
     fn waiting_for_a_conversation_source_scope_holds_no_global_lock() {
         let (dir, core, conversation) = Core::example_session();
-        let task=core.store.add_plan(&conversation,&[json!({"id":"writer","title":"Writer","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Create result","change_kind":"code","kind":"implementation"})]).unwrap().remove(0);
+        let task=core.store.test_task(&conversation, &json!({"id":"writer","title":"Writer","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Create result","change_kind":"code","kind":"implementation"}));
         let spec: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
         let source = core.locks.source(&conversation);
         let held = source.lock().unwrap();

@@ -3,15 +3,11 @@ use crate::lean::daemon::SessionActionKind::{ContinueWork, CreatePr};
 use serde_json::json;
 
 fn completed(store: &Store, conversation: &str) -> u64 {
-    store
-        .append_event(
-            conversation,
-            None,
-            None,
-            "session_completed",
-            &json!({"cleanup_complete":true}),
-        )
-        .unwrap()
+    store.test_session_event(
+        conversation,
+        "session_completed",
+        &json!({"cleanup_complete":true}),
+    )
 }
 
 fn counts(store: &Store, conversation: &str) -> (i64, i64, i64) {
@@ -123,16 +119,13 @@ fn completion_admission_rechecks_history_and_replay_bypasses_staleness() {
             });
             match change {
                 "chat" => {
-                    other
-                        .add_message(&conversation, "user", "A different goal")
-                        .unwrap();
+                    other.test_user_message(&conversation, "A different goal");
                 }
                 "new completion" => {
                     completed(&other, &conversation);
                 }
                 _ => {
-                    other.append_event(&conversation, None, None, "session_action_result",
-                        &json!({"action":"continue_work","result":{"status":"succeeded","summary":"Continued"}})).unwrap();
+                    other.test_session_event(&conversation, "session_action_result", &json!({"action":"continue_work","result":{"status":"succeeded","summary":"Continued"}}));
                 }
             }
             let before = counts(&store, &conversation);
@@ -174,21 +167,15 @@ fn completion_admission_attributes_delayed_legacy_results_to_their_request() {
     for (queued_first, direct_result) in [(false, false), (true, false), (false, true)] {
         let conversation = store.create_conversation("project").unwrap().id;
         completed(&store, &conversation);
-        let request = store
-            .add_message(&conversation, "user", ContinueWork.request_text())
-            .unwrap();
+        let request = store.test_user_message(&conversation, ContinueWork.request_text());
         let latest = completed(&store, &conversation);
         let success = json!({"status":"succeeded","summary":"Continued"});
         let append_result = |result| {
-            store
-                .append_event(
-                    &conversation,
-                    None,
-                    None,
-                    "session_action_result",
-                    &json!({"action":"continue_work","result":result}),
-                )
-                .unwrap();
+            store.test_session_event(
+                &conversation,
+                "session_action_result",
+                &json!({"action":"continue_work","result":result}),
+            );
         };
         if queued_first {
             // Queued keeps the old origin pending for a subsequent success.
@@ -231,16 +218,9 @@ fn completion_admission_attributes_tagged_continuation_to_the_turns_captured_car
     for superseded in [false, true] {
         let conversation = store.create_conversation("project").unwrap().id;
         let captured = completed(&store, &conversation);
-        let comment = store
-            .add_message(
-                &conversation,
-                "user",
-                "[user comment #1 on plan] Please continue",
-            )
-            .unwrap();
-        let turn = store
-            .start_turn(&conversation, role, "fixture", comment.seq, None)
-            .unwrap();
+        let comment =
+            store.test_user_message(&conversation, "[user comment #1 on plan] Please continue");
+        let turn = store.test_turn(&conversation, role, comment.seq, None);
         store
             .append_event(
                 &conversation,
@@ -305,29 +285,14 @@ fn completion_admission_settles_only_action_messages_owned_by_a_finished_turn() 
     ] {
         let conversation = store.create_conversation("project").unwrap().id;
         completed(&store, &conversation);
-        let action = store
-            .add_message(&conversation, "user", ContinueWork.request_text())
-            .unwrap();
+        let action = store.test_user_message(&conversation, ContinueWork.request_text());
         let latest = comment_after_completion.then(|| completed(&store, &conversation));
-        let comment = store
-            .add_message(
-                &conversation,
-                "user",
-                "[user comment #1 on plan] Please continue",
-            )
-            .unwrap();
+        let comment =
+            store.test_user_message(&conversation, "[user comment #1 on plan] Please continue");
         let latest = latest.unwrap_or_else(|| completed(&store, &conversation));
-        let turn = store
-            .start_turn(&conversation, role, "fixture", comment.seq, None)
-            .unwrap();
+        let turn = store.test_turn(&conversation, role, comment.seq, None);
         if tagged_first {
-            store
-                .add_message(
-                    &conversation,
-                    "user",
-                    "[user comment #2 on plan] Also check this",
-                )
-                .unwrap();
+            store.test_user_message(&conversation, "[user comment #2 on plan] Also check this");
         }
         let mut queued = json!({"role": role});
         if let Some(includes_request) = recorded_membership {
@@ -349,7 +314,7 @@ fn completion_admission_settles_only_action_messages_owned_by_a_finished_turn() 
                 )
                 .unwrap();
         }
-        store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+        store.test_turn_done(&turn.id);
         store
             .append_event(
                 &conversation,
@@ -359,9 +324,7 @@ fn completion_admission_settles_only_action_messages_owned_by_a_finished_turn() 
                 &json!({"role": role, "status": "done"}),
             )
             .unwrap();
-        store
-            .append_event(&conversation, None, None, "session_action_result", &success)
-            .unwrap();
+        store.test_session_event(&conversation, "session_action_result", &success);
 
         let before = counts(&store, &conversation);
         let enqueue = store.queue_completion_action(&conversation, latest, CreatePr, &crate::id());
@@ -385,22 +348,15 @@ fn comments_and_internal_messages_leave_completion_actions_available() {
     let store = Store::open(&temp.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("project").unwrap().id;
     let completion = completed(&store, &conversation);
-    store
-        .add_message(
-            &conversation,
-            "user",
-            "[user comment #1 on plan] Clarify the result",
-        )
-        .unwrap();
-    store
-        .append_event(
-            &conversation,
-            None,
-            None,
-            "message",
-            &json!({"author":"user","text":"internal","internal":true}),
-        )
-        .unwrap();
+    store.test_user_message(
+        &conversation,
+        "[user comment #1 on plan] Clarify the result",
+    );
+    store.test_session_event(
+        &conversation,
+        "message",
+        &json!({"author":"user","text":"internal","internal":true}),
+    );
     store
         .queue_completion_action(&conversation, completion, ContinueWork, &crate::id())
         .unwrap();
@@ -419,9 +375,7 @@ fn completion_admission_keeps_a_pending_action_through_a_switched_turn() {
     for switched in [true, false] {
         let conversation = store.create_conversation("project").unwrap().id;
         completed(&store, &conversation);
-        let action = store
-            .add_message(&conversation, "user", ContinueWork.request_text())
-            .unwrap();
+        let action = store.test_user_message(&conversation, ContinueWork.request_text());
         let blocked = store
             .start_turn(&conversation, ORCHESTRATOR, "claude", action.seq, None)
             .unwrap();
@@ -478,9 +432,7 @@ fn completion_admission_keeps_a_pending_action_through_a_switched_turn() {
             "session_action_result",
             &json!({"action": "continue_work", "result": {"status": "succeeded", "summary": "Continued"}}),
         );
-        store
-            .finish_turn(&successor.id, TurnStatus::Done, None)
-            .unwrap();
+        store.test_turn_done(&successor.id);
         append(
             &successor.id,
             "turn_finished",

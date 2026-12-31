@@ -278,8 +278,7 @@ fn working_plan(fixture: &Fixture) -> String {
         "kind": "implementation", "change_kind": "code",
         "acceptance_criteria": [{"id": "C1", "text": "It is changed"}],
     });
-    let mut task = store.add_plan(&fixture.conversation, &[spec]).unwrap();
-    let plan = task.remove(0).plan_id;
+    let plan = store.test_task(&fixture.conversation, &spec).plan_id;
     store.queue_plan(&fixture.conversation, &plan).unwrap();
     store.set_plan_status(&plan, "queued", "working").unwrap();
     plan
@@ -320,9 +319,7 @@ fn continue_is_refused_while_the_session_also_holds_a_message() {
     let review = cut_off(&fixture, PartKind::Judged);
     let fixture = reopen(fixture, Startup::Hold);
     let store = &fixture.core.store;
-    store
-        .add_message(&fixture.conversation, "user", "what next?")
-        .unwrap();
+    store.test_user_message(&fixture.conversation, "what next?");
 
     let reason = refused_to_continue(&fixture, &review);
 

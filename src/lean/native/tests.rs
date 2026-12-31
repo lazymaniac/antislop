@@ -2220,9 +2220,7 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
                 &json!({"text":first.text}),
             )
             .unwrap();
-        core.store
-            .finish_turn(&saved.id, store::TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&saved.id);
         let interrupted = core
             .store
             .start_turn(&conversation.id, "worker:recovery", "pi", 0, None)
@@ -2298,7 +2296,7 @@ fn pi_core_rounds_continue_and_startup_retry_binds_only_the_ready_session() {
         )
         .unwrap();
         let conversation = core.store.test_conversation(dir.path()).id;
-        let mut task = core.store.add_plan(&conversation, &[json!({"id":"pi-rounds","title":"Pi rounds","goal":"Preserve round isolation and startup recovery","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"The fixture reports its result"}]})]).unwrap().remove(0);
+        let mut task = core.store.test_task(&conversation, &json!({"id":"pi-rounds","title":"Pi rounds","goal":"Preserve round isolation and startup recovery","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"The fixture reports its result"}]}));
         let role = format!("worker:{}", task.id);
         let mut profile = core
             .config_snapshot()
@@ -2656,24 +2654,14 @@ fn session_launch_exposes_phase_tools_before_first_turn_and_splits_phase_scopes(
 
     // Orchestrator execution and post-completion phases: session_actions must
     // be exposed at launch and use a distinct scope from execution.
-    let request = core
-        .store
-        .add_message(&conversation.id, "user", "Run plan")
-        .unwrap();
+    let request = core.store.test_user_message(&conversation.id, "Run plan");
     core.store
         .interview_summary(&conversation.id, "Run plan", request.seq)
         .unwrap();
     core.store.confirm_scope_for_test(&conversation.id);
     assert_eq!(role_phase_scope(&core, &conversation.id, ORCHESTRATOR), "");
     core.store
-        .append_event(
-            &conversation.id,
-            None,
-            None,
-            "session_completed",
-            &json!({}),
-        )
-        .unwrap();
+        .test_session_event(&conversation.id, "session_completed", &json!({}));
     let orch_scope = role_phase_scope(&core, &conversation.id, ORCHESTRATOR);
     assert_eq!(orch_scope, "phase:session-actions");
     let orch = core
@@ -2690,13 +2678,7 @@ fn session_launch_exposes_phase_tools_before_first_turn_and_splits_phase_scopes(
     // Asking to merge or publish the finished result keeps that phase; a new
     // goal reopens the interview, which can still merge the finished branch.
     let task = core
-        .store
-        .add_plan(
-            &conversation.id,
-            &[serde_json::json!({"id":"t1","title":"Done","goal":"g","kind":"analysis","change_kind":"none"})],
-        )
-        .unwrap()
-        .remove(0);
+        .store.test_task(&conversation.id, &serde_json::json!({"id":"t1","title":"Done","goal":"g","kind":"analysis","change_kind":"none"}));
     let db = core.store.db();
     db.execute("UPDATE tasks SET status='approved' WHERE id=?1", [&task.id])
         .unwrap();
@@ -2711,16 +2693,14 @@ fn session_launch_exposes_phase_tools_before_first_turn_and_splits_phase_scopes(
         crate::lean::daemon::SessionActionKind::CreatePr,
     ] {
         core.store
-            .add_message(&conversation.id, "user", action.request_text())
-            .unwrap();
+            .test_user_message(&conversation.id, action.request_text());
         assert_eq!(
             role_phase_scope(&core, &conversation.id, ORCHESTRATOR),
             "phase:session-actions"
         );
     }
     core.store
-        .add_message(&conversation.id, "user", "Add a dark mode")
-        .unwrap();
+        .test_user_message(&conversation.id, "Add a dark mode");
     let scope = role_phase_scope(&core, &conversation.id, ORCHESTRATOR);
     assert_eq!(scope, "phase:interview-finished");
     let reopened = core

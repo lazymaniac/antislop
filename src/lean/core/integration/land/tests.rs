@@ -17,14 +17,12 @@ fn untracked_report_overrides_local_commits_and_conflicts_keep_the_worktree() {
             let core = Core::open(&directory.path().join("state"), config.clone()).unwrap();
             let conversation = core.store.test_conversation(&project).id;
             let text = "Write analysis report";
-            let _message = core.store.add_message(&conversation, "user", text).unwrap();
+            let _message = core.store.test_user_message(&conversation, text);
             let run = core.store.create_scope(&conversation, text).unwrap();
             let spec: TaskContract=serde_json::from_value(json!({"id":"report","title":"Report","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Write analysis","kind":"analysis","change_kind":"artifact","outputs":[output],"delivery":"untracked",})).unwrap();
             let mut task = core
                 .store
-                .add_plan(&conversation, &[serde_json::to_value(&spec).unwrap()])
-                .unwrap()
-                .remove(0);
+                .test_task(&conversation, &serde_json::to_value(&spec).unwrap());
             core.store
                 .bind_plan_scope(&conversation, &task.plan_id, &run.id)
                 .unwrap();

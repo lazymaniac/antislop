@@ -3,9 +3,7 @@ use super::*;
 impl Core {
     pub(super) fn recovery_running(&self, task: &str) -> bool {
         self.activity
-            .operations
-            .lock()
-            .expect("operation leases")
+            .lock_operations()
             .values()
             .any(|operation| operation.task.as_deref() == Some(task))
     }

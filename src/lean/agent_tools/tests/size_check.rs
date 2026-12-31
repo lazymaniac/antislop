@@ -14,8 +14,7 @@ impl Change {
     fn new() -> Self {
         let (directory, core, conversation) = Core::example_session();
         let contract = json!({"id":"code","title":"Code","goal":"Add steps","change_kind":"code","kind":"implementation","acceptance_criteria":[{"id":"C1","text":"Steps run"}]});
-        let task = core.store.add_plan(&conversation, &[contract]).unwrap();
-        let mut task = task.into_iter().next().unwrap();
+        let mut task = core.store.test_task(&conversation, &contract);
         let worktree = core.task_worktree_path(&task).unwrap().unwrap();
         std::fs::create_dir_all(&worktree).unwrap();
         git::ok(&worktree, &["init", "-q"]).unwrap();

@@ -1,7 +1,6 @@
 //! Fixtures and reads that the tests of several core modules share.
 use super::*;
 use crate::lean::paths::RENAMED_FROM;
-use crate::lean::store::TurnStatus;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 
@@ -85,16 +84,8 @@ impl Core {
         let report = store
             .add_message(conversation, RUNTIME, "## Independent audit\nApproved")
             .unwrap();
-        let turn = store
-            .start_turn(
-                conversation,
-                ORCHESTRATOR,
-                "fixture",
-                report.seq,
-                Some(plan),
-            )
-            .unwrap();
-        store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+        let turn = store.test_turn(conversation, ORCHESTRATOR, report.seq, Some(plan));
+        store.test_turn_done(&turn.id);
         let answer = "audit status: complete - all requirements verified";
         store
             .add_message(conversation, ORCHESTRATOR, answer)

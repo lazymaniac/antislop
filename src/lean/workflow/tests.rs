@@ -5,29 +5,20 @@ fn completed_followup_restarts_interview_without_erasing_history() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("state.db")).unwrap();
     let conversation = store.create_conversation("project").unwrap();
-    let first = store
-        .add_message(&conversation.id, "user", "First goal")
-        .unwrap();
+    let first = store.test_user_message(&conversation.id, "First goal");
     store
         .interview_summary(&conversation.id, "First scope", first.seq)
         .unwrap();
     store.confirm_scope_for_test(&conversation.id);
     let run = store.create_scope(&conversation.id, "First goal").unwrap();
-    let tasks = store
-        .add_plan(
-            &conversation.id,
-            &[serde_json::json!({"id":"implementation","title":"Implementation","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Deliver behavior","change_kind": "code", "kind":"implementation","reviewer":{"summary": "Inspect behavior"}})],
-        )
-        .unwrap();
-    let plan = &tasks[0].plan_id;
+    let task = store.test_task(&conversation.id, &serde_json::json!({"id":"implementation","title":"Implementation","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Deliver behavior","change_kind": "code", "kind":"implementation","reviewer":{"summary": "Inspect behavior"}}));
+    let plan = &task.plan_id;
     store
         .bind_plan_scope(&conversation.id, plan, &run.id)
         .unwrap();
     store.queue_plan(&conversation.id, plan).unwrap();
     // A message while work remains must not reset its workflow.
-    store
-        .add_message(&conversation.id, "user", "More context")
-        .unwrap();
+    store.test_user_message(&conversation.id, "More context");
     assert_eq!(
         store.workflow(&conversation.id).unwrap().phase,
         "implementation"
@@ -40,9 +31,7 @@ fn completed_followup_restarts_interview_without_erasing_history() {
         store.workflow(&conversation.id).unwrap().phase,
         "implementation"
     );
-    store
-        .add_message(&conversation.id, "user", "Next goal")
-        .unwrap();
+    store.test_user_message(&conversation.id, "Next goal");
     let workflow = store.workflow(&conversation.id).unwrap();
     assert_eq!(workflow.phase, "interview");
     assert!(workflow.summary.is_empty());
@@ -52,9 +41,7 @@ fn completed_followup_restarts_interview_without_erasing_history() {
         "First goal"
     );
     assert_eq!(store.plan(plan).unwrap()[0].status, "approved");
-    store
-        .add_message(&conversation.id, "user", "Next constraint")
-        .unwrap();
+    store.test_user_message(&conversation.id, "Next constraint");
     assert_eq!(store.workflow(&conversation.id).unwrap().phase, "interview");
 }
 
@@ -63,21 +50,14 @@ fn a_rejected_final_audit_or_a_decision_answer_keeps_the_goal_open() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("state.db")).unwrap();
     let conversation = store.create_conversation("project").unwrap();
-    let first = store
-        .add_message(&conversation.id, "user", "First goal")
-        .unwrap();
+    let first = store.test_user_message(&conversation.id, "First goal");
     store
         .interview_summary(&conversation.id, "First scope", first.seq)
         .unwrap();
     store.confirm_scope_for_test(&conversation.id);
     let run = store.create_scope(&conversation.id, "First goal").unwrap();
-    let tasks = store
-        .add_plan(
-            &conversation.id,
-            &[serde_json::json!({"id":"implementation","title":"Implementation","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Deliver behavior","change_kind": "code", "kind":"implementation","reviewer":{"summary": "Inspect behavior"}})],
-        )
-        .unwrap();
-    let plan = &tasks[0].plan_id;
+    let task = store.test_task(&conversation.id, &serde_json::json!({"id":"implementation","title":"Implementation","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Deliver behavior","change_kind": "code", "kind":"implementation","reviewer":{"summary": "Inspect behavior"}}));
+    let plan = &task.plan_id;
     store
         .bind_plan_scope(&conversation.id, plan, &run.id)
         .unwrap();
@@ -95,7 +75,7 @@ fn a_rejected_final_audit_or_a_decision_answer_keeps_the_goal_open() {
             .unwrap();
     };
     let still_open = |text: &str| {
-        store.add_message(&conversation.id, "user", text).unwrap();
+        store.test_user_message(&conversation.id, text);
         let workflow = store.workflow(&conversation.id).unwrap();
         workflow.phase == "implementation"
             && store.plan_scope_id(plan).unwrap().as_deref() == Some(run.id.as_str())
@@ -116,15 +96,11 @@ fn automatic_planning_is_fresh_idempotent_and_does_not_forge_user_approval() {
     let store = Store::open(&path).unwrap();
     let conversation = store.create_conversation("project").unwrap();
     assert!(!store.finish_interview(&conversation.id).unwrap());
-    let first = store
-        .add_message(&conversation.id, "user", "Inspect code")
-        .unwrap();
+    let first = store.test_user_message(&conversation.id, "Inspect code");
     store
         .interview_summary(&conversation.id, "Inspect source", first.seq)
         .unwrap();
-    let newer = store
-        .add_message(&conversation.id, "user", "Also docs")
-        .unwrap();
+    let newer = store.test_user_message(&conversation.id, "Also docs");
     assert!(!store.finish_interview(&conversation.id).unwrap());
     store
         .interview_summary(&conversation.id, "Inspect source and docs", newer.seq)
@@ -173,9 +149,7 @@ fn execution_decisions_are_durable_idempotent_and_do_not_change_worker_questions
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("state.db")).unwrap();
     let conversation = store.create_conversation("project").unwrap();
-    let turn = store
-        .start_turn(&conversation.id, "orchestrator", "fixture", 0, None)
-        .unwrap();
+    let turn = store.test_turn(&conversation.id, "orchestrator", 0, None);
     let request = store
         .ask_agent_question(&conversation.id, &turn.id, "old", "Old question?")
         .unwrap();
@@ -210,7 +184,7 @@ fn execution_decisions_are_durable_idempotent_and_do_not_change_worker_questions
             .unwrap()["state"],
         "answered"
     );
-    store.add_message(&conversation.id, "user", "Interview answer (metadata-scope)\nQuestion: Allow this exact metadata scope?\nAnswer: Reject").unwrap();
+    store.test_user_message(&conversation.id, "Interview answer (metadata-scope)\nQuestion: Allow this exact metadata scope?\nAnswer: Reject");
     assert_eq!(
         store
             .agent_question(&conversation.id, &request, None)
@@ -239,9 +213,7 @@ fn every_planning_cycle_awaits_its_own_first_plan() {
     let conversation = store.create_conversation("project").unwrap();
     let task = serde_json::json!({"id":"t1","title":"T","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"g","change_kind": "none", "kind":"analysis","reviewer":{"summary": "f"}});
     let settle = |request: &str| {
-        let message = store
-            .add_message(&conversation.id, "user", request)
-            .unwrap();
+        let message = store.test_user_message(&conversation.id, request);
         store
             .interview_summary(&conversation.id, request, message.seq)
             .unwrap();
@@ -251,10 +223,7 @@ fn every_planning_cycle_awaits_its_own_first_plan() {
     settle("first request");
     assert!(store.awaiting_first_plan(&conversation.id).unwrap());
     pause();
-    let mut plan = store
-        .add_plan(&conversation.id, std::slice::from_ref(&task))
-        .unwrap()
-        .remove(0);
+    let mut plan = store.test_task(&conversation.id, &task);
     assert!(!store.awaiting_first_plan(&conversation.id).unwrap());
 
     // The plan ran to the end; the next request interviews again, and its
@@ -263,9 +232,7 @@ fn every_planning_cycle_awaits_its_own_first_plan() {
     plan.status = "approved".into();
     store.update_task(&plan).unwrap();
     pause();
-    store
-        .add_message(&conversation.id, "user", "second request")
-        .unwrap();
+    store.test_user_message(&conversation.id, "second request");
     assert!(store.workflow(&conversation.id).unwrap().interviewing());
     assert!(!store.awaiting_first_plan(&conversation.id).unwrap());
     pause();
@@ -293,13 +260,10 @@ fn only_the_newest_unanswered_decision_is_open() {
     let open = store.open_user_decision(&conversation.id).unwrap().unwrap();
     assert_eq!(open.unwrap().id, "remediate");
     // Answering the newest leaves none open: the older one was superseded.
-    store
-        .add_message(
-            &conversation.id,
-            "user",
-            "Interview answer (remediate)\nQuestion: Approve remediate?\nAnswer: Approve",
-        )
-        .unwrap();
+    store.test_user_message(
+        &conversation.id,
+        "Interview answer (remediate)\nQuestion: Approve remediate?\nAnswer: Approve",
+    );
     assert_eq!(
         store.open_user_decision(&conversation.id).unwrap(),
         Some(None)
@@ -319,9 +283,7 @@ fn changing_only_the_scope_title_requires_a_new_confirmation() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("project").unwrap().id;
-    let message = store
-        .add_message(&conversation, "user", "Repair the runtime")
-        .unwrap();
+    let message = store.test_user_message(&conversation, "Repair the runtime");
     store
         .record_requirements(
             &conversation,
@@ -364,9 +326,7 @@ fn confirming_open_scope_after_intervening_user_chat_starts_planning() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("project").unwrap().id;
-    let first = store
-        .add_message(&conversation, "user", "Repair the runtime")
-        .unwrap();
+    let first = store.test_user_message(&conversation, "Repair the runtime");
     store
         .record_requirements(
             &conversation,
@@ -385,9 +345,7 @@ fn confirming_open_scope_after_intervening_user_chat_starts_planning() {
     let question_id = request.payload["question"]["id"].as_str().unwrap();
 
     // User chats while the confirmation card remains open; orchestrator replies without changing scope.
-    store
-        .add_message(&conversation, "user", "Does that include restart handling?")
-        .unwrap();
+    store.test_user_message(&conversation, "Does that include restart handling?");
     store
         .add_message(&conversation, "orchestrator", "Yes, already covered.")
         .unwrap();
@@ -395,15 +353,9 @@ fn confirming_open_scope_after_intervening_user_chat_starts_planning() {
     assert_eq!(store.workflow(&conversation).unwrap().phase, "interview");
 
     // Confirming the still-open scope card must promote the session into planning.
-    store
-        .add_message(
-            &conversation,
-            "user",
-            &format!(
+    store.test_user_message(&conversation, &format!(
                 "Interview answer ({question_id})\nQuestion: Do you confirm this scope so planning can begin?\nAnswer: Confirm scope"
-            ),
-        )
-        .unwrap();
+            ));
     assert_eq!(store.workflow(&conversation).unwrap().phase, "planning");
     assert!(store.awaiting_first_plan(&conversation).unwrap());
     assert_eq!(store.open_user_decision(&conversation).unwrap(), Some(None));
@@ -414,9 +366,7 @@ fn requesting_changes_or_superseding_decision_invalidates_old_scope_confirmation
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("project").unwrap().id;
-    let first = store
-        .add_message(&conversation, "user", "Build feature A")
-        .unwrap();
+    let first = store.test_user_message(&conversation, "Build feature A");
     store
         .interview_summary(&conversation, "Build feature A", first.seq)
         .unwrap();
@@ -434,28 +384,20 @@ fn requesting_changes_or_superseding_decision_invalidates_old_scope_confirmation
         .to_owned();
 
     // Answering with Request changes closes this confirmation id.
-    store
-        .add_message(
-            &conversation,
-            "user",
-            &format!("Interview answer ({question_id})\nAnswer: Request changes"),
-        )
-        .unwrap();
+    store.test_user_message(
+        &conversation,
+        &format!("Interview answer ({question_id})\nAnswer: Request changes"),
+    );
     // A replayed Confirm scope for the already-answered id must not promote.
-    store
-        .add_message(
-            &conversation,
-            "user",
-            &format!("Interview answer ({question_id})\nAnswer: Confirm scope"),
-        )
-        .unwrap();
+    store.test_user_message(
+        &conversation,
+        &format!("Interview answer ({question_id})\nAnswer: Confirm scope"),
+    );
     assert_eq!(store.workflow(&conversation).unwrap().phase, "interview");
     assert!(!store.finish_interview(&conversation).unwrap());
 
     // A newer decision also supersedes an earlier unanswered scope confirmation.
-    let updated = store
-        .add_message(&conversation, "user", "Use scope B")
-        .unwrap();
+    let updated = store.test_user_message(&conversation, "Use scope B");
     store
         .interview_summary(&conversation, "Build feature B", updated.seq)
         .unwrap();
@@ -478,13 +420,10 @@ fn requesting_changes_or_superseding_decision_invalidates_old_scope_confirmation
     store
         .ask_user_decision(&conversation, &newer_decision)
         .unwrap();
-    store
-        .add_message(
-            &conversation,
-            "user",
-            &format!("Interview answer ({second_id})\nAnswer: Confirm scope"),
-        )
-        .unwrap();
+    store.test_user_message(
+        &conversation,
+        &format!("Interview answer ({second_id})\nAnswer: Confirm scope"),
+    );
     assert_eq!(store.workflow(&conversation).unwrap().phase, "interview");
 }
 
@@ -493,9 +432,7 @@ fn finish_interview_handles_runtime_upto_and_recovers_recorded_confirmation() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("project").unwrap().id;
-    store
-        .add_message(&conversation, "user", "Deliver the fix")
-        .unwrap();
+    store.test_user_message(&conversation, "Deliver the fix");
     let runtime = store
         .add_message(&conversation, "runtime", "Runtime notice")
         .unwrap();
@@ -571,13 +508,10 @@ fn only_the_planners_own_current_open_decision_blocks_a_plan() {
         Some(mockup.clone())
     );
     // The answer closes it.
-    store
-        .add_message(
-            &conversation,
-            "user",
-            &format!("Interview answer ({})\nAnswer: Accept", mockup.id),
-        )
-        .unwrap();
+    store.test_user_message(
+        &conversation,
+        &format!("Interview answer ({})\nAnswer: Accept", mockup.id),
+    );
     assert_eq!(
         store.blocking_planner_decision(&conversation).unwrap(),
         None
@@ -595,9 +529,7 @@ fn only_the_planners_own_current_open_decision_blocks_a_plan() {
         Some(next.clone())
     );
     // ...but a user message that moves on supersedes the stale question.
-    store
-        .add_message(&conversation, "user", "skip the mockup and go ahead")
-        .unwrap();
+    store.test_user_message(&conversation, "skip the mockup and go ahead");
     assert_eq!(
         store.blocking_planner_decision(&conversation).unwrap(),
         None
@@ -620,12 +552,8 @@ fn interview_reframing_records_once_atomically_and_replays_idempotently() {
     let path = dir.path().join("state.db");
     let store = Store::open(&path).unwrap();
     let conversation = store.create_conversation("project").unwrap();
-    let first = store
-        .add_message(&conversation.id, "user", "Original request")
-        .unwrap();
-    let turn = store
-        .start_turn(&conversation.id, "orchestrator", "fixture", first.seq, None)
-        .unwrap();
+    let first = store.test_user_message(&conversation.id, "Original request");
+    let turn = store.test_turn(&conversation.id, "orchestrator", first.seq, None);
     let boundary = store
         .interview_reframing_boundary(&conversation.id, &turn.id)
         .unwrap()
@@ -668,9 +596,7 @@ fn interview_reframing_records_once_atomically_and_replays_idempotently() {
         .unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].state, "pending");
-    let fresh = store
-        .start_turn(&conversation.id, "orchestrator", "fixture", first.seq, None)
-        .unwrap();
+    let fresh = store.test_turn(&conversation.id, "orchestrator", first.seq, None);
     assert_eq!(
         store
             .bind_interview_reframing(&conversation.id, pending[0].entry_seq, &fresh.id, "sess-1")
@@ -700,16 +626,11 @@ fn interview_reframing_records_once_atomically_and_replays_idempotently() {
 }
 
 fn orchestrator_turn(store: &Store, conversation: &str, upto: u64) -> String {
-    store
-        .start_turn(conversation, "orchestrator", "fixture", upto, None)
-        .unwrap()
-        .id
+    store.test_turn(conversation, "orchestrator", upto, None).id
 }
 
 fn finish(store: &Store, turn: &str) {
-    store
-        .finish_turn(turn, crate::lean::store::TurnStatus::Done, None)
-        .unwrap();
+    store.test_turn_done(turn);
 }
 
 fn reframings(store: &Store, conversation: &str) -> Vec<crate::lean::store::Event> {
@@ -737,9 +658,7 @@ fn interview_reframing_accepts_later_work_and_survives_clarifications() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("state.db")).unwrap();
     let conversation = store.create_conversation("project").unwrap().id;
-    let info = store
-        .add_message(&conversation, "user", "What does this do?")
-        .unwrap();
+    let info = store.test_user_message(&conversation, "What does this do?");
     // An information-only turn answers without reframing.
     let turn = orchestrator_turn(&store, &conversation, info.seq);
     let boundary = store
@@ -752,9 +671,7 @@ fn interview_reframing_accepts_later_work_and_survives_clarifications() {
         .add_message(&conversation, "orchestrator", "It does this")
         .unwrap();
 
-    let work = store
-        .add_message(&conversation, "user", "Then change it")
-        .unwrap();
+    let work = store.test_user_message(&conversation, "Then change it");
     let turn = orchestrator_turn(&store, &conversation, work.seq);
     let boundary = store
         .interview_reframing_boundary(&conversation, &turn)
@@ -785,7 +702,7 @@ fn interview_reframing_accepts_later_work_and_survives_clarifications() {
         .ask_interview_question(&conversation, &question)
         .unwrap();
     for answer in ["Interview answer (q1)\nAnswer: A", "Request changes"] {
-        let answer = store.add_message(&conversation, "user", answer).unwrap();
+        let answer = store.test_user_message(&conversation, answer);
         let turn = orchestrator_turn(&store, &conversation, answer.seq);
         let boundary = store
             .interview_reframing_boundary(&conversation, &turn)
@@ -813,9 +730,7 @@ fn interview_reframing_opens_again_only_for_a_new_entry_after_completed_work() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("state.db")).unwrap();
     let conversation = store.create_conversation("project").unwrap().id;
-    let first = store
-        .add_message(&conversation, "user", "First goal")
-        .unwrap();
+    let first = store.test_user_message(&conversation, "First goal");
     let turn = orchestrator_turn(&store, &conversation, first.seq);
     store
         .record_interview_reframing(&conversation, &turn, &reframing_result("First"))
@@ -826,18 +741,11 @@ fn interview_reframing_opens_again_only_for_a_new_entry_after_completed_work() {
         .unwrap();
     store.confirm_scope_for_test(&conversation);
     let run = store.create_scope(&conversation, "First goal").unwrap();
-    let tasks = store
-        .add_plan(
-            &conversation,
-            &[serde_json::json!({"id":"implementation","title":"Implementation","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Deliver behavior","change_kind": "code", "kind":"implementation","reviewer":{"summary": "Inspect behavior"}})],
-        )
-        .unwrap();
-    let plan = &tasks[0].plan_id;
+    let task = store.test_task(&conversation, &serde_json::json!({"id":"implementation","title":"Implementation","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Deliver behavior","change_kind": "code", "kind":"implementation","reviewer":{"summary": "Inspect behavior"}}));
+    let plan = &task.plan_id;
     store.bind_plan_scope(&conversation, plan, &run.id).unwrap();
     store.queue_plan(&conversation, plan).unwrap();
-    let context = store
-        .add_message(&conversation, "user", "More context")
-        .unwrap();
+    let context = store.test_user_message(&conversation, "More context");
     let turn = orchestrator_turn(&store, &conversation, context.seq);
     assert!(
         store
@@ -854,9 +762,7 @@ fn interview_reframing_opens_again_only_for_a_new_entry_after_completed_work() {
     finish(&store, &turn);
     store.set_plan_status(plan, "queued", "approved").unwrap();
 
-    let next = store
-        .add_message(&conversation, "user", "Next goal")
-        .unwrap();
+    let next = store.test_user_message(&conversation, "Next goal");
     let turn = orchestrator_turn(&store, &conversation, next.seq);
     let boundary = store
         .interview_reframing_boundary(&conversation, &turn)
@@ -891,9 +797,7 @@ fn interview_reframing_leaves_legacy_interviews_with_questions_or_scope_alone() 
     let mut conversations = Vec::new();
     for progress in ["none", "question", "scope"] {
         let conversation = store.create_conversation(progress).unwrap().id;
-        let request = store
-            .add_message(&conversation, "user", "Original request")
-            .unwrap();
+        let request = store.test_user_message(&conversation, "Original request");
         match progress {
             "question" => store
                 .ask_interview_question(
@@ -916,9 +820,7 @@ fn interview_reframing_leaves_legacy_interviews_with_questions_or_scope_alone() 
     drop(store);
     let store = Store::open(&path).unwrap();
     for (conversation, eligible) in conversations {
-        let latest = store
-            .add_message(&conversation, "user", "One more detail")
-            .unwrap();
+        let latest = store.test_user_message(&conversation, "One more detail");
         let turn = orchestrator_turn(&store, &conversation, latest.seq);
         let boundary = store
             .interview_reframing_boundary(&conversation, &turn)
@@ -991,18 +893,12 @@ fn interview_reframing_on_an_existing_database_keeps_exact_fields_and_the_origin
     assert_eq!(&reframings(&store, &conversation)[0].payload, payload);
 
     // Later phases and answers leave the one record pageable and shown once.
-    store
-        .add_message(&conversation, "user", "Interview answer: yes")
-        .unwrap();
-    store
-        .append_event(
-            &conversation,
-            None,
-            None,
-            "workflow",
-            &serde_json::json!({"phase":"planning","summary":""}),
-        )
-        .unwrap();
+    store.test_user_message(&conversation, "Interview answer: yes");
+    store.test_session_event(
+        &conversation,
+        "workflow",
+        &serde_json::json!({"phase":"planning","summary":""}),
+    );
     let (mut view, mut after, mut found) = (crate::lean::tui::view::View::default(), 0, 0);
     loop {
         let page = store.history_page(&conversation, after, 1).unwrap();
@@ -1037,7 +933,7 @@ fn interview_reframing_failed_write_leaves_no_partial_state() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("state.db")).unwrap();
     let conversation = store.create_conversation("project").unwrap().id;
-    let request = store.add_message(&conversation, "user", "Request").unwrap();
+    let request = store.test_user_message(&conversation, "Request");
     let turn = orchestrator_turn(&store, &conversation, request.seq);
     let files = || {
         std::fs::read_dir(dir.path().join("session-content"))
@@ -1088,7 +984,7 @@ fn interview_reframing_handoff_completes_with_the_write_that_applies_its_result(
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("state.db")).unwrap();
         let conversation = store.create_conversation("project").unwrap().id;
-        let request = store.add_message(&conversation, "user", "Request").unwrap();
+        let request = store.test_user_message(&conversation, "Request");
         let origin = orchestrator_turn(&store, &conversation, request.seq);
         store
             .record_interview_reframing(&conversation, &origin, &reframing_result("Reframed"))
@@ -1123,7 +1019,7 @@ fn interview_reframing_handoff_binds_one_fresh_session_and_recovers_an_abandoned
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("state.db")).unwrap();
     let conversation = store.create_conversation("project").unwrap().id;
-    let request = store.add_message(&conversation, "user", "Request").unwrap();
+    let request = store.test_user_message(&conversation, "Request");
     let origin = orchestrator_turn(&store, &conversation, request.seq);
     store.set_session(&origin, "origin").unwrap();
     store
@@ -1206,7 +1102,7 @@ fn a_scope_is_confirmed_together_with_its_agents() {
     ] {
         let (_dir, store, conversation, question) = scope_with_agents();
         let answer = format!("Interview answer ({question})\nAnswer: Confirm scope{agents}");
-        store.add_message(&conversation, "user", &answer).unwrap();
+        store.test_user_message(&conversation, &answer);
         assert!(store.workflow(&conversation).unwrap().planning());
         assert_eq!(store.agents(&conversation).unwrap(), expected, "{agents}");
     }

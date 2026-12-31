@@ -26,12 +26,7 @@ impl Core {
         project: &Path,
     ) -> Result<String> {
         let project = project.canonicalize()?;
-        let orchestrator_active = self
-            .activity
-            .running
-            .lock()
-            .expect("running mutex")
-            .contains_key(conversation);
+        let orchestrator_active = self.activity.lock_running().contains_key(conversation);
         let work_is_active = orchestrator_active
             || self.activity.plan_running(conversation)
             || self.activity.review_running(conversation);
@@ -398,6 +393,7 @@ fn check_out_preserved_branch(store: &Store, project: &Path, record: &SessionBra
 mod tests {
     use super::*;
     use crate::lean::core::integration::WriterIntegration;
+    use crate::lean::plan_tests::analysis_spec;
 
     mod compact;
     mod preserve;
@@ -600,21 +596,17 @@ mod tests {
         let state = directory.path().join("state");
         let core = Core::open_example(&state);
         let conversation = core.store.test_conversation(&project);
-        core.store
-            .append_event(
-                &conversation.id,
-                None,
-                None,
-                "session_started",
-                &json!({"branch":"main"}),
-            )
-            .unwrap();
-        let spec: TaskContract = serde_json::from_value(json!({"id":"session-context","title":"Context","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Read source","change_kind":"none","kind":"analysis"})).unwrap();
+        core.store.test_session_event(
+            &conversation.id,
+            "session_started",
+            &json!({"branch":"main"}),
+        );
+        let spec: TaskContract =
+            serde_json::from_value(analysis_spec("session-context", "Context", "Read source"))
+                .unwrap();
         let mut task = core
             .store
-            .add_plan(&conversation.id, &[serde_json::to_value(&spec).unwrap()])
-            .unwrap()
-            .remove(0);
+            .test_task(&conversation.id, &serde_json::to_value(&spec).unwrap());
         task.status = status::FAILED.into();
         task.round = 2;
         task.report = Some("retained checkpoint report".into());
@@ -987,8 +979,7 @@ mod tests {
         git::ok(&project, &["branch", &branch, "main"]).unwrap();
         let payload = json!({"branch": branch});
         core.store
-            .append_event(&conversation.id, None, None, "session_started", &payload)
-            .unwrap();
+            .test_session_event(&conversation.id, "session_started", &payload);
         drop(core);
 
         let reopened = Core::open_example(&state);
@@ -1021,15 +1012,11 @@ mod tests {
                 0,
             )
             .unwrap();
-        core.store
-            .append_event(
-                &conversation.id,
-                None,
-                None,
-                "session_started",
-                &json!({"branch": "main"}),
-            )
-            .unwrap();
+        core.store.test_session_event(
+            &conversation.id,
+            "session_started",
+            &json!({"branch": "main"}),
+        );
 
         let session = core.session_worktree(&conversation.id, &project).unwrap();
         let branch = git::worktree_branch(&session).unwrap();
@@ -1202,10 +1189,7 @@ mod tests {
         let core = Core::open(&directory.path().join("state"), config.clone()).unwrap();
         let conversation = started_session(&core, &project);
         let request = "Create a result file";
-        let _message = core
-            .store
-            .add_message(&conversation.id, "user", request)
-            .unwrap();
+        let _message = core.store.test_user_message(&conversation.id, request);
         let run = core.store.create_scope(&conversation.id, request).unwrap();
         let spec: TaskContract = serde_json::from_value(json!({
             "id":"writer-one", "title":"Add delivered file", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Create result.txt",
@@ -1215,9 +1199,7 @@ mod tests {
         .unwrap();
         let mut task = core
             .store
-            .add_plan(&conversation.id, &[serde_json::to_value(&spec).unwrap()])
-            .unwrap()
-            .remove(0);
+            .test_task(&conversation.id, &serde_json::to_value(&spec).unwrap());
         core.store
             .bind_plan_scope(&conversation.id, &task.plan_id, &run.id)
             .unwrap();

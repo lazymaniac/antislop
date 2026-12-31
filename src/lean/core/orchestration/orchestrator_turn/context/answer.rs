@@ -132,18 +132,15 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let core = Core::open_example(&directory.path().join("state"));
         let conversation = core.store.create_conversation("fixture").unwrap().id;
-        let tasks = core
-            .store
-            .add_plan(
-                &conversation,
-                &[json!({
-                    "id":"implementation","title":"Implementation","goal":"Deliver the request",
-                    "change_kind":"code","kind":"implementation",
-                    "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],
-                })],
-            )
-            .unwrap();
-        let plan = &tasks[0].plan_id;
+        let task = core.store.test_task(
+            &conversation,
+            &json!({
+                "id":"implementation","title":"Implementation","goal":"Deliver the request",
+                "change_kind":"code","kind":"implementation",
+                "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],
+            }),
+        );
+        let plan = &task.plan_id;
         core.store
             .db()
             .execute(
@@ -177,8 +174,7 @@ mod tests {
         with_rejected_report(|core, conversation, plan, audit, message| {
             let turn = core
                 .store
-                .start_turn(conversation, ORCHESTRATOR, "fixture", message, Some(plan))
-                .unwrap();
+                .test_turn(conversation, ORCHESTRATOR, message, Some(plan));
             let call = |tool, args: Value| {
                 core.agent_tool(conversation, ORCHESTRATOR, &turn.id, tool, &args)
             };
@@ -253,8 +249,7 @@ mod tests {
         with_rejected_report(|core, conversation, plan, audit, message| {
             let turn = core
                 .store
-                .start_turn(conversation, ORCHESTRATOR, "fixture", message, Some(plan))
-                .unwrap();
+                .test_turn(conversation, ORCHESTRATOR, message, Some(plan));
             let newer = core
                 .store
                 .append_event(

@@ -372,11 +372,9 @@ fn delete_session_retains_runtime_names_and_reserves_them() {
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.test_conversation(dir.path()).id;
 
-    let tasks = store
-        .add_plan(&conversation, &[writer_spec("t1", "keep-me")])
-        .unwrap();
-    let reserved_name = tasks[0].checkout.clone();
-    let reserved_identity = CheckoutIdentity::task(&tasks[0].plan_id, &tasks[0].id);
+    let task = store.test_task(&conversation, &writer_spec("t1", "keep-me"));
+    let reserved_name = task.checkout.clone();
+    let reserved_identity = CheckoutIdentity::task(&task.plan_id, &task.id);
 
     store.delete_session(&conversation).unwrap();
     assert!(store.conversation(&conversation).is_err());
@@ -423,11 +421,9 @@ fn task_serialization_and_freshness_ignore_the_checkout_name() {
     let core = Core::open_example(&state);
     let conversation = core.store.test_conversation(&project).id;
 
-    let tasks = core
+    let task = core
         .store
-        .add_plan(&conversation, &[writer_spec("t1", "exact-match")])
-        .unwrap();
-    let task = tasks[0].clone();
+        .test_task(&conversation, &writer_spec("t1", "exact-match"));
 
     // Serialized Task omits `checkout` and is unchanged when `checkout` varies.
     let mut altered = task.clone();

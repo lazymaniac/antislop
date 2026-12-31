@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 
 impl Graph {
     /// The card of `key`; a reviewer sharing its worker's card finds that.
@@ -20,13 +21,31 @@ impl Graph {
         self.frames.iter().find(|frame| frame.key == group)
     }
 
+    pub(in crate::lean::tui::graph) fn nodes_by_key(&self) -> HashMap<&str, &Node> {
+        self.nodes
+            .iter()
+            .map(|node| (node.key.as_str(), node))
+            .collect()
+    }
+
+    pub(in crate::lean::tui::graph) fn routed_edges(
+        &self,
+        include: impl Fn(&Edge) -> bool,
+    ) -> impl Iterator<Item = RoutedEdge<'_>> {
+        let nodes = self.nodes_by_key();
+        self.edges
+            .iter()
+            .filter(move |edge| include(edge))
+            .filter_map(move |edge| Some((edge, self.edge_path(edge, &nodes)?)))
+    }
+
     /// Where an edge runs, if both its ends are shown: its own path when
     /// the layout laid one, else a route between its two cards.
-    pub(in crate::lean::tui::graph) fn edge_path(
+    pub(in crate::lean::tui::graph) fn edge_path<'a>(
         &self,
-        edge: &Edge,
+        edge: &'a Edge,
         nodes: &HashMap<&str, &Node>,
-    ) -> Option<Vec<(u16, u16)>> {
+    ) -> Option<Cow<'a, [(u16, u16)]>> {
         let shown = |key: &str| {
             nodes
                 .get(key)
@@ -37,7 +56,7 @@ impl Graph {
             return None;
         }
         if let Some(path) = &edge.path {
-            return Some(path.clone());
+            return Some(Cow::Borrowed(path));
         }
         let from = nodes.get(edge.from.as_str())?;
         let to = nodes.get(edge.to.as_str())?;
@@ -69,16 +88,18 @@ impl Graph {
             // The route starts in the card's last row, which the card covers,
             // so it turns down out of the card even when the row bottom is
             // right under it.
-            return Some(vec![
+            let start = row_bottom(from.y);
+            let end = row_bottom(to.y);
+            return Some(Cow::Owned(vec![
                 (fx, from.y + from.height),
-                (fx, row_bottom(from.y)),
-                (left, row_bottom(from.y)),
-                (left, row_bottom(to.y)),
-                (tx, row_bottom(to.y)),
+                (fx, start),
+                (left, start),
+                (left, end),
+                (tx, end),
                 (tx, to.y + to.height),
-            ]);
+            ]));
         }
-        Some(path)
+        Some(Cow::Owned(path))
     }
 
     /// The node an arrow key reaches from `key`; `dx` and `dy` are -1, 0 or 1.
@@ -207,18 +228,8 @@ impl Graph {
 
     /// Returns actual routes for visible edges of the given relations.
     pub fn edge_routes(&self, relations: Relations) -> Vec<EdgeRoute<'_>> {
-        let nodes: HashMap<&str, &Node> = self
-            .nodes
-            .iter()
-            .map(|node| (node.key.as_str(), node))
-            .collect();
-        self.edges
-            .iter()
-            .filter(|edge| relations.shows(edge, None))
-            .filter_map(|edge| {
-                let path = self.edge_path(edge, &nodes)?;
-                Some((edge.from.as_str(), edge.to.as_str(), path))
-            })
+        self.routed_edges(|edge| relations.shows(edge, None))
+            .map(|(edge, path)| (edge.from.as_str(), edge.to.as_str(), path.into_owned()))
             .collect()
     }
 

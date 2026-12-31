@@ -13,9 +13,7 @@ fn fixture_for(dependent: bool) -> (tempfile::TempDir, Store, String, String, Ve
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.test_conversation(dir.path()).id;
-    let _message = store
-        .add_message(&conversation, "user", "Deliver local behavior")
-        .unwrap();
+    let _message = store.test_user_message(&conversation, "Deliver local behavior");
     let run = store
         .create_scope(&conversation, "Deliver local behavior")
         .unwrap();
@@ -491,14 +489,12 @@ fn an_accepted_plan_keeps_approved_tasks_whose_contracts_did_not_change() {
 
     // Kept again, the result still names the task that produced it.
     std::thread::sleep(std::time::Duration::from_millis(3));
-    let third = store
-        .add_plan(&conversation, &[first[0].spec.clone()])
-        .unwrap();
+    let third = store.test_task(&conversation, &first[0].spec);
     store
-        .bind_plan_scope(&conversation, &third[0].plan_id, &run)
+        .bind_plan_scope(&conversation, &third.plan_id, &run)
         .unwrap();
-    store.queue_plan(&conversation, &third[0].plan_id).unwrap();
-    let kept = &store.plan(&third[0].plan_id).unwrap()[0];
+    store.queue_plan(&conversation, &third.plan_id).unwrap();
+    let kept = &store.plan(&third.plan_id).unwrap()[0];
     assert_eq!(kept.status, "approved");
     assert_eq!(
         kept.feedback.as_ref().unwrap()["carried_from"],
@@ -514,10 +510,8 @@ fn approved_work_answered_other_requirements_runs_again() {
     store.update_task(&first[0]).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(3));
     let other = store.create_scope(&conversation, "Other behavior").unwrap();
-    let second = store
-        .add_plan(&conversation, &[first[0].spec.clone()])
-        .unwrap();
-    let plan = second[0].plan_id.clone();
+    let second = store.test_task(&conversation, &first[0].spec);
+    let plan = second.plan_id.clone();
     store
         .bind_plan_scope(&conversation, &plan, &other.id)
         .unwrap();
@@ -550,14 +544,12 @@ fn changed_requirements_recheck_the_original_report_without_repeating_the_worker
     let other = store
         .create_scope(&conversation, "Assess extra acceptance criteria")
         .unwrap();
-    let second = store
-        .add_plan(&conversation, &[first[0].spec.clone()])
-        .unwrap();
+    let second = store.test_task(&conversation, &first[0].spec);
     store
-        .bind_plan_scope(&conversation, &second[0].plan_id, &other.id)
+        .bind_plan_scope(&conversation, &second.plan_id, &other.id)
         .unwrap();
-    store.queue_plan(&conversation, &second[0].plan_id).unwrap();
-    let task = store.task_by_id(&second[0].id).unwrap().unwrap();
+    store.queue_plan(&conversation, &second.plan_id).unwrap();
+    let task = store.task_by_id(&second.id).unwrap().unwrap();
     assert_eq!(task.status, "queued");
     assert!(task.verdict.is_none());
     assert_eq!(task.feedback.as_ref().unwrap()["resume_role"], "reviewer");
@@ -608,12 +600,12 @@ fn a_changed_project_input_outside_legacy_scope_invalidates_a_report() {
     std::fs::write(project.join("input.txt"), "changed source").unwrap();
     let mut current_spec = first[0].spec.clone();
     current_spec.as_object_mut().unwrap().remove("scope");
-    let second = store.add_plan(&conversation, &[current_spec]).unwrap();
+    let second = store.test_task(&conversation, &current_spec);
     store
-        .bind_plan_scope(&conversation, &second[0].plan_id, &run)
+        .bind_plan_scope(&conversation, &second.plan_id, &run)
         .unwrap();
-    store.queue_plan(&conversation, &second[0].plan_id).unwrap();
-    let task = store.task_by_id(&second[0].id).unwrap().unwrap();
+    store.queue_plan(&conversation, &second.plan_id).unwrap();
+    let task = store.task_by_id(&second.id).unwrap().unwrap();
     assert_eq!(task.status, "queued");
     assert_eq!(task.feedback.as_ref().unwrap()["resume_role"], "reviewer");
     let events = store.events_since(&conversation, 0, 1000).unwrap();

@@ -26,9 +26,7 @@ fn record_completion(core: &Core, id: &str, branch: &str, completion: serde_json
         ("session_started", json!({"branch": branch})),
         ("session_completed", completion),
     ] {
-        core.store
-            .append_event(id, None, None, kind, &payload)
-            .unwrap();
+        core.store.test_session_event(id, kind, &payload);
     }
 }
 
@@ -100,10 +98,7 @@ impl Completed {
     }
 
     fn assert_merge(&self, core: &std::sync::Arc<Core>) {
-        let turn = core
-            .store
-            .start_turn(&self.id, ORCHESTRATOR, "fixture", 0, None)
-            .unwrap();
+        let turn = core.store.test_turn(&self.id, ORCHESTRATOR, 0, None);
         let merged = core
             .agent_tool(
                 &self.id,
@@ -124,8 +119,7 @@ impl Completed {
         git::ok(&self.project, &["branch", &self.branch, &self.commit]).unwrap();
         let payload = json!({"branch": self.former});
         core.store
-            .append_event(&self.id, None, None, "session_started", &payload)
-            .unwrap();
+            .test_session_event(&self.id, "session_started", &payload);
         std::fs::remove_file(core.session_branch_path(&self.id).unwrap()).unwrap();
         let tree = core.session_worktree(&self.id, &self.project).unwrap();
         assert_eq!(git::worktree_branch(&tree).unwrap(), self.branch);

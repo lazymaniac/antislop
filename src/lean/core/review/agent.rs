@@ -21,11 +21,7 @@ impl Core {
         let _lifecycle = self.locks.lifecycle();
         self.store.conversation(conversation)?;
         self.require_accepting()?;
-        let mut jobs = self
-            .activity
-            .agent_reviews
-            .lock()
-            .expect("agent reviews mutex");
+        let mut jobs = self.activity.lock_agent_reviews();
         if jobs.contains_key(conversation) {
             return Ok(None);
         }
@@ -45,11 +41,7 @@ impl Core {
     }
 
     fn clear_agent_review(&self, conversation: &str) {
-        self.activity
-            .agent_reviews
-            .lock()
-            .expect("agent reviews mutex")
-            .remove(conversation);
+        self.activity.lock_agent_reviews().remove(conversation);
     }
 }
 
@@ -64,11 +56,7 @@ fn run_review_queue(core: Arc<Core>, conversation: String, cancel: Arc<AtomicBoo
 }
 
 fn next_review_role(core: &Core, conversation: &str, cancel: &AtomicBool) -> Option<&'static str> {
-    let mut jobs = core
-        .activity
-        .agent_reviews
-        .lock()
-        .expect("agent reviews mutex");
+    let mut jobs = core.activity.lock_agent_reviews();
     let role = [PLAN_REVIEWER, AUDITOR].into_iter().find(|role| {
         !core.park_recovering(conversation, role)
             && (core

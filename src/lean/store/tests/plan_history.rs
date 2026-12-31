@@ -18,42 +18,25 @@ fn plan_history_loads_only_its_plan_turns_and_task_role_fallbacks_in_order() {
     let unrelated_plan = store.add_plan(&conversation.id, &unrelated_spec).unwrap();
     let unrelated = &unrelated_plan[0];
 
-    let target_turn = store
-        .start_turn(
-            &conversation.id,
-            "orchestrator",
-            "fixture",
-            0,
-            Some(&target.plan_id),
-        )
-        .unwrap();
-    let fallback_turn = store
-        .start_turn(
-            &conversation.id,
-            &format!("reviewer:{}", target.id),
-            "fixture",
-            0,
-            None,
-        )
-        .unwrap();
-    store
-        .start_turn(
-            &conversation.id,
-            &format!("worker:{}", unrelated.id),
-            "fixture",
-            0,
-            None,
-        )
-        .unwrap();
-    store
-        .start_turn(
-            &conversation.id,
-            "orchestrator",
-            "fixture",
-            0,
-            Some(&unrelated.plan_id),
-        )
-        .unwrap();
+    let target_turn = store.test_turn(&conversation.id, "orchestrator", 0, Some(&target.plan_id));
+    let fallback_turn = store.test_turn(
+        &conversation.id,
+        &format!("reviewer:{}", target.id),
+        0,
+        None,
+    );
+    store.test_turn(
+        &conversation.id,
+        &format!("worker:{}", unrelated.id),
+        0,
+        None,
+    );
+    store.test_turn(
+        &conversation.id,
+        "orchestrator",
+        0,
+        Some(&unrelated.plan_id),
+    );
 
     let history = store
         .plan_history(&conversation.id, &target.plan_id)
@@ -72,13 +55,7 @@ fn plan_history_cost_as_conversation_turns_grow() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/project").unwrap();
-    let task = store
-        .add_plan(
-            &conversation.id,
-            &[serde_json::json!({"id":"target","title":"Target","goal":"Measure targeted history","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"done"}]})],
-        )
-        .unwrap()
-        .remove(0);
+    let task = store.test_task(&conversation.id, &serde_json::json!({"id":"target","title":"Target","goal":"Measure targeted history","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"done"}]}));
     let db_path = dir.path().join("core.db");
     {
         let db = store.db();
@@ -197,15 +174,11 @@ fn plan_history_cost_as_conversation_turns_grow() {
         let conversation_id = conversation.id.clone();
         let worker = std::thread::spawn(move || {
             let start = Instant::now();
-            writer
-                .append_event(
-                    &conversation_id,
-                    None,
-                    None,
-                    "measurement",
-                    &serde_json::json!({"round":index}),
-                )
-                .unwrap();
+            writer.test_session_event(
+                &conversation_id,
+                "measurement",
+                &serde_json::json!({"round":index}),
+            );
             wait_tx.send(start.elapsed()).unwrap();
         });
         std::thread::sleep(Duration::from_millis(10));

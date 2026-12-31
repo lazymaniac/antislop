@@ -3,7 +3,7 @@ use crate::lean::daemon::ConversationRequest;
 use crate::lean::store::{ApprovalRequest, Mail, Turn, WorkflowAssignment};
 use crate::lean::turn_result::TurnResult;
 use crate::lean::{
-    AUDITOR, PLAN_REVIEWER, RecoveryAction, Startup, Task, TaskRecoveryRequest, TurnStatus, git,
+    AUDITOR, PLAN_REVIEWER, RecoveryAction, Startup, Task, TaskRecoveryRequest, git,
 };
 use rusqlite::params;
 
@@ -297,10 +297,7 @@ fn stop_after_verdict(
 fn a_recorded_proposal_verdict_is_published_without_another_review() {
     let fixture = fixture(AgentSet::NONE);
     let store = &fixture.core.store;
-    let task = store
-        .add_plan(&fixture.conversation, &[contract("Inspect")])
-        .unwrap()
-        .remove(0);
+    let task = store.test_task(&fixture.conversation, &contract("Inspect"));
     let scope = store
         .create_scope(&fixture.conversation, "Inspect the project")
         .unwrap();
@@ -352,9 +349,7 @@ fn record_verdict_of(fixture: &Fixture, kind: &str) {
 
 pub(super) fn confirm_interview(fixture: &Fixture) {
     let store = &fixture.core.store;
-    let message = store
-        .add_message(&fixture.conversation, "user", "Inspect the project")
-        .unwrap();
+    let message = store.test_user_message(&fixture.conversation, "Inspect the project");
     store
         .interview_summary(&fixture.conversation, &message.text, message.seq)
         .unwrap();
@@ -373,9 +368,7 @@ fn held_revision() -> (Fixture, String, String) {
         let asked = store
             .start_turn(&fixture.conversation, "orchestrator", "codex", 0, None)
             .unwrap();
-        store
-            .finish_turn(&asked.id, TurnStatus::Done, None)
-            .unwrap();
+        store.test_turn_done(&asked.id);
         store
             .db()
             .execute(
@@ -465,10 +458,7 @@ fn written_change(fixture: &Fixture) -> Task {
     spec["kind"] = json!("implementation");
     spec["change_kind"] = json!("code");
     let store = &fixture.core.store;
-    let mut task = store
-        .add_plan(&fixture.conversation, &[spec])
-        .unwrap()
-        .remove(0);
+    let mut task = store.test_task(&fixture.conversation, &spec);
     task.status = "needs_user".into();
     task.base = Some(base);
     task.result = Some(result);
@@ -708,10 +698,7 @@ fn a_held_queued_review_consumes_its_request_once() {
 
 fn audited_plan(fixture: &Fixture) -> String {
     let store = &fixture.core.store;
-    let task = store
-        .add_plan(&fixture.conversation, &[contract("Inspect")])
-        .unwrap()
-        .remove(0);
+    let task = store.test_task(&fixture.conversation, &contract("Inspect"));
     let scope = store
         .create_scope(&fixture.conversation, "Inspect the project")
         .unwrap();

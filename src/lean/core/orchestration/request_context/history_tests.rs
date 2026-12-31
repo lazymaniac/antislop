@@ -11,8 +11,7 @@ fn conversation_over_the_limit() -> (TempDir, Arc<Core>, String, Vec<u64>) {
         .map(|number| {
             let repeats = if number % 2 == 0 { 400 } else { 120 };
             let text = format!("message {number:02} {}", "é👩‍💻".repeat(repeats));
-            let message = core.store.add_message(&conversation, "user", &text);
-            message.unwrap().seq
+            core.store.test_user_message(&conversation, &text).seq
         })
         .collect();
     (directory, core, conversation, seqs)
@@ -74,8 +73,7 @@ fn history_that_renders_to(bytes: usize) -> RetainedHistory {
     let (_directory, core, conversation) = Core::example_session();
     let add = |length: usize| {
         let text = "x".repeat(length);
-        let message = core.store.add_message(&conversation, "user", &text);
-        message.unwrap().seq
+        core.store.test_user_message(&conversation, &text).seq
     };
     let full_messages: Vec<u64> = (0..33).map(|_| add(1950)).collect();
     let newest = full_messages[full_messages.len() - 1];

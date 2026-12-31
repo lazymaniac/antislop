@@ -5,7 +5,7 @@ const DOWN: u8 = 2;
 const LEFT: u8 = 4;
 const RIGHT: u8 = 8;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct Cell {
     lines: u8,
     ch: Option<String>,
@@ -35,43 +35,22 @@ impl Canvas {
             origin_y,
             width,
             height,
-            cells: vec![
-                Cell {
-                    lines: 0,
-                    ch: None,
-                    style: Style::default(),
-                };
-                usize::from(width) * usize::from(height)
-            ],
+            cells: vec![Cell::default(); usize::from(width) * usize::from(height)],
         }
+    }
+
+    fn index(&self, x: u16, y: u16) -> Option<usize> {
+        if !self.column_visible(x) || !self.row_visible(y) {
+            return None;
+        }
+        let column = usize::from(x - self.origin_x);
+        let row = usize::from(y - self.origin_y);
+        Some(row * usize::from(self.width) + column)
     }
 
     pub(super) fn cell(&mut self, x: u16, y: u16) -> Option<&mut Cell> {
-        if x >= self.origin_x
-            && x < self.origin_x.saturating_add(self.width)
-            && y >= self.origin_y
-            && y < self.origin_y.saturating_add(self.height)
-        {
-            let lx = usize::from(x - self.origin_x);
-            let ly = usize::from(y - self.origin_y);
-            Some(&mut self.cells[ly * usize::from(self.width) + lx])
-        } else {
-            None
-        }
-    }
-
-    fn get_cell(&self, x: u16, y: u16) -> Option<&Cell> {
-        if x >= self.origin_x
-            && x < self.origin_x.saturating_add(self.width)
-            && y >= self.origin_y
-            && y < self.origin_y.saturating_add(self.height)
-        {
-            let lx = usize::from(x - self.origin_x);
-            let ly = usize::from(y - self.origin_y);
-            Some(&self.cells[ly * usize::from(self.width) + lx])
-        } else {
-            None
-        }
+        let index = self.index(x, y)?;
+        Some(&mut self.cells[index])
     }
 
     pub(super) fn put(&mut self, x: u16, y: u16, ch: char, style: Style) {
@@ -108,13 +87,9 @@ impl Canvas {
             return;
         }
         for pair in points.windows(2) {
-            self.segment(pair[0], pair[1], style);
+            self.horizontal(pair[0], pair[1], style);
+            self.vertical(pair[0], pair[1], style);
         }
-    }
-
-    fn segment(&mut self, from: (u16, u16), to: (u16, u16), style: Style) {
-        self.horizontal(from, to, style);
-        self.vertical(from, to, style);
     }
 
     fn horizontal(&mut self, from: (u16, u16), to: (u16, u16), style: Style) {
@@ -198,9 +173,10 @@ impl Canvas {
         for row in 0..area.height {
             for column in 0..area.width {
                 let (x, y) = (left + column, top + row);
-                if let Some(cell) = self.get_cell(x, y)
+                if let Some(index) = self.index(x, y)
                     && let Some(target) = buffer.cell_mut((area.x + column, area.y + row))
                 {
+                    let cell = &self.cells[index];
                     let glyph = if cell.ch.is_none() && theme.ascii {
                         if cell.lines == 0 {
                             " "
@@ -221,15 +197,11 @@ impl Canvas {
     }
 
     pub fn lines(&self) -> Vec<String> {
-        (0..self.height)
-            .map(|y| {
-                let line: String = (0..self.width)
-                    .map(|x| {
-                        Self::glyph(
-                            &self.cells[usize::from(y) * usize::from(self.width) + usize::from(x)],
-                        )
-                    })
-                    .collect();
+        let width = usize::from(self.width);
+        (0..usize::from(self.height))
+            .map(|row| {
+                let cells = &self.cells[row * width..(row + 1) * width];
+                let line: String = cells.iter().map(Self::glyph).collect();
                 line.trim_end().to_owned()
             })
             .collect()

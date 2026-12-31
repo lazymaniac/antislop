@@ -1,23 +1,20 @@
 use super::*;
+use crate::lean::plan_tests::analysis_spec;
 
 pub(super) fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Vec<Task>) {
     let (directory, core, conversation) = Core::example_session();
-    let message = core
-        .store
-        .add_message(
-            &conversation,
-            "user",
-            "Retain complete evidence and amend the report.",
-        )
-        .unwrap();
+    let message = core.store.test_user_message(
+        &conversation,
+        "Retain complete evidence and amend the report.",
+    );
     let run = core
         .store
         .create_scope(&conversation, &message.text)
         .unwrap();
     let tasks = core.store.add_plan(&conversation,&[
-        json!({"id":"baseline","title":"Baseline","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Measure and report","change_kind": "none", "kind":"analysis",}),
+        analysis_spec("baseline", "Baseline", "Measure and report"),
         json!({"id":"consumer","title":"Consumer","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Read complete evidence","change_kind": "none", "kind":"analysis","depends_on":["baseline"],}),
-        json!({"id":"sibling","title":"Sibling","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Other report","change_kind": "none", "kind":"analysis",}),
+        analysis_spec("sibling", "Sibling", "Other report"),
     ]).unwrap();
     core.store
         .bind_plan_scope(&conversation, &tasks[0].plan_id, &run.id)
@@ -38,8 +35,7 @@ pub(super) fn start(
     );
     let turn = core
         .store
-        .start_turn(conversation, &role, "fixture", 0, Some(&task.plan_id))
-        .unwrap();
+        .test_turn(conversation, &role, 0, Some(&task.plan_id));
     (role, turn)
 }
 
@@ -80,9 +76,7 @@ fn old_input_report_and_raw_evidence_survive_amendment_replan_and_reopen() {
             .unwrap()
             .contains("actual unit output")
     );
-    core.store
-        .finish_turn(&original.id, store::TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&original.id);
     core.store
         .db()
         .execute(
@@ -107,9 +101,7 @@ fn old_input_report_and_raw_evidence_survive_amendment_replan_and_reopen() {
     assert_eq!(empty["state"], "no_current_result");
     assert_eq!(empty["report_history"][0]["result_ref"], original.id);
     core.agent_tool(&conversation,&role,&amendment.id,"complete",&json!({"summary":"Amended one finding","report":"Correction to finding 9; original is retained.","evidence":[id]})).unwrap();
-    core.store
-        .finish_turn(&amendment.id, store::TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&amendment.id);
     tasks[0].status = status::APPROVED.into();
     core.store.update_task(&tasks[0]).unwrap();
     // Carry the result into a new plan; the original producer stays immutable.
@@ -402,9 +394,7 @@ fn a_new_producers_amendment_does_not_hide_the_carried_original() {
             },
         )
         .unwrap();
-    core.store
-        .finish_turn(&original.id, store::TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&original.id);
     tasks[0].status = status::APPROVED.into();
     core.store.update_task(&tasks[0]).unwrap();
     let specs = tasks.iter().map(|t| t.spec.clone()).collect::<Vec<_>>();
@@ -425,9 +415,7 @@ fn a_new_producers_amendment_does_not_hide_the_carried_original() {
             },
         )
         .unwrap();
-    core.store
-        .finish_turn(&amendment.id, store::TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&amendment.id);
     next[0].status = status::APPROVED.into();
     core.store.update_task(&next[0]).unwrap();
     let (role, reader) = start(&core, &conversation, &next[1], true);
@@ -518,9 +506,7 @@ fn reference_diagnostics_distinguish_typos_wrong_dependency_and_reference_kind()
                 },
             )
             .unwrap();
-        core.store
-            .finish_turn(&turn.id, store::TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&turn.id);
         tasks[index].status = status::APPROVED.into();
         core.store.update_task(&tasks[index]).unwrap();
     }
@@ -582,17 +568,13 @@ fn evidence_context_survives_an_amendment_that_omits_its_execution_references() 
         &json!({"summary":"Executed","report":"Success"}),
     )
     .unwrap();
-    core.store
-        .finish_turn(&original.id, store::TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&original.id);
     tasks[0].round = 2;
     core.store.update_task(&tasks[0]).unwrap();
     let (role, amendment) = start(&core, &conversation, &tasks[0], false);
     // Reproduce an amended report that accidentally loses its earlier links.
     core.agent_tool(&conversation, &role, &amendment.id, "complete", &json!({"summary":"Fixture corrected","report":"Only the test fixture changed; no new trial."})).unwrap();
-    core.store
-        .finish_turn(&amendment.id, store::TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&amendment.id);
     // Q3: the amendment auto-retains the generation's evidence with no
     // explicit reference to copy.
     let retained = core.store.result_evidence(&amendment.id).unwrap();
@@ -627,9 +609,7 @@ fn evidence_context_survives_an_amendment_that_omits_its_execution_references() 
             .record_evidence(&many.id, &format!("check-{i}"), "raw")
             .unwrap();
     }
-    core.store
-        .finish_turn(&many.id, store::TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&many.id);
     let manifest = core.store.task_evidence_context(&tasks[0].id, 0).unwrap();
     assert_eq!(manifest.len(), 64);
     assert!(manifest.iter().all(|e| e.producer_turn == many.id));
@@ -645,9 +625,7 @@ fn blocked_worker_history_remains_readable_without_becoming_a_completed_result()
     core.agent_tool(&conversation, &role, &blocked.id, "report_blocker", &json!({
         "report":report, "resume_condition":"Read the preserved record before continuing analysis", "unblocked_work_remaining":false
     })).unwrap();
-    core.store
-        .finish_turn(&blocked.id, store::TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&blocked.id);
     tasks[0].report = Some(report.clone());
     core.store.update_task(&tasks[0]).unwrap();
     assert!(core.store.completed_task_result(&tasks[0]).is_err());
@@ -656,14 +634,7 @@ fn blocked_worker_history_remains_readable_without_becoming_a_completed_result()
     for coordinator in [ORCHESTRATOR, COMMENT_ORCHESTRATOR] {
         let turn = core
             .store
-            .start_turn(
-                &conversation,
-                coordinator,
-                "fixture",
-                0,
-                Some(&tasks[0].plan_id),
-            )
-            .unwrap();
+            .test_turn(&conversation, coordinator, 0, Some(&tasks[0].plan_id));
         let page = core
             .agent_tool(
                 &conversation,
@@ -683,9 +654,7 @@ fn blocked_worker_history_remains_readable_without_becoming_a_completed_result()
                 .unwrap()
                 .starts_with("Preserved failed qualification")
         );
-        core.store
-            .finish_turn(&turn.id, store::TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&turn.id);
     }
     // Both the next worker and its reviewer need the full record, not just a handoff.
     tasks[0].round = 2;
@@ -715,9 +684,7 @@ fn blocked_worker_history_remains_readable_without_becoming_a_completed_result()
             args["cursor"] = page["cursor"].clone();
         }
         assert_eq!(full, report);
-        core.store
-            .finish_turn(&reader.id, store::TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&reader.id);
     }
 
     core.store
@@ -817,12 +784,7 @@ fn harmless_source_arguments_are_accepted_and_a_missing_review_is_an_answer() {
 fn a_reviewer_gets_the_scenario_back_and_only_required_proof_is_checked() {
     let (_directory, core, conversation) = Core::example_session();
     let mut task = core
-        .store
-        .add_plan(&conversation, &[
-            json!({"id":"fix","title":"Fix","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Fix it","change_kind":"code","kind":"implementation"}),
-        ])
-        .unwrap()
-        .remove(0);
+        .store.test_task(&conversation, &json!({"id":"fix","title":"Fix","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Fix it","change_kind":"code","kind":"implementation"}));
     let call = |role: &str, turn: &store::Turn, tool: &str, args: Value| {
         core.agent_tool(&conversation, role, &turn.id, tool, &args)
     };
@@ -851,9 +813,7 @@ fn a_reviewer_gets_the_scenario_back_and_only_required_proof_is_checked() {
         {"check":"C1","severity":"high","issue":"It fails","where":"a.rs:1","reproduction":{"scenario":"Run the tool\nwith Zażółć","evidence":failing["evidence"]["id"]}}
     ]}))
     .unwrap();
-    core.store
-        .finish_turn(&turn.id, TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&turn.id);
     let (_, verdict) = {
         task.round = 2;
         core.store.update_task(&task).unwrap();
@@ -927,9 +887,7 @@ fn automatic_evidence_never_blocks_a_completion() {
             &json!({"summary":"done","report":"done","evidence":[oldest]}),
         )
         .unwrap();
-        core.store
-            .finish_turn(&turn.id, TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&turn.id);
         let kept = core.store.result_evidence(&turn.id).unwrap();
         assert!(kept.iter().any(|record| json!(record.id) == oldest));
     }

@@ -822,9 +822,7 @@ fn receipt_allows_same_conversation_without_an_old_edge_but_denies_foreign_conve
         let mut task = f
             .core
             .store
-            .add_plan(&conversation, &[serde_json::to_value(&spec).unwrap()])
-            .unwrap()
-            .remove(0);
+            .test_task(&conversation, &serde_json::to_value(&spec).unwrap());
         let result = writer_worktree(&f.core, &mut task, &spec, &f.project);
         assert_eq!(result.is_err(), foreign);
         assert_eq!(
@@ -1359,9 +1357,7 @@ fn inconsistent_checkpoint_recovery_requires_unambiguous_task_history() {
         .unwrap();
         let mut task = core
             .store
-            .add_plan(&conversation, &[serde_json::to_value(&spec).unwrap()])
-            .unwrap()
-            .remove(0);
+            .test_task(&conversation, &serde_json::to_value(&spec).unwrap());
         let writer = writer_worktree(&core, &mut task, &spec, &project)
             .unwrap()
             .unwrap();
@@ -1484,9 +1480,7 @@ fn replay_recorded_artifact_checkpoint_through_core() {
     .unwrap();
     let mut task = core
         .store
-        .add_plan(&conversation, &[serde_json::to_value(&spec).unwrap()])
-        .unwrap()
-        .remove(0);
+        .test_task(&conversation, &serde_json::to_value(&spec).unwrap());
     for record in input["history"].as_array().unwrap() {
         task.round = serde_json::from_value(record["round"].clone()).unwrap();
         task.base = Some(record["base"].as_str().unwrap().into());

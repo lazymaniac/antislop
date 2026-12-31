@@ -403,18 +403,14 @@ mod tests {
         std::fs::create_dir(&project).unwrap();
         let core = Core::open_example(&directory.join("state"));
         let conversation = core.store.test_conversation(&project).id;
-        let task = core
-            .store
-            .add_plan(
-                &conversation,
-                &[json!({
-                    "id":"reader", "title":"Read files", "goal":"Report the layout",
-                    "kind":"analysis", "change_kind":"none",
-                    "acceptance_criteria":[{"id":"C1","text":"The layout is reported"}]
-                })],
-            )
-            .unwrap()
-            .remove(0);
+        let task = core.store.test_task(
+            &conversation,
+            &json!({
+                "id":"reader", "title":"Read files", "goal":"Report the layout",
+                "kind":"analysis", "change_kind":"none",
+                "acceptance_criteria":[{"id":"C1","text":"The layout is reported"}]
+            }),
+        );
         (core, conversation, task)
     }
 
@@ -441,9 +437,7 @@ mod tests {
         core.store
             .save_turn_result(&turn.id, &result(&turn.id))
             .unwrap();
-        core.store
-            .finish_turn(&turn.id, TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&turn.id);
         turn.id
     }
 
@@ -467,18 +461,14 @@ mod tests {
             let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
             let core = Core::open_example(&directory.path().join("state"));
             let conversation = core.store.test_conversation(&project).id;
-            let mut task = core
-                .store
-                .add_plan(
-                    &conversation,
-                    &[json!({
-                        "id":"writer", "title":"Add greeting", "goal":"Create hello.txt",
-                        "kind":"implementation", "change_kind":"code",
-                        "acceptance_criteria":[{"id":"C1","text":"The file exists"}]
-                    })],
-                )
-                .unwrap()
-                .remove(0);
+            let mut task = core.store.test_task(
+                &conversation,
+                &json!({
+                    "id":"writer", "title":"Add greeting", "goal":"Create hello.txt",
+                    "kind":"implementation", "change_kind":"code",
+                    "acceptance_criteria":[{"id":"C1","text":"The file exists"}]
+                }),
+            );
             let spec: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
             let worktree = worker::writer_worktree(&core, &mut task, &spec, &project)
                 .unwrap()

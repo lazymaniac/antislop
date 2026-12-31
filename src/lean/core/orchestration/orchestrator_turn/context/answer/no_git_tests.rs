@@ -12,10 +12,7 @@ fn requirements_name_no_branch_without_git() {
     let config = Config::from_toml(config).unwrap();
     let core = Core::open(&directory.path().join("state"), config).unwrap();
     let conversation = core.start(&project).unwrap().id;
-    let asked = core
-        .store
-        .add_message(&conversation, "user", "Review it")
-        .unwrap();
+    let asked = core.store.test_user_message(&conversation, "Review it");
     let context = prepare(&core, &conversation, asked.seq, None).unwrap();
     let requirements = TurnResult::Requirements {
         markdown: "Review the project.".into(),

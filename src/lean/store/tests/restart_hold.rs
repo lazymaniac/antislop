@@ -140,10 +140,7 @@ fn open_core(state: &Path, startup: Startup) -> Arc<Core> {
 /// A conversation whose orchestrator turn the next start finds cut off.
 fn cut_off_conversation(core: &Core, project: &str) -> String {
     let conversation = core.store.create_conversation(project).unwrap().id;
-    let message = core
-        .store
-        .add_message(&conversation, "user", "what next?")
-        .unwrap();
+    let message = core.store.test_user_message(&conversation, "what next?");
     core.store
         .start_turn(&conversation, "orchestrator", "codex", message.seq, None)
         .unwrap();

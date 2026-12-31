@@ -35,17 +35,9 @@ fn fail_task(
 
 fn restart_agent(core: &Arc<Core>, conversation: &str, task: &Task) {
     let restart = {
-        let mut active = core
-            .activity
-            .task_cancels
-            .lock()
-            .expect("task cancel mutex");
+        let mut active = core.activity.lock_task_cancels();
         active.remove(&task.id);
-        core.activity
-            .task_restarts
-            .lock()
-            .expect("task restart mutex")
-            .remove(&task.id)
+        core.activity.lock_task_restarts().remove(&task.id)
     };
     if let Some(mut request) = restart {
         let result = core

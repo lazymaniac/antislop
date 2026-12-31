@@ -18,8 +18,7 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>, String, String) {
     let core = Core::open(&dir.path().join("state"), config).unwrap();
     let conversation = core.store.test_conversation(&project).id;
     core.store
-        .add_message(&conversation, "user", "Inspect the input")
-        .unwrap();
+        .test_user_message(&conversation, "Inspect the input");
     core.store
         .db()
         .execute(
@@ -32,11 +31,7 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>, String, String) {
         .create_scope(&conversation, "Inspect the input")
         .unwrap();
     let spec = json!({"id":"a","title":"A","goal":"Inspect input","kind":"analysis","change_kind":"code","acceptance_criteria":[{"id":"C1","text":"Input inspected"}],"reviewer":{"summary":"Check input"}});
-    let mut source = core
-        .store
-        .add_plan(&conversation, std::slice::from_ref(&spec))
-        .unwrap()
-        .remove(0);
+    let mut source = core.store.test_task(&conversation, &spec);
     core.store
         .bind_plan_scope(&conversation, &source.plan_id, &scope.id)
         .unwrap();
@@ -56,11 +51,7 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>, String, String) {
             rusqlite::params![source.id, revision],
         )
         .unwrap();
-    let target = core
-        .store
-        .add_plan(&conversation, &[spec])
-        .unwrap()
-        .remove(0);
+    let target = core.store.test_task(&conversation, &spec);
     core.store
         .bind_plan_scope(&conversation, &target.plan_id, &scope.id)
         .unwrap();
@@ -122,9 +113,7 @@ fn preparation_releases_plans_and_cancellation_rolls_back_real_queue() {
     assert!(core.delete_session(&conversation, false).is_err());
     assert!(core.is_idle(&other));
     core.pause(&other, true).unwrap();
-    core.store
-        .add_message(&other, "user", "independent work")
-        .unwrap();
+    core.store.test_user_message(&other, "independent work");
     core.delete_session(&other, false).unwrap();
     let starting = core.locks.turn(&conversation, "plan-start");
     assert!(starting.try_lock().is_err());

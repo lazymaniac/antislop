@@ -137,7 +137,7 @@ fn take_by_auditor_turn(fixture: &Fixture) {
     store
         .mark_delivered(conversation, &[asked[0].id], &turn.id)
         .unwrap();
-    store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+    store.test_turn_done(&turn.id);
 }
 
 #[test]

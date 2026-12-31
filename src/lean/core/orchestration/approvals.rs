@@ -27,21 +27,16 @@ pub(in crate::lean) struct ApprovalSeat {
 /// runtime allocated to it. Anything else is a decision for the user or the
 /// orchestrator.
 fn automatic_choice(seat: &ApprovalSeat, approval: &Approval) -> Option<String> {
-    // The runtime's own gateway is how the agent answers the runtime.
-    if approval.mcp_server() == Some(crate::lean::mcp::SERVER) {
-        return approval
+    let allow = || {
+        approval
             .choices
             .iter()
             .find(|choice| choice.decision == Decision::Allow)
-            .map(|choice| choice.id.clone());
-    }
-    // The second step of a choice already made.
-    if approval.kind == Kind::Confirm {
-        return approval
-            .choices
-            .iter()
-            .find(|choice| choice.decision == Decision::Allow)
-            .map(|choice| choice.id.clone());
+            .map(|choice| choice.id.clone())
+    };
+    // The runtime's own gateway and the second step of a choice already made.
+    if approval.mcp_server() == Some(crate::lean::mcp::SERVER) || approval.kind == Kind::Confirm {
+        return allow();
     }
     if approval.kind != Kind::Trust {
         return None;
@@ -52,14 +47,7 @@ fn automatic_choice(seat: &ApprovalSeat, approval: &Approval) -> Option<String> 
         .directories
         .iter()
         .any(|directory| same_directory_target(&target, directory));
-    ours.then(|| {
-        approval
-            .choices
-            .iter()
-            .find(|choice| choice.decision == Decision::Allow)
-            .map(|choice| choice.id.clone())
-    })
-    .flatten()
+    ours.then(allow).flatten()
 }
 
 fn automatic_approval_mode(mode: &str, single_agent: bool) -> bool {

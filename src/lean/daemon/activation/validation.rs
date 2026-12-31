@@ -192,20 +192,10 @@ pub(super) fn check_target(
 }
 
 pub(super) fn run(core: Arc<Core>, mut operation: Activation, cancel: Arc<AtomicBool>) {
-    operation.log = Some(
-        core.state
-            .join("activation-logs")
-            .join(format!("{}-preflight.stderr", crate::hash(&operation.id)))
-            .to_string_lossy()
-            .into_owned(),
-    );
     let result = check_target(&operation, &core.state, &cancel, Some(&core))
         .and_then(|()| check_inputs(&core, &operation));
     let result = (|| -> Result<()> {
-        let _guard = core
-            .runtime_activation_lock
-            .lock()
-            .expect("runtime activation mutex");
+        let _guard = core.lock_activation();
         let current = storage::load(&core.store.db(), Some(&operation.id), false)?;
         if current.is_none_or(|op| op.state != ActivationState::Validating) {
             return Ok(());
@@ -234,10 +224,7 @@ pub(super) fn run(core: Arc<Core>, mut operation: Activation, cancel: Arc<Atomic
     if let Err(error) = result {
         eprintln!("runtime activation {}: {error}", operation.id);
     }
-    core.runtime_activation_cancels
-        .lock()
-        .expect("activation cancellations")
-        .remove(&operation.id);
+    core.lock_activation_cancels().remove(&operation.id);
 }
 
 pub(super) fn recover_processes(core: &Core) -> Result<()> {

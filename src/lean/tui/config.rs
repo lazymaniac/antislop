@@ -313,3 +313,5 @@ impl ConfigEditor {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::{field_index, log_count, logging_wrapper, model_index};

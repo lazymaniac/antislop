@@ -654,18 +654,9 @@ impl<'a> Room<'a> {
     }
 
     fn tubes(&self, stage: &mut Stage, relations: Relations, states: &HashMap<&str, State>) {
-        let nodes = self
-            .graph
-            .nodes
-            .iter()
-            .map(|node| (node.key.as_str(), node))
-            .collect();
         let shown: Vec<_> = self
             .graph
-            .edges
-            .iter()
-            .filter(|edge| relations.shows(edge, Some(self.selected)))
-            .filter_map(|edge| Some((edge, self.graph.edge_path(edge, &nodes)?)))
+            .routed_edges(|edge| relations.shows(edge, Some(self.selected)))
             .collect();
         tubes::paint(
             &mut stage.art,

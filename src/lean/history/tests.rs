@@ -238,13 +238,10 @@ mod round_tests {
         let path = dir.path().join("core.db");
         let store = Store::open(&path).unwrap();
         let conversation = store.create_conversation("project").unwrap();
-        let mut task = store
-            .add_plan(
-                &conversation.id,
-                &[serde_json::json!({"id":"t1","title":"task"})],
-            )
-            .unwrap()
-            .remove(0);
+        let mut task = store.test_task(
+            &conversation.id,
+            &serde_json::json!({"id":"t1","title":"task"}),
+        );
         task.round = 1;
         task.status = "working".into();
         task.report = Some("report one".into());
@@ -468,10 +465,7 @@ mod round_tests {
         let conversation = store.create_conversation("project").unwrap();
 
         // Review A: pinned custom/edited risks for generation 0.
-        let mut task = store
-            .add_plan(&conversation.id, &[spec("a-task", "A goal", "A criteria")])
-            .unwrap()
-            .remove(0);
+        let mut task = store.test_task(&conversation.id, &spec("a-task", "A goal", "A criteria"));
         let a_risks = vec![
             sel("R900", "Original A risk. How to check: inspect A"),
             sel("R901", "Second A risk. How to check: read A"),
@@ -550,13 +544,10 @@ mod round_tests {
         );
 
         // Explicit empty pin remains only goal and criteria.
-        let mut empty = store
-            .add_plan(
-                &conversation.id,
-                &[spec("empty-task", "Empty goal", "Empty criteria")],
-            )
-            .unwrap()
-            .remove(0);
+        let mut empty = store.test_task(
+            &conversation.id,
+            &spec("empty-task", "Empty goal", "Empty criteria"),
+        );
         store.get_or_pin_review_risks(&empty.id, 0, 0, &[]).unwrap();
         empty.round = 1;
         empty.status = "approved".into();
@@ -588,25 +579,17 @@ mod round_tests {
         );
 
         // Genuine legacy review: shipped defaults for the saved spec.
-        let mut legacy = store
-            .add_plan(
-                &conversation.id,
-                &[spec("legacy-task", "Legacy goal", "Legacy criteria")],
-            )
-            .unwrap()
-            .remove(0);
-        let legacy_turn = store
-            .start_turn(
-                &conversation.id,
-                &format!("reviewer:{}", legacy.id),
-                "fixture",
-                0,
-                Some(&legacy.plan_id),
-            )
-            .unwrap();
-        store
-            .finish_turn(&legacy_turn.id, TurnStatus::Done, None)
-            .unwrap();
+        let mut legacy = store.test_task(
+            &conversation.id,
+            &spec("legacy-task", "Legacy goal", "Legacy criteria"),
+        );
+        let legacy_turn = store.test_turn(
+            &conversation.id,
+            &format!("reviewer:{}", legacy.id),
+            0,
+            Some(&legacy.plan_id),
+        );
+        store.test_turn_done(&legacy_turn.id);
         legacy.round = 1;
         legacy.status = "approved".into();
         legacy.verdict = Some(verdict(&["goal", "C1"]));
@@ -627,26 +610,20 @@ mod round_tests {
         assert!(!obligation_ids(&legacy_round).contains(&"R900".to_owned()));
 
         // Unavailable history stays unavailable, with no projection.
-        let unavailable = store
-            .add_plan(
-                &conversation.id,
-                &[spec("unavailable-task", "U goal", "U criteria")],
-            )
-            .unwrap()
-            .remove(0);
+        let unavailable = store.test_task(
+            &conversation.id,
+            &spec("unavailable-task", "U goal", "U criteria"),
+        );
         store
             .db()
             .execute("UPDATE tasks SET round=5 WHERE id=?1", [&unavailable.id])
             .unwrap();
-        let _turn = store
-            .start_turn(
-                &conversation.id,
-                &format!("worker:{}", unavailable.id),
-                "fixture",
-                0,
-                Some(&unavailable.plan_id),
-            )
-            .unwrap();
+        let _turn = store.test_turn(
+            &conversation.id,
+            &format!("worker:{}", unavailable.id),
+            0,
+            Some(&unavailable.plan_id),
+        );
         store
             .db()
             .execute("UPDATE tasks SET round=1 WHERE id=?1", [&unavailable.id])
@@ -657,13 +634,10 @@ mod round_tests {
 
         // Deleting a marked generation's pin payload surfaces failure,
         // never default or Config B text.
-        let mut marked = store
-            .add_plan(
-                &conversation.id,
-                &[spec("marked-task", "Marked goal", "Marked criteria")],
-            )
-            .unwrap()
-            .remove(0);
+        let mut marked = store.test_task(
+            &conversation.id,
+            &spec("marked-task", "Marked goal", "Marked criteria"),
+        );
         store
             .get_or_pin_review_risks(
                 &marked.id,
@@ -710,13 +684,10 @@ mod recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("core.db")).unwrap();
         let conversation = store.create_conversation("project").unwrap();
-        let task = store
-            .add_plan(
-                &conversation.id,
-                &[serde_json::json!({"id":"t1","title":"task"})],
-            )
-            .unwrap()
-            .remove(0);
+        let task = store.test_task(
+            &conversation.id,
+            &serde_json::json!({"id":"t1","title":"task"}),
+        );
         store.db().execute_batch("CREATE TRIGGER reject_scope BEFORE INSERT ON turn_scopes BEGIN SELECT RAISE(ABORT,'scope failure'); END;").unwrap();
         assert!(
             store
@@ -742,13 +713,10 @@ mod recovery_tests {
         let path = dir.path().join("core.db");
         let store = Store::open(&path).unwrap();
         let conversation = store.create_conversation("project").unwrap();
-        let mut task = store
-            .add_plan(
-                &conversation.id,
-                &[serde_json::json!({"id":"t1","title":"task"})],
-            )
-            .unwrap()
-            .remove(0);
+        let mut task = store.test_task(
+            &conversation.id,
+            &serde_json::json!({"id":"t1","title":"task"}),
+        );
         task.round = 7;
         task.status = "working".into();
         store.update_task(&task).unwrap();

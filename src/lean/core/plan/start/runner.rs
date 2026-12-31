@@ -33,7 +33,7 @@ impl Core {
     /// Decides on an audit this runner took under the lock a cancellation needs,
     /// so a cancellation either ends it here or finds it released.
     fn stop_failed_plan(&self, conversation: &str, cancel: &AtomicBool) {
-        let mut plans = self.activity.plans.lock().expect("plans mutex");
+        let mut plans = self.activity.lock_plans();
         if cancel.load(Ordering::SeqCst) {
             self.finish_recovered(conversation, AUDITOR);
         } else {
@@ -102,12 +102,7 @@ impl Core {
     }
 
     fn wait_for_revision_jobs(&self, conversation: &str, cancel: &AtomicBool) {
-        while self
-            .revisions
-            .jobs
-            .lock()
-            .expect("revision jobs mutex")
-            .contains_key(conversation)
+        while self.revisions.lock_jobs().contains_key(conversation)
             && !cancel.load(Ordering::SeqCst)
         {
             std::thread::sleep(std::time::Duration::from_millis(25));
@@ -145,11 +140,7 @@ impl Core {
     }
 
     fn clear_running_plan(&self, conversation: &str) {
-        self.activity
-            .plans
-            .lock()
-            .expect("plans mutex")
-            .remove(conversation);
+        self.activity.lock_plans().remove(conversation);
     }
 
     fn finish_plan_run(
@@ -220,12 +211,7 @@ impl Core {
         snapshot: &AuditedPlanSnapshot,
     ) -> Result<bool> {
         Ok(!cancel.load(Ordering::SeqCst)
-            && (self
-                .revisions
-                .jobs
-                .lock()
-                .expect("revision jobs mutex")
-                .contains_key(conversation)
+            && (self.revisions.lock_jobs().contains_key(conversation)
                 || self.store.plan_revision(plan_id)? != snapshot.revision
                 || task_state_digest(&self.store.plan(plan_id)?) != snapshot.basis
                 || self.has_runnable_dependents(plan_id)?))
@@ -238,7 +224,7 @@ impl Core {
         report: Result<(String, Option<u64>)>,
         cancel: &AtomicBool,
     ) {
-        let mut plans = self.activity.plans.lock().expect("plans mutex");
+        let mut plans = self.activity.lock_plans();
         // Cancellation and the plan-to-orchestrator handoff use this same
         // lock order, so a cancelled plan cannot wake a new uncancelled turn.
         if cancel.load(Ordering::SeqCst) {
@@ -359,7 +345,7 @@ impl Core {
         cancel: &AtomicBool,
     ) -> Option<PendingOrchestration> {
         // Decide under the lock so a message either is seen here or starts a new loop.
-        let mut running = self.activity.running.lock().expect("running mutex");
+        let mut running = self.activity.lock_running();
         if draining(self) || self.recovered_park_holds_orchestration(conversation) {
             running.remove(conversation);
             return None;
@@ -383,11 +369,7 @@ impl Core {
     }
 
     pub(in crate::lean) fn stop_orchestrator(&self, conversation: &str) {
-        self.activity
-            .running
-            .lock()
-            .expect("running mutex")
-            .remove(conversation);
+        self.activity.lock_running().remove(conversation);
     }
 }
 
@@ -429,6 +411,7 @@ fn dependencies_approved(task: &Task, tasks: &[Task]) -> bool {
 mod deferred_tests {
     use super::*;
     use crate::lean::Startup;
+    use crate::lean::plan_tests::analysis_spec;
     use rusqlite::params;
     use serde_json::Value;
     use std::time::{Duration, Instant};
@@ -439,12 +422,7 @@ mod deferred_tests {
         let conversation = core.store.test_conversation(dir).id;
         let task = core
             .store
-            .add_plan(
-                &conversation,
-                &[json!({"id":"done","title":"Done","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Do work","change_kind": "none", "kind":"analysis"})],
-            )
-            .unwrap()
-            .remove(0);
+            .test_task(&conversation, &analysis_spec("done", "Done", "Do work"));
         core.store
             .db()
             .execute(
@@ -720,12 +698,7 @@ mod deferred_tests {
         let conversation = core.store.test_conversation(dir.path()).id;
         let task = core
             .store
-            .add_plan(
-                &conversation,
-                &[json!({"id":"bad","title":"Bad","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Do work","change_kind": "none", "kind":"analysis"})],
-            )
-            .unwrap()
-            .remove(0);
+            .test_task(&conversation, &analysis_spec("bad", "Bad", "Do work"));
         core.store
             .db()
             .execute(
@@ -764,18 +737,18 @@ mod deferred_tests {
     #[test]
     fn held_work_returns_control_instead_of_spinning_the_plan_runner() {
         let (_dir, core, conversation) = Core::example_session();
-        let mut tasks = core.store.add_plan(&conversation, &[json!({"id":"future","title":"Future","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Preserve future work","change_kind": "code", "kind":"implementation","deferred":true})]).unwrap();
-        tasks[0].status = status::QUEUED.into();
-        core.store.update_task(&tasks[0]).unwrap();
+        let mut task = core.store.test_task(&conversation, &json!({"id":"future","title":"Future","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Preserve future work","change_kind": "code", "kind":"implementation","deferred":true}));
+        task.status = status::QUEUED.into();
+        core.store.update_task(&task).unwrap();
         // Suppress only notification delivery; no real provider is started by the test.
         core.activity
             .running
             .lock()
             .unwrap()
             .insert(conversation.clone(), Arc::new(AtomicBool::new(false)));
-        assert!(!core.has_runnable_dependents(&tasks[0].plan_id).unwrap());
+        assert!(!core.has_runnable_dependents(&task.plan_id).unwrap());
         assert!(
-            core.run_plan_cycle(&conversation, &tasks[0].plan_id, &AtomicBool::new(false))
+            core.run_plan_cycle(&conversation, &task.plan_id, &AtomicBool::new(false))
                 .unwrap()
         );
         let reports = core.store.messages_by(&conversation, RUNTIME, 0).unwrap();
@@ -786,7 +759,7 @@ mod deferred_tests {
         );
         assert!(
             core.store
-                .last_turn(&conversation, &format!("worker:{}", tasks[0].id))
+                .last_turn(&conversation, &format!("worker:{}", task.id))
                 .unwrap()
                 .is_none()
         );

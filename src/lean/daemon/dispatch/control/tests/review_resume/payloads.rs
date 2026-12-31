@@ -54,7 +54,7 @@ fn confirm_answered_interview(fixture: &Fixture) {
             None,
         )
         .unwrap();
-    store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+    store.test_turn_done(&turn.id);
 }
 
 fn held_automatic_audit() -> Fixture {
@@ -99,10 +99,7 @@ fn conflicting_change(fixture: &Fixture) -> Task {
     spec["kind"] = json!("implementation");
     spec["change_kind"] = json!("code");
     let store = &fixture.core.store;
-    let mut task = store
-        .add_plan(&fixture.conversation, &[spec.clone()])
-        .unwrap()
-        .remove(0);
+    let mut task = store.test_task(&fixture.conversation, &spec);
     let spec = serde_json::from_value(spec).unwrap();
     let checkout = writer_worktree(&fixture.core, &mut task, &spec, &project)
         .unwrap()

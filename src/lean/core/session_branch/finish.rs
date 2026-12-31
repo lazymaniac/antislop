@@ -12,9 +12,7 @@ impl<'a> FinishLease<'a> {
     pub(super) fn take(core: &'a Core, conversation: &'a str) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         core.activity
-            .finishing
-            .lock()
-            .expect("session finish mutex")
+            .lock_finishing()
             .insert(conversation.to_owned(), cancel.clone());
         Self {
             core,
@@ -28,9 +26,7 @@ impl Drop for FinishLease<'_> {
     fn drop(&mut self) {
         self.core
             .activity
-            .finishing
-            .lock()
-            .expect("session finish mutex")
+            .lock_finishing()
             .remove(self.conversation);
     }
 }
@@ -209,7 +205,7 @@ impl Core {
     /// Finishes the session under its lease, unless work arrived meanwhile.
     fn finish_if_still_idle(&self, conversation: &Conversation) -> Option<Result<()>> {
         // Match plan publication and deletion: plans precede the lifecycle fence.
-        let plans = self.activity.plans.lock().expect("plans mutex");
+        let plans = self.activity.lock_plans();
         let lifecycle = self.locks.lifecycle();
         if !self.is_idle_with_plans(&conversation.id, &plans) {
             return None;
@@ -499,18 +495,10 @@ mod tests {
         let result = core.load_session_branch(&conversation.id).unwrap();
         let foreign_record = core.load_session_branch(&foreign.id).unwrap();
         let spec = json!({"id":"write","title":"Write result","goal":"Write result","kind":"implementation","change_kind":"code","acceptance_criteria":[{"id":"C1","text":"The result is written"}]});
-        let mut retired = core
-            .store
-            .add_plan(&conversation.id, std::slice::from_ref(&spec))
-            .unwrap()
-            .remove(0);
+        let mut retired = core.store.test_task(&conversation.id, &spec);
         retired.status = "superseded".into();
         core.store.update_task(&retired).unwrap();
-        let mut task = core
-            .store
-            .add_plan(&conversation.id, &[spec])
-            .unwrap()
-            .remove(0);
+        let mut task = core.store.test_task(&conversation.id, &spec);
         std::fs::write(result.worktree.join("result.txt"), "complete result").unwrap();
         let task_path = worktree_path(&core.state, &retired).unwrap();
         let task_branch = branch(&retired).unwrap();
@@ -691,11 +679,7 @@ mod tests {
         );
 
         // An unfinished session with a lost ref has no completed commit to read.
-        let mut unfinished = core
-            .store
-            .add_plan(&foreign.id, std::slice::from_ref(&task.spec))
-            .unwrap()
-            .remove(0);
+        let mut unfinished = core.store.test_task(&foreign.id, &task.spec);
         unfinished.status = status::APPROVED.into();
         core.store.update_task(&unfinished).unwrap();
         core.store

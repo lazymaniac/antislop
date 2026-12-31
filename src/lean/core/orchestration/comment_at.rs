@@ -237,7 +237,7 @@ impl Core {
     /// Cancels only orchestration; task workers keep their own cancellation flags.
     pub fn restart_orchestrator(self: &Arc<Self>, conversation: &str) -> Result<()> {
         self.store.conversation(conversation)?;
-        let running = self.activity.running.lock().expect("running mutex");
+        let running = self.activity.lock_running();
         self.store.add_message(
             conversation,
             RUNTIME,
@@ -256,7 +256,7 @@ impl Core {
 
     pub fn cancel(&self, conversation: &str) {
         let recorded = {
-            let _plans = self.activity.plans.lock().expect("plans mutex");
+            let _plans = self.activity.lock_plans();
             let retired = self.retire_unfinished_audit(conversation);
             self.store
                 .record_explicit_cancellation(conversation)
@@ -286,13 +286,7 @@ impl Core {
                 flag.store(true, Ordering::SeqCst);
             }
         }
-        for operation in self
-            .activity
-            .operations
-            .lock()
-            .expect("operation leases")
-            .values()
-        {
+        for operation in self.activity.lock_operations().values() {
             if operation.conversation == conversation {
                 operation.cancel.store(true, Ordering::SeqCst);
             }
@@ -332,13 +326,7 @@ impl Core {
 
     /// Pauses the session too, so that the cleanup does not start again.
     fn cancel_session_cleanup(&self, conversation: &str) {
-        let cleanup = self
-            .activity
-            .finishing
-            .lock()
-            .expect("session finish mutex")
-            .get(conversation)
-            .cloned();
+        let cleanup = self.activity.lock_finishing().get(conversation).cloned();
         let Some(cleanup) = cleanup else {
             return;
         };
@@ -354,7 +342,7 @@ impl Core {
     pub fn is_idle(&self, conversation: &str) -> bool {
         // A plan hands its report to the orchestrator while holding plans.
         // Read those two slots in the same order to observe that handoff atomically.
-        let plans = self.activity.plans.lock().expect("plans mutex");
+        let plans = self.activity.lock_plans();
         self.is_idle_with_plans(conversation, &plans)
     }
 
@@ -363,27 +351,15 @@ impl Core {
         conversation: &str,
         plans: &HashMap<String, Arc<AtomicBool>>,
     ) -> bool {
-        let running = self.activity.running.lock().expect("running mutex");
-        !self
-            .activity
-            .finishing
-            .lock()
-            .expect("session finish mutex")
-            .contains_key(conversation)
+        let running = self.activity.lock_running();
+        !self.activity.lock_finishing().contains_key(conversation)
             && !self
                 .activity
-                .operations
-                .lock()
-                .expect("operation leases")
+                .lock_operations()
                 .values()
                 .any(|operation| operation.conversation == conversation)
             && !self.activity.agent_review_running(conversation)
-            && !self
-                .revisions
-                .jobs
-                .lock()
-                .expect("revision jobs mutex")
-                .contains_key(conversation)
+            && !self.revisions.lock_jobs().contains_key(conversation)
             && !plans.contains_key(conversation)
             && !running.contains_key(conversation)
             && !self.activity.review_running(conversation)
@@ -391,48 +367,14 @@ impl Core {
 
     /// Whether any conversation has an agent or a plan running.
     pub fn busy(&self) -> bool {
-        !self
-            .activity
-            .finishing
-            .lock()
-            .expect("session finish mutex")
-            .is_empty()
-            || !self
-                .activity
-                .operations
-                .lock()
-                .expect("operation leases")
-                .is_empty()
-            || !self
-                .runtime_activation_cancels
-                .lock()
-                .expect("activation cancellations")
-                .is_empty()
-            || !self
-                .activity
-                .agent_reviews
-                .lock()
-                .expect("agent reviews mutex")
-                .is_empty()
-            || !self
-                .revisions
-                .jobs
-                .lock()
-                .expect("revision jobs mutex")
-                .is_empty()
-            || !self
-                .activity
-                .running
-                .lock()
-                .expect("running mutex")
-                .is_empty()
-            || !self.activity.plans.lock().expect("plans mutex").is_empty()
-            || !self
-                .activity
-                .reviews
-                .lock()
-                .expect("reviews mutex")
-                .is_empty()
+        !self.activity.lock_finishing().is_empty()
+            || !self.activity.lock_operations().is_empty()
+            || !self.lock_activation_cancels().is_empty()
+            || !self.activity.lock_agent_reviews().is_empty()
+            || !self.revisions.lock_jobs().is_empty()
+            || !self.activity.lock_running().is_empty()
+            || !self.activity.lock_plans().is_empty()
+            || !self.activity.lock_reviews().is_empty()
     }
 
     pub fn task_freshness_token(
@@ -519,18 +461,14 @@ mod tests {
         let state = project.join("state");
         let core = Core::open_example(&state);
         let conversation = core.store.test_conversation(project).id;
-        let mut task = core
-            .store
-            .add_plan(
-                &conversation,
-                &[json!({
-                    "id": "change", "title": "Change file", "goal": "Change the example",
-                    "kind": "implementation", "change_kind": "code",
-                    "acceptance_criteria": [{"id":"C1","text":"Example is updated"}],
-                })],
-            )
-            .unwrap()
-            .remove(0);
+        let mut task = core.store.test_task(
+            &conversation,
+            &json!({
+                "id": "change", "title": "Change file", "goal": "Change the example",
+                "kind": "implementation", "change_kind": "code",
+                "acceptance_criteria": [{"id":"C1","text":"Example is updated"}],
+            }),
+        );
         task.base = Some(git::head(project).unwrap());
         core.store.update_task(&task).unwrap();
         let checkout = worktree_path(&state, &task).unwrap();

@@ -528,6 +528,7 @@ fn continuation(round: u32, state: &RoundState, spec: &TaskContract) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::plan_tests::analysis_spec;
 
     #[test]
     fn restart_after_checkpoint_branch_move_recovers_the_durable_task_pair() {
@@ -686,15 +687,15 @@ mod tests {
         std::fs::write(project.join("user.txt"), "new local input").unwrap();
         let core = Core::open_example(&directory.path().join("state"));
         let conversation = core.start(&project).unwrap();
-        let spec: TaskContract = serde_json::from_value(json!({
-            "id":"accept-repair", "title":"Accept repair", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Inspect the existing repair",
-            "change_kind": "none", "kind":"analysis"}))
+        let spec: TaskContract = serde_json::from_value(analysis_spec(
+            "accept-repair",
+            "Accept repair",
+            "Inspect the existing repair",
+        ))
         .unwrap();
         let mut task = core
             .store
-            .add_plan(&conversation.id, &[serde_json::to_value(&spec).unwrap()])
-            .unwrap()
-            .remove(0);
+            .test_task(&conversation.id, &serde_json::to_value(&spec).unwrap());
         task.base = Some(base.clone());
         task.result = Some(result);
         task.feedback = Some(json!({"continuation_review":true}));
@@ -980,7 +981,7 @@ mod tests {
         let specs: Vec<TaskContract> = [
             json!({"id":"writer-alpha","title":"Alpha writer","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Write alpha","change_kind":"code","kind":"implementation","checkout_name":"alpha-change"}),
             json!({"id":"writer-beta","title":"Beta writer","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Write beta","change_kind":"code","kind":"implementation","checkout_name":"beta-change"}),
-            json!({"id":"reader-task","title":"Combined reader","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Read combined results","change_kind":"none","kind":"analysis"}),
+            analysis_spec("reader-task", "Combined reader", "Read combined results"),
         ]
         .into_iter()
         .map(serde_json::from_value)
@@ -1061,17 +1062,17 @@ mod tests {
             },
         ] {
             let (_dir, core, conversation) = Core::example_session();
-            let mut task=core.store.add_plan(&conversation,&[json!({"id":"work","title":"Work","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Inspect saved code","change_kind": "none", "kind":"analysis"})]).unwrap().remove(0);
+            let mut task = core.store.test_task(
+                &conversation,
+                &analysis_spec("work", "Work", "Inspect saved code"),
+            );
             let worker = format!("worker:{}", task.id);
             let reviewer = format!("reviewer:{}", task.id);
             let turn = core
                 .store
-                .start_turn(&conversation, &worker, "fixture", 0, Some(&task.plan_id))
-                .unwrap();
+                .test_turn(&conversation, &worker, 0, Some(&task.plan_id));
             core.store.save_turn_result(&turn.id, &result).unwrap();
-            core.store
-                .finish_turn(&turn.id, store::TurnStatus::Done, None)
-                .unwrap();
+            core.store.test_turn_done(&turn.id);
             task.report = Some("Checkpoint preserved, build unavailable".into());
             task.feedback = Some(json!({"resume_role":"reviewer"}));
             core.store.update_task(&task).unwrap();
@@ -1080,8 +1081,7 @@ mod tests {
             core.store.update_task(&task).unwrap();
             let turn = core
                 .store
-                .start_turn(&conversation, &worker, "fixture", 0, Some(&task.plan_id))
-                .unwrap();
+                .test_turn(&conversation, &worker, 0, Some(&task.plan_id));
             core.store
                 .save_turn_result(
                     &turn.id,
@@ -1093,9 +1093,7 @@ mod tests {
                     },
                 )
                 .unwrap();
-            core.store
-                .finish_turn(&turn.id, store::TurnStatus::Done, None)
-                .unwrap();
+            core.store.test_turn_done(&turn.id);
             task.report = Some("Actual completed inspection".into());
             core.store.update_task(&task).unwrap();
             assert!(is_recheck(&core, &conversation, &task, &worker, &reviewer).unwrap());

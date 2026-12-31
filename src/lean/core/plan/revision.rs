@@ -314,9 +314,7 @@ impl Core {
         reply_to_planner: bool,
     ) -> Result<()> {
         self.revisions
-            .jobs
-            .lock()
-            .expect("revision jobs mutex")
+            .lock_jobs()
             .insert(conversation.to_owned(), cancel.clone());
         let core = self.clone();
         let owner = conversation.to_owned();
@@ -336,11 +334,7 @@ impl Core {
             })
             .map(|_| ())
             .map_err(|error| {
-                self.revisions
-                    .jobs
-                    .lock()
-                    .expect("revision jobs mutex")
-                    .remove(conversation);
+                self.revisions.lock_jobs().remove(conversation);
                 Error::Io(error)
             })
     }
@@ -354,11 +348,7 @@ impl Core {
         reply_to_planner: bool,
     ) {
         if self.fenced() {
-            self.revisions
-                .jobs
-                .lock()
-                .expect("revision jobs mutex")
-                .remove(owner);
+            self.revisions.lock_jobs().remove(owner);
             return;
         }
         if let Err(error) = self.conclude_revision_job(request, &outcome) {
@@ -367,11 +357,7 @@ impl Core {
                 &format!("could not record revision {request} outcome: {error}"),
             );
         }
-        self.revisions
-            .jobs
-            .lock()
-            .expect("revision jobs mutex")
-            .remove(owner);
+        self.revisions.lock_jobs().remove(owner);
         let waiting = self
             .store
             .pending_scope_revision(&revision.plan)
@@ -618,6 +604,7 @@ fn run_revision_worker(
 mod tests {
     use super::review::affected_tasks;
     use super::*;
+    use crate::lean::plan_tests::analysis_spec;
     use std::collections::BTreeSet;
 
     #[test]
@@ -682,9 +669,9 @@ mod tests {
             .add_plan(
                 &conversation,
                 &[
-                    json!({"id":"a","title":"A","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Inspect A","change_kind": "none", "kind":"analysis"}),
+                    analysis_spec("a", "A", "Inspect A"),
                     json!({"id":"b","title":"B","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Inspect B","change_kind": "none", "kind":"analysis","depends_on":["a"]}),
-                    json!({"id":"c","title":"C","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Inspect C","change_kind": "none", "kind":"analysis"}),
+                    analysis_spec("c", "C", "Inspect C"),
                 ],
             )
             .unwrap();
@@ -1377,11 +1364,10 @@ mod tests {
             "reviewer": {"summary": "Check local behavior"},
         }))
         .unwrap();
-        let tasks = core
+        let task = core
             .store
-            .add_plan(&conversation, &[serde_json::to_value(contract).unwrap()])
-            .unwrap();
-        let plan = &tasks[0].plan_id;
+            .test_task(&conversation, &serde_json::to_value(contract).unwrap());
+        let plan = &task.plan_id;
         core.store
             .db()
             .execute(

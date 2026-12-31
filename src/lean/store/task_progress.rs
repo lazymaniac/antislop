@@ -46,6 +46,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::plan_tests::analysis_spec;
 
     #[test]
     fn a_progress_record_survives_reopening_until_a_stop_closes_it() {
@@ -53,13 +54,7 @@ mod tests {
         let path = dir.path().join("core.db");
         let store = Store::open(&path).unwrap();
         let conversation = store.create_conversation("/p").unwrap().id;
-        let task = store
-            .add_plan(
-                &conversation,
-                &[serde_json::json!({"id":"a","title":"A","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"g","change_kind": "none", "kind":"analysis"})],
-            )
-            .unwrap()
-            .remove(0);
+        let task = store.test_task(&conversation, &analysis_spec("a", "A", "g"));
         assert_eq!(store.task_progress(&conversation, &task.id).unwrap(), None);
         let run = serde_json::json!({"since": 2});
         store

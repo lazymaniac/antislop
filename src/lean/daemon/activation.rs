@@ -154,10 +154,7 @@ pub(super) fn request(
         conversation,
         task
     ]))?;
-    let _activation = core
-        .runtime_activation_lock
-        .lock()
-        .expect("runtime activation mutex");
+    let _activation = core.lock_activation();
     if let Some(existing) = storage::load(&core.store.db(), Some(&id), false)? {
         require(
             existing.signature == signature,
@@ -182,13 +179,7 @@ pub(super) fn request(
     let mut resume = Vec::new();
     // Recording all durable conversation links avoids acquiring activity maps
     // under the activation mutex. Paused/cancelled links remain explicit.
-    for item in core.store.conversations()? {
-        resume.push(Resume {
-            plan: core.store.accepted_plan(&item.id)?,
-            conversation: item.id,
-            cancelled: false,
-        });
-    }
+    record_resumes(core, &mut resume, |_| Ok(true))?;
     let log = core
         .state
         .join("activation-logs")
@@ -216,9 +207,7 @@ pub(super) fn request(
     save(core, &operation)?;
     announce(core, &operation)?;
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    core.runtime_activation_cancels
-        .lock()
-        .expect("activation cancellations")
+    core.lock_activation_cancels()
         .insert(operation.id.clone(), cancel.clone());
     let reply = serde_json::to_value(&operation)?;
     let worker = core.clone();
@@ -460,23 +449,35 @@ pub(super) fn confirm(core: &Arc<Core>, project: &Path, config: &Path) -> Result
     };
     // Requests admitted just before the switch can commit after the handoff
     // snapshot. Reconcile durable conversations before enabling successor work.
-    for conversation in core.store.conversations()? {
-        if !operation
-            .resume
-            .iter()
-            .any(|item| item.conversation == conversation.id)
-        {
-            operation.resume.push(Resume {
-                plan: core.store.accepted_plan(&conversation.id)?,
-                conversation: conversation.id,
-                cancelled: false,
-            });
-        }
-    }
+    record_resumes(core, &mut operation.resume, |_| Ok(true))?;
     let operation = finish(core, operation, state, error)?;
     core.restore_parks()?;
     core.replay_delivered_answers()?;
     resume(core, operation)
+}
+
+/// Keep the original plans and cancellation flags for conversations already recorded.
+fn record_resumes(
+    core: &Core,
+    resume: &mut Vec<Resume>,
+    include: impl Fn(&str) -> Result<bool>,
+) -> Result<()> {
+    let mut conversations = core.store.conversations()?;
+    let recorded: BTreeSet<_> = resume
+        .iter()
+        .map(|item| item.conversation.as_str())
+        .collect();
+    conversations.retain(|item| !recorded.contains(item.id.as_str()));
+    for item in conversations {
+        if include(&item.id)? {
+            resume.push(Resume {
+                plan: core.store.accepted_plan(&item.id)?,
+                conversation: item.id,
+                cancelled: false,
+            });
+        }
+    }
+    Ok(())
 }
 
 fn resume(core: &Arc<Core>, operation: Activation) -> Result<()> {
@@ -538,10 +539,7 @@ pub(super) fn apply_when_idle(core: &Arc<Core>) -> Result<()> {
     let graph = core.locks.graph();
     let integration = core.locks.integration();
     let session = core.locks.lifecycle();
-    let activation = core
-        .runtime_activation_lock
-        .lock()
-        .expect("runtime activation mutex");
+    let activation = core.lock_activation();
     let Some(mut operation) = active(core)? else {
         return Ok(());
     };
@@ -560,20 +558,9 @@ pub(super) fn apply_when_idle(core: &Arc<Core>) -> Result<()> {
         )?;
         return Ok(());
     }
-    for conversation in core.store.conversations()? {
-        if !operation
-            .resume
-            .iter()
-            .any(|item| item.conversation == conversation.id)
-            && core.unanswered(&conversation.id)?.is_some()
-        {
-            operation.resume.push(Resume {
-                plan: core.store.accepted_plan(&conversation.id)?,
-                conversation: conversation.id,
-                cancelled: false,
-            });
-        }
-    }
+    record_resumes(core, &mut operation.resume, |id| {
+        Ok(core.unanswered(id)?.is_some())
+    })?;
     operation.state = ActivationState::Switching;
     save(core, &operation)?;
     drop(activation);
@@ -609,18 +596,10 @@ pub(super) fn apply_when_idle(core: &Arc<Core>) -> Result<()> {
 
 pub(in crate::lean) fn cancel_operation(core: &Core, id: &str) -> Result<Value> {
     // Signal before taking the operation mutex, even while a validator exits.
-    if let Some(flag) = core
-        .runtime_activation_cancels
-        .lock()
-        .expect("activation cancellations")
-        .get(id)
-    {
+    if let Some(flag) = core.lock_activation_cancels().get(id) {
         flag.store(true, std::sync::atomic::Ordering::SeqCst);
     }
-    let _guard = core
-        .runtime_activation_lock
-        .lock()
-        .expect("runtime activation mutex");
+    let _guard = core.lock_activation();
     let operation = storage::load(&core.store.db(), Some(id), false)?
         .ok_or_else(|| Error::Invalid("unknown activation request ID".into()))?;
     require(
@@ -653,6 +632,7 @@ pub(in crate::lean) fn cancel_conversation(core: &Core, conversation: &str) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::plan_tests::analysis_spec;
     use crate::lean::store::WorkflowAssignment;
 
     fn applied(dir: &Path, conversation: &str, plan: Option<String>) -> Activation {
@@ -710,9 +690,7 @@ mod tests {
         let (dir, core, conversation) = Core::example_session();
         let task = core
             .store
-            .add_plan(&conversation, &[json!({"id":"done","title":"Done","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Do work","change_kind":"none","kind":"analysis"})])
-            .unwrap()
-            .remove(0);
+            .test_task(&conversation, &analysis_spec("done", "Done", "Do work"));
         for (sql, id) in [
             (
                 "INSERT INTO plan_activations(plan_id,conversation_id) SELECT plan_id,conversation_id FROM tasks WHERE id=?1",
@@ -1205,12 +1183,7 @@ mod operation_tests {
 }
 
 pub(in crate::lean) fn cancel_all(core: &Core) -> Result<()> {
-    for flag in core
-        .runtime_activation_cancels
-        .lock()
-        .expect("activation cancellations")
-        .values()
-    {
+    for flag in core.lock_activation_cancels().values() {
         flag.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     if let Some(operation) = active(core)?

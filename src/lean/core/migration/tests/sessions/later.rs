@@ -7,16 +7,11 @@ fn release(fixture: &Fixture, session: &Legacy) {
         &["worktree", "remove", "--force", worktree.to_str().unwrap()],
     );
     in_project(fixture, &["branch", "-D", &session.branch]);
-    fixture
-        .store()
-        .append_event(
-            &session.conversation,
-            None,
-            None,
-            "session_completed",
-            &json!({"branch": session.branch, "cleanup_complete": true}),
-        )
-        .unwrap();
+    fixture.store().test_session_event(
+        &session.conversation,
+        "session_completed",
+        &json!({"branch": session.branch, "cleanup_complete": true}),
+    );
 }
 
 #[test]

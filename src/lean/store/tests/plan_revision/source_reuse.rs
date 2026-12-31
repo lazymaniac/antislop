@@ -91,10 +91,7 @@ fn reuse_requires_a_revision_of_the_current_generation() {
                 };
                 let mut previous = source.clone();
                 for _ in 0..2 {
-                    let next = store
-                        .add_plan(&conversation, std::slice::from_ref(&source.spec))
-                        .unwrap()
-                        .remove(0);
+                    let next = store.test_task(&conversation, &source.spec);
                     store
                         .bind_plan_scope(&conversation, &next.plan_id, &scope)
                         .unwrap();

@@ -4,11 +4,7 @@ use crate::lean::*;
 impl Core {
     /// Caller holds the graph and integration locks across the input update.
     pub(in crate::lean) fn cancel_changed_task_inputs(&self, before: &[Task], after: &[Task]) {
-        let active = self
-            .activity
-            .task_cancels
-            .lock()
-            .expect("task cancel mutex");
+        let active = self.activity.lock_task_cancels();
         for task in after {
             if before
                 .iter()

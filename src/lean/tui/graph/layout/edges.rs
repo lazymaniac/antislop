@@ -15,15 +15,15 @@ pub(super) fn add_edges(view: &View, graph: &mut Graph, extra_agents: &[&str]) {
     graph.edges.retain(|edge| edge.from != edge.to);
     // Resolve long report routes once per layout, rather than checking
     // every card again on each animation frame.
-    let nodes = graph
-        .nodes
-        .iter()
-        .map(|node| (node.key.as_str(), node))
-        .collect();
+    let nodes = graph.nodes_by_key();
     let routes: Vec<_> = graph
         .edges
         .iter()
-        .map(|edge| graph.edge_path(edge, &nodes))
+        .map(|edge| {
+            graph
+                .edge_path(edge, &nodes)
+                .map(std::borrow::Cow::into_owned)
+        })
         .collect();
     for (edge, path) in graph.edges.iter_mut().zip(routes) {
         edge.path = path;

@@ -300,11 +300,7 @@ fn runtime_names_are_compact_distinct_and_stable_after_reopening() {
         "acceptance_criteria": [{"id": "C1", "text": "ok"}], "goal": "g",
         "change_kind": "code", "kind": "implementation", "reviewer": {"summary": "r"}
     });
-    let mut task = core
-        .store
-        .add_plan(&conversation, &[spec])
-        .unwrap()
-        .remove(0);
+    let mut task = core.store.test_task(&conversation, &spec);
     let plans = [task.plan_id.clone(), Uuid::new_v4().to_string()];
 
     let names = |core: &Core, task: &mut Task| {
@@ -514,7 +510,7 @@ fn legacy_generation_writer_checkouts_are_adopted_and_released_by_generation() {
         "kind": "implementation",
         "reviewer": {"summary": "r"}
     });
-    let mut task = store.add_plan(&conversation, &[spec]).unwrap().remove(0);
+    let mut task = store.test_task(&conversation, &spec);
     task.status = status::COORDINATING.into();
     store.update_task(&task).unwrap();
     let _scope = store.create_scope(&conversation, "gen 2").unwrap();

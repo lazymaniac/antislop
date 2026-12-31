@@ -128,16 +128,12 @@ impl Core {
                 let graph = self.store.plan(&plan)?;
                 let snapshot = plan_snapshot(self, &graph, Some(base))?;
                 self.revisions
-                    .views
-                    .lock()
-                    .expect("revision views mutex")
+                    .lock_views()
                     .insert(conversation.into(), Some((plan.clone(), base)));
                 (Some(plan), Some(snapshot))
             } else {
                 self.revisions
-                    .views
-                    .lock()
-                    .expect("revision views mutex")
+                    .lock_views()
                     .insert(conversation.into(), None);
                 // A fix of review findings does not continue the plan that the
                 // session had before it.
@@ -653,7 +649,7 @@ mod tests {
     #[test]
     fn requested_replan_can_return_a_capability_blocker_without_faking_a_submission() {
         let (_dir, core, conversation) = Core::example_session();
-        let tasks = core.store.add_plan(&conversation, &[task()]).unwrap();
+        let task = core.store.test_task(&conversation, &task());
         let request = core
             .store
             .add_message(
@@ -664,8 +660,7 @@ mod tests {
             .unwrap();
         let turn = core
             .store
-            .start_turn(&conversation, PLANNER, "fixture", request.seq, None)
-            .unwrap();
+            .test_turn(&conversation, PLANNER, request.seq, None);
         let context = core
             .planner_turn_context(&conversation, request.seq, None)
             .unwrap();
@@ -682,12 +677,10 @@ mod tests {
                 }),
             )
             .unwrap();
-        core.store
-            .finish_turn(&turn.id, TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&turn.id);
         assert_eq!(
             core.store.latest_plan(&conversation).unwrap()[0].id,
-            tasks[0].id
+            task.id
         );
         assert!(
             core.store
@@ -713,14 +706,12 @@ mod tests {
     #[test]
     fn reviewer_findings_and_user_decisions_return_to_the_planner() {
         let (dir, core, id) = Core::example_session();
-        let request = core.store.add_message(&id, "user", "Inspect").unwrap();
+        let request = core.store.test_user_message(&id, "Inspect");
         core.store
             .interview_summary(&id, "Inspect", request.seq)
             .unwrap();
         core.store.confirm_scope_for_test(&id);
-        let plan = core.store.add_plan(&id, &[task()]).unwrap()[0]
-            .plan_id
-            .clone();
+        let plan = core.store.test_task(&id, &task()).plan_id;
         core.store
             .set_plan_status(&plan, status::PROPOSED, status::REVISED)
             .unwrap();
@@ -728,9 +719,7 @@ mod tests {
             .store
             .start_turn(&id, PLANNER, "codex", request.seq, None)
             .unwrap();
-        core.store
-            .finish_turn(&draft.id, TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&draft.id);
         let findings = core
             .store
             .add_message(&id, PLAN_REVIEWER, "The correction needs a user decision")
@@ -740,8 +729,7 @@ mod tests {
         assert!(core.planner_owns_turn(&id, upto).unwrap());
         let comment = core
             .store
-            .add_message(&id, "user", &format!("{COMMENT_PREFIX}1] Add detail"))
-            .unwrap();
+            .test_user_message(&id, &format!("{COMMENT_PREFIX}1] Add detail"));
         assert_eq!(
             core.unanswered(&id).unwrap(),
             Some(findings.seq),
@@ -780,9 +768,7 @@ mod tests {
                 }),
             )
             .unwrap();
-        core.store
-            .finish_turn(&turn.id, TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&turn.id);
         let answer = serde_json::to_string(&result["result"]).unwrap();
         core.handle_planner_answer(&context, &answer, &AtomicBool::new(false))
             .unwrap();
@@ -793,14 +779,10 @@ mod tests {
             .flatten()
             .unwrap();
         assert!(question.id.starts_with(PLANNER_DECISION_PREFIX));
-        let reply = core
-            .store
-            .add_message(
-                &id,
-                "user",
-                &format!("Interview answer ({})\nAnswer: Production", question.id),
-            )
-            .unwrap();
+        let reply = core.store.test_user_message(
+            &id,
+            &format!("Interview answer ({})\nAnswer: Production", question.id),
+        );
         // Exercise the same question handoff while implementation is active.
         core.store
             .db()
@@ -851,17 +833,13 @@ mod tests {
             .unwrap();
         let request = core
             .store
-            .add_message(&id, "user", "Redesign the settings screen")
-            .unwrap();
+            .test_user_message(&id, "Redesign the settings screen");
         core.store
             .interview_summary(&id, "Redesign the settings screen", request.seq)
             .unwrap();
         core.store.confirm_scope_for_test(&id);
         let context = core.planner_turn_context(&id, request.seq, None).unwrap();
-        let turn = core
-            .store
-            .start_turn(&id, PLANNER, "fixture", request.seq, None)
-            .unwrap();
+        let turn = core.store.test_turn(&id, PLANNER, request.seq, None);
         // The planner presents the specialist's sketch and waits for the user.
         let asked = core
             .agent_tool(
@@ -904,25 +882,17 @@ mod tests {
             .unwrap_err();
         assert!(error.to_string().contains("user's answer"), "{error}");
         // The user accepts: the plan is unblocked and the submission lands.
-        core.store
-            .add_message(
-                &id,
-                "user",
-                &format!("Interview answer ({})\nAnswer: Accept", decision.id),
-            )
-            .unwrap();
+        core.store.test_user_message(
+            &id,
+            &format!("Interview answer ({})\nAnswer: Accept", decision.id),
+        );
         assert!(
             matches!(core.store.open_user_decision(&id).unwrap(), Some(None)),
             "the accept answer closes the decision"
         );
         // The next planner turn proceeds: the accept answer unblocks submit_plan.
-        core.store
-            .finish_turn(&turn.id, TurnStatus::Done, None)
-            .unwrap();
-        let resumed = core
-            .store
-            .start_turn(&id, PLANNER, "fixture", request.seq, None)
-            .unwrap();
+        core.store.test_turn_done(&turn.id);
+        let resumed = core.store.test_turn(&id, PLANNER, request.seq, None);
         let submitted = core
             .agent_tool(&id, PLANNER, &resumed.id, "submit_plan", &submission)
             .expect("the accept answer unblocks submit_plan");
@@ -940,8 +910,7 @@ mod tests {
             .unwrap();
         let request = core
             .store
-            .add_message(&id, "user", "Redesign the settings screen")
-            .unwrap();
+            .test_user_message(&id, "Redesign the settings screen");
         core.store
             .interview_summary(&id, "Redesign the settings screen", request.seq)
             .unwrap();
@@ -961,10 +930,7 @@ mod tests {
         });
         // An open decision raised by another author is not the planner's to
         // wait on: the submission proceeds.
-        let first = core
-            .store
-            .start_turn(&id, PLANNER, "fixture", request.seq, None)
-            .unwrap();
+        let first = core.store.test_turn(&id, PLANNER, request.seq, None);
         core.store
             .ask_user_decision(
                 &id,
@@ -988,10 +954,7 @@ mod tests {
         core.agent_tool(&id, PLANNER, &first.id, "submit_plan", &submission)
             .expect("a foreign open decision does not block the plan");
         // The planner's own open question blocks the plan...
-        let asking = core
-            .store
-            .start_turn(&id, PLANNER, "fixture", request.seq, None)
-            .unwrap();
+        let asking = core.store.test_turn(&id, PLANNER, request.seq, None);
         let asked = core
             .agent_tool(
                 &id,
@@ -1015,12 +978,8 @@ mod tests {
         // ...until a newer user message shows the user moved on without
         // answering it.
         core.store
-            .add_message(&id, "user", "skip the mockup and go ahead")
-            .unwrap();
-        let resumed = core
-            .store
-            .start_turn(&id, PLANNER, "fixture", request.seq, None)
-            .unwrap();
+            .test_user_message(&id, "skip the mockup and go ahead");
+        let resumed = core.store.test_turn(&id, PLANNER, request.seq, None);
         core.agent_tool(&id, PLANNER, &resumed.id, "submit_plan", &submission)
             .expect("the user's newer message supersedes the stale question");
     }
@@ -1064,8 +1023,7 @@ mod tests {
             .unwrap();
         let request = core
             .store
-            .add_message(&id, "user", "Redesign the settings surface")
-            .unwrap();
+            .test_user_message(&id, "Redesign the settings surface");
         core.store
             .interview_summary(&id, "Redesign the settings surface", request.seq)
             .unwrap();
@@ -1076,10 +1034,7 @@ mod tests {
         // produces a fresh report; the loop has no retry budget.
         for round in 1..=3u32 {
             let context = core.planner_turn_context(&id, upto, None).unwrap();
-            let turn = core
-                .store
-                .start_turn(&id, PLANNER, "fixture", upto, None)
-                .unwrap();
+            let turn = core.store.test_turn(&id, PLANNER, upto, None);
             let mut consult = json!({
                 "kind": "ui_design",
                 "question": if round == 1 {
@@ -1123,9 +1078,7 @@ mod tests {
             let answer = serde_json::to_string(&asked["result"]).unwrap();
             core.handle_planner_answer(&context, &answer, &AtomicBool::new(false))
                 .unwrap();
-            core.store
-                .finish_turn(&turn.id, TurnStatus::Done, None)
-                .unwrap();
+            core.store.test_turn_done(&turn.id);
             let decision = core
                 .store
                 .open_user_decision(&id)
@@ -1135,17 +1088,13 @@ mod tests {
             assert!(decision.id.starts_with(PLANNER_DECISION_PREFIX));
             // The user asks for a revision and the answer reaches the
             // planner's next prompt together with the loop guidance.
-            let reply = core
-                .store
-                .add_message(
-                    &id,
-                    "user",
-                    &format!(
-                        "Interview answer ({})\nAnswer: Revise — move the action bar to the top",
-                        decision.id
-                    ),
-                )
-                .unwrap();
+            let reply = core.store.test_user_message(
+                &id,
+                &format!(
+                    "Interview answer ({})\nAnswer: Revise — move the action bar to the top",
+                    decision.id
+                ),
+            );
             upto = reply.seq;
             let next = core.planner_turn_context(&id, upto, None).unwrap();
             let prompt = planner_prompt(
@@ -1168,10 +1117,7 @@ mod tests {
         assert_eq!(references.len(), 3, "all revise rounds were accepted");
         // The freshest report is current; the earlier ones stay readable as
         // historical results.
-        let read_turn = core
-            .store
-            .start_turn(&id, PLANNER, "fixture", upto, None)
-            .unwrap();
+        let read_turn = core.store.test_turn(&id, PLANNER, upto, None);
         let latest = core
             .agent_tool(
                 &id,
@@ -1199,7 +1145,7 @@ mod tests {
     #[test]
     fn a_replan_request_hands_the_next_turn_to_the_planner() {
         let (_dir, core, id) = Core::example_session();
-        let request = core.store.add_message(&id, "user", "Inspect").unwrap();
+        let request = core.store.test_user_message(&id, "Inspect");
         core.store
             .interview_summary(&id, "Inspect", request.seq)
             .unwrap();
@@ -1217,7 +1163,7 @@ mod tests {
         assert!(error.to_string().contains("no plan to replace"), "{error}");
         std::thread::sleep(std::time::Duration::from_millis(3));
         core.store.add_plan(&id, &[task()]).unwrap();
-        let tweak = core.store.add_message(&id, "user", "tweak it").unwrap();
+        let tweak = core.store.test_user_message(&id, "tweak it");
         assert!(core.planner_owns_turn(&id, tweak.seq).unwrap());
 
         // Only the orchestrator asks, and one request stays open.
@@ -1238,9 +1184,7 @@ mod tests {
         assert_eq!(core.store.messages_by(&id, REPLAN, 0).unwrap().len(), 1);
 
         // The orchestrator's turn ends; the request is the next thing asked.
-        core.store
-            .finish_turn(&turn.id, crate::lean::store::TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&turn.id);
         let upto = core
             .unanswered(&id)
             .unwrap()
@@ -1252,13 +1196,14 @@ mod tests {
 #[cfg(test)]
 mod replan_blocker_tests {
     use super::*;
+    use crate::lean::plan_tests::analysis_spec;
     #[test]
     fn identical_replans_leave_one_blocker_until_new_user_input() {
         let (_directory, core, conversation) = Core::example_session();
         core.store
             .add_plan(
                 &conversation,
-                &[json!({"id":"analysis","title":"Analysis","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report","change_kind": "none", "kind":"analysis"})],
+                &[analysis_spec("analysis", "Analysis", "Report")],
             )
             .unwrap();
         assert_eq!(
@@ -1274,11 +1219,8 @@ mod replan_blocker_tests {
             .unwrap();
         let turn = core
             .store
-            .start_turn(&conversation, PLANNER, "fixture", request.seq, None)
-            .unwrap();
-        core.store
-            .finish_turn(&turn.id, TurnStatus::Done, None)
-            .unwrap();
+            .test_turn(&conversation, PLANNER, request.seq, None);
+        core.store.test_turn_done(&turn.id);
         let blocked = core
             .request_replan(&conversation, "Missing  evidence")
             .unwrap();
@@ -1292,8 +1234,7 @@ mod replan_blocker_tests {
             1
         );
         core.store
-            .add_message(&conversation, "user", "Here is the missing evidence")
-            .unwrap();
+            .test_user_message(&conversation, "Here is the missing evidence");
         assert_eq!(
             core.request_replan(&conversation, "Missing evidence")
                 .unwrap()["state"],

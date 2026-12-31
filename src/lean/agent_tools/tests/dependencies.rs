@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::plan_tests::analysis_spec;
 
 fn authorize(core: &Core, conversation: &str, plan: &str) {
     core.store
@@ -13,30 +14,19 @@ fn authorize(core: &Core, conversation: &str, plan: &str) {
 #[test]
 fn orchestrator_reads_its_accepted_plan_while_newer_rejected_drafts_exist() {
     let (_directory, core, conversation) = Core::example_session();
-    let spec = json!({"id":"inventory","title":"Inventory","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report","change_kind": "none", "kind":"analysis"});
-    let mut source = core
-        .store
-        .add_plan(&conversation, std::slice::from_ref(&spec))
-        .unwrap()
-        .remove(0);
+    let spec = analysis_spec("inventory", "Inventory", "Report");
+    let mut source = core.store.test_task(&conversation, &spec);
     source.status = status::APPROVED.into();
     source.report = Some("ą🦀".repeat(6000));
     core.store.update_task(&source).unwrap();
     core.store
         .test_completion(&source, source.report.as_deref().unwrap());
     authorize(&core, &conversation, &source.plan_id);
-    let draft = core
-        .store
-        .add_plan(&conversation, std::slice::from_ref(&spec))
-        .unwrap()
-        .remove(0);
+    let draft = core.store.test_task(&conversation, &spec);
     core.store
         .set_plan_status(&draft.plan_id, "proposed", "revised")
         .unwrap();
-    let turn = core
-        .store
-        .start_turn(&conversation, ORCHESTRATOR, "fixture", 0, None)
-        .unwrap();
+    let turn = core.store.test_turn(&conversation, ORCHESTRATOR, 0, None);
     let page = core
         .agent_tool(
             &conversation,
@@ -48,11 +38,7 @@ fn orchestrator_reads_its_accepted_plan_while_newer_rejected_drafts_exist() {
         .unwrap();
     assert_eq!(page["result_id"], source.id);
     // Another plan can be accepted between pages; this turn stays bound.
-    let mut next = core
-        .store
-        .add_plan(&conversation, &[spec])
-        .unwrap()
-        .remove(0);
+    let mut next = core.store.test_task(&conversation, &spec);
     next.status = status::APPROVED.into();
     next.report = Some("new accepted report".into());
     core.store.update_task(&next).unwrap();
@@ -69,10 +55,7 @@ fn orchestrator_reads_its_accepted_plan_while_newer_rejected_drafts_exist() {
         )
         .unwrap();
     assert_eq!(second["result_id"], source.id);
-    let fresh = core
-        .store
-        .start_turn(&conversation, ORCHESTRATOR, "fixture", 0, None)
-        .unwrap();
+    let fresh = core.store.test_turn(&conversation, ORCHESTRATOR, 0, None);
     let latest = core
         .agent_tool(
             &conversation,
@@ -86,14 +69,7 @@ fn orchestrator_reads_its_accepted_plan_while_newer_rejected_drafts_exist() {
     let foreign = core.store.create_conversation("foreign").unwrap();
     let foreign_turn = core
         .store
-        .start_turn(
-            &foreign.id,
-            ORCHESTRATOR,
-            "fixture",
-            0,
-            Some(&source.plan_id),
-        )
-        .unwrap();
+        .test_turn(&foreign.id, ORCHESTRATOR, 0, Some(&source.plan_id));
     assert!(
         core.agent_tool(
             &foreign.id,
@@ -110,7 +86,7 @@ fn orchestrator_reads_its_accepted_plan_while_newer_rejected_drafts_exist() {
 fn approved_dependency_exposes_complete_earlier_rounds_after_a_carried_amendment() {
     let (_directory, core, conversation) = Core::example_session();
     let specs = [
-        json!({"id":"inventory","title":"Inventory","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report","change_kind": "none", "kind":"analysis"}),
+        analysis_spec("inventory", "Inventory", "Report"),
         json!({"id":"consumer","title":"Consumer","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Read inventory","change_kind": "none", "kind":"analysis","depends_on":["inventory"]}),
     ];
     let mut source = core
@@ -128,16 +104,12 @@ fn approved_dependency_exposes_complete_earlier_rounds_after_a_carried_amendment
     ] {
         source.round = round;
         core.store.update_task(&source).unwrap();
-        let turn = core
-            .store
-            .start_turn(
-                &conversation,
-                &format!("worker:{}", source.id),
-                "fixture",
-                0,
-                Some(&source.plan_id),
-            )
-            .unwrap();
+        let turn = core.store.test_turn(
+            &conversation,
+            &format!("worker:{}", source.id),
+            0,
+            Some(&source.plan_id),
+        );
         core.store
             .save_turn_result(
                 &turn.id,
@@ -149,9 +121,7 @@ fn approved_dependency_exposes_complete_earlier_rounds_after_a_carried_amendment
                 },
             )
             .unwrap();
-        core.store
-            .finish_turn(&turn.id, store::TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&turn.id);
         if round == 1 {
             original_turn = Some(turn.id);
         }
@@ -168,8 +138,7 @@ fn approved_dependency_exposes_complete_earlier_rounds_after_a_carried_amendment
     let role = format!("reviewer:{}", tasks[1].id);
     let turn = core
         .store
-        .start_turn(&conversation, &role, "fixture", 0, Some(&tasks[1].plan_id))
-        .unwrap();
+        .test_turn(&conversation, &role, 0, Some(&tasks[1].plan_id));
     // The handoff's full-result producer id is a scoped alias, not a global lookup.
     let mut args = json!({"dependency":source.id});
     let latest = core
@@ -250,12 +219,8 @@ fn approved_dependency_exposes_complete_earlier_rounds_after_a_carried_amendment
 fn compliance_roles_read_full_text_deliverables_only_in_their_bound_run() {
     let (_directory, core, conversation) = Core::example_session();
     let run = core.store.create_scope(&conversation, "Analyze").unwrap();
-    let spec = json!({"id":"analysis","title":"Analysis","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Deliver text","change_kind": "none", "kind":"analysis"});
-    let mut task = core
-        .store
-        .add_plan(&conversation, std::slice::from_ref(&spec))
-        .unwrap()
-        .remove(0);
+    let spec = analysis_spec("analysis", "Analysis", "Deliver text");
+    let mut task = core.store.test_task(&conversation, &spec);
     core.store
         .bind_plan_scope(&conversation, &task.plan_id, &run.id)
         .unwrap();
@@ -272,11 +237,7 @@ fn compliance_roles_read_full_text_deliverables_only_in_their_bound_run() {
         .store
         .create_scope(&conversation, "Other requirements")
         .unwrap();
-    let mut other = core
-        .store
-        .add_plan(&conversation, &[spec])
-        .unwrap()
-        .remove(0);
+    let mut other = core.store.test_task(&conversation, &spec);
     core.store
         .bind_plan_scope(&conversation, &other.plan_id, &other_run.id)
         .unwrap();
@@ -289,8 +250,7 @@ fn compliance_roles_read_full_text_deliverables_only_in_their_bound_run() {
     for role in ["auditor"] {
         let turn = core
             .store
-            .start_turn(&conversation, role, "fixture", 0, Some(&task.plan_id))
-            .unwrap();
+            .test_turn(&conversation, role, 0, Some(&task.plan_id));
         let mut args = json!({"dependency":task.id});
         let mut read = String::new();
         let mut cursor = None;
@@ -326,8 +286,7 @@ fn compliance_roles_read_full_text_deliverables_only_in_their_bound_run() {
         );
         let next = core
             .store
-            .start_turn(&conversation, role, "fixture", 0, Some(&task.plan_id))
-            .unwrap();
+            .test_turn(&conversation, role, 0, Some(&task.plan_id));
         assert!(
             core.agent_tool(
                 &conversation,
@@ -338,10 +297,7 @@ fn compliance_roles_read_full_text_deliverables_only_in_their_bound_run() {
             )
             .is_err()
         );
-        let unbound = core
-            .store
-            .start_turn(&conversation, role, "fixture", 0, None)
-            .unwrap();
+        let unbound = core.store.test_turn(&conversation, role, 0, None);
         assert!(
             core.agent_tool(
                 &conversation,
@@ -355,8 +311,7 @@ fn compliance_roles_read_full_text_deliverables_only_in_their_bound_run() {
         let foreign = core.store.create_conversation("foreign").unwrap();
         let foreign_turn = core
             .store
-            .start_turn(&foreign.id, role, "fixture", 0, Some(&task.plan_id))
-            .unwrap();
+            .test_turn(&foreign.id, role, 0, Some(&task.plan_id));
         assert!(
             core.agent_tool(
                 &foreign.id,
@@ -371,8 +326,7 @@ fn compliance_roles_read_full_text_deliverables_only_in_their_bound_run() {
     let role = "unrelated-role";
     let turn = core
         .store
-        .start_turn(&conversation, role, "fixture", 0, Some(&task.plan_id))
-        .unwrap();
+        .test_turn(&conversation, role, 0, Some(&task.plan_id));
     assert!(
         core.agent_tool(
             &conversation,
@@ -392,7 +346,7 @@ fn local_options_handoff_alias_reads_the_complete_selection_without_expanding_ac
     let specs = [
         json!({"id":"consumer-options","title":"Options","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Choose","change_kind": "none", "kind":"options","options_for":"consumer"}),
         json!({"id":"unrelated-options","title":"Other options","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Choose","change_kind": "none", "kind":"options","options_for":"other"}),
-        json!({"id":"consumer","title":"Consume","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Apply selected approach","change_kind": "none", "kind":"analysis"}),
+        analysis_spec("consumer", "Consume", "Apply selected approach"),
     ];
     let tasks = core.store.add_plan(&conversation, &specs).unwrap();
     for source in &tasks[..2] {
@@ -400,23 +354,17 @@ fn local_options_handoff_alias_reads_the_complete_selection_without_expanding_ac
         source.status = status::APPROVED.into();
         source.round = 1;
         core.store.update_task(&source).unwrap();
-        let turn = core
-            .store
-            .start_turn(
-                &conversation,
-                &format!("worker:{}", source.id),
-                "fixture",
-                0,
-                Some(&source.plan_id),
-            )
-            .unwrap();
+        let turn = core.store.test_turn(
+            &conversation,
+            &format!("worker:{}", source.id),
+            0,
+            Some(&source.plan_id),
+        );
         core.store.save_turn_result(&turn.id, &TurnResult::Completed {
             summary:"Chose A".into(), report:rationale.clone(), commit_message:String::new(),
             selection:Some(serde_json::from_value(json!({"selected":"A","rationale":rationale,"alternatives":[{"id":"A","approach":"Use A","tradeoffs":"Cost A"},{"id":"B","approach":"Use B","tradeoffs":"Cost B"}]})).unwrap())
         }).unwrap();
-        core.store
-            .finish_turn(&turn.id, store::TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&turn.id);
     }
     let spec = serde_json::from_value(tasks[2].spec.clone()).unwrap();
     let inputs = core
@@ -437,8 +385,7 @@ fn local_options_handoff_alias_reads_the_complete_selection_without_expanding_ac
     ] {
         let turn = core
             .store
-            .start_turn(&conversation, &role, "fixture", 0, Some(&tasks[2].plan_id))
-            .unwrap();
+            .test_turn(&conversation, &role, 0, Some(&tasks[2].plan_id));
         for alias in [
             "selected_approach",
             "consumer-options",
@@ -505,10 +452,10 @@ fn local_options_handoff_alias_reads_the_complete_selection_without_expanding_ac
 fn approved_transitive_results_are_readable_but_siblings_and_foreign_results_are_not() {
     let (_directory, core, conversation) = Core::example_session();
     let specs = [
-        json!({"id":"measurement-path","title":"Measurement","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report","change_kind": "none", "kind":"analysis"}),
+        analysis_spec("measurement-path", "Measurement", "Report"),
         json!({"id":"baseline","title":"Baseline","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Measure","change_kind": "none", "kind":"analysis","depends_on":["measurement-path"]}),
         json!({"id":"synthesis","title":"Synthesis","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Use measurements","change_kind": "none", "kind":"analysis","depends_on":["baseline"]}),
-        json!({"id":"sibling","title":"Sibling","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Unrelated","change_kind": "none", "kind":"analysis"}),
+        analysis_spec("sibling", "Sibling", "Unrelated"),
     ];
     let mut tasks = core.store.add_plan(&conversation, &specs).unwrap();
     let report = (1..=16)
@@ -537,8 +484,7 @@ fn approved_transitive_results_are_readable_but_siblings_and_foreign_results_are
     ] {
         let turn = core
             .store
-            .start_turn(&conversation, &role, "fixture", 0, Some(&tasks[2].plan_id))
-            .unwrap();
+            .test_turn(&conversation, &role, 0, Some(&tasks[2].plan_id));
         let mut args = json!({"dependency":"measurement-path"});
         let mut text = String::new();
         loop {
@@ -577,8 +523,7 @@ fn approved_transitive_results_are_readable_but_siblings_and_foreign_results_are
     let role = format!("worker:{}", tasks[2].id);
     let turn = core
         .store
-        .start_turn(&conversation, &role, "fixture", 0, Some(&tasks[2].plan_id))
-        .unwrap();
+        .test_turn(&conversation, &role, 0, Some(&tasks[2].plan_id));
     assert!(
         core.agent_tool(
             &conversation,

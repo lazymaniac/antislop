@@ -115,9 +115,7 @@ fn a_running_review_stays_paused_while_the_session_holds_a_message() {
     let add = |fixture: &Fixture| {
         let store = &fixture.core.store;
         let conversation = &fixture.conversation;
-        store
-            .add_message(conversation, "user", "what next?")
-            .unwrap();
+        store.test_user_message(conversation, "what next?");
     };
     assert_stays_paused(add, "unanswered messages");
 }

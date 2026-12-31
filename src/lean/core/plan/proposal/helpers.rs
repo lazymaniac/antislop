@@ -254,14 +254,7 @@ mod tests {
             .insert(conversation.clone(), running.clone());
         let turn = core
             .store
-            .start_turn(
-                &conversation,
-                ORCHESTRATOR,
-                "fixture",
-                0,
-                Some(&accepted.id),
-            )
-            .unwrap();
+            .test_turn(&conversation, ORCHESTRATOR, 0, Some(&accepted.id));
         let handoff = core
             .agent_tool(
                 &conversation,
@@ -294,8 +287,7 @@ mod tests {
         assert!(denied.to_string().contains("only the Planner"));
         let planner = core
             .store
-            .start_turn(&conversation, PLANNER, "fixture", 0, Some(&accepted.id))
-            .unwrap();
+            .test_turn(&conversation, PLANNER, 0, Some(&accepted.id));
         let denied = core
             .agent_tool(
                 &conversation,

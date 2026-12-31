@@ -16,9 +16,7 @@ fn historical_result_inputs_page_exact_unapproved_reports_for_workers_reviewers_
         &json!({"summary":"Historical input","report":report}),
     )
     .unwrap();
-    core.store
-        .finish_turn(&source.id, store::TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&source.id);
     let input = json!({"alias":"original-run","result_ref":source.id});
     let mut writer: TaskContract = serde_json::from_value(tasks[2].spec.clone()).unwrap();
     writer.change_kind = tasks::ChangeKind::Code;
@@ -167,10 +165,7 @@ fn plan_and_contract_reads_are_complete_revision_bound_and_role_scoped() {
         PLAN_REVIEWER,
         AUDITOR,
     ] {
-        let turn = core
-            .store
-            .start_turn(&conversation, role, "fixture", 0, Some(plan))
-            .unwrap();
+        let turn = core.store.test_turn(&conversation, role, 0, Some(plan));
         let mut args = json!({"task":"baseline"});
         let mut collected = String::new();
         let mut cursor = None;
@@ -265,8 +260,7 @@ fn plan_and_contract_reads_are_complete_revision_bound_and_role_scoped() {
     let foreign = core.store.create_conversation("foreign").unwrap();
     let turn = core
         .store
-        .start_turn(&foreign.id, ORCHESTRATOR, "fixture", 0, Some(plan))
-        .unwrap();
+        .test_turn(&foreign.id, ORCHESTRATOR, 0, Some(plan));
     assert!(
         core.agent_tool(
             &foreign.id,
@@ -286,10 +280,7 @@ fn audit_reads_keep_individual_reports_paged_and_never_substitute_aggregate_resu
     let report = "Independent auditor observation ą👩‍💻\n".repeat(2000);
     let seq = core.store.append_event(&conversation, None, Some(plan), "audit", &json!({"approved":false,"report":report,"findings":[{"severity":"medium","issue":"A gap","where":"scope"}]})).unwrap();
     let role = ORCHESTRATOR;
-    let turn = core
-        .store
-        .start_turn(&conversation, role, "fixture", 0, Some(plan))
-        .unwrap();
+    let turn = core.store.test_turn(&conversation, role, 0, Some(plan));
     let mut args = json!({"audit_ref":format!("audit:{seq}")});
     let mut collected = String::new();
     loop {
@@ -339,10 +330,7 @@ fn audit_reads_keep_individual_reports_paged_and_never_substitute_aggregate_resu
             .is_err()
     );
     let foreign = core.store.create_conversation("foreign").unwrap();
-    let foreign_turn = core
-        .store
-        .start_turn(&foreign.id, role, "fixture", 0, None)
-        .unwrap();
+    let foreign_turn = core.store.test_turn(&foreign.id, role, 0, None);
     assert!(
         core.agent_tool(&foreign.id, role, &foreign_turn.id, "read_audit", &args)
             .is_err()
@@ -383,9 +371,7 @@ fn paged_carried_report_keeps_exact_generation_and_evidence_without_implying_acc
         &json!({"summary":"Retained interpretation","report":report}),
     )
     .unwrap();
-    core.store
-        .finish_turn(&producer.id, store::TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&producer.id);
     tasks[0].status = status::APPROVED.into();
     tasks[0].report = Some(report.clone());
     core.store.update_task(&tasks[0]).unwrap();
@@ -431,14 +417,7 @@ fn paged_carried_report_keeps_exact_generation_and_evidence_without_implying_acc
     assert_eq!(event.payload["source_comparison_unknown"], true);
     let reader = core
         .store
-        .start_turn(
-            &conversation,
-            ORCHESTRATOR,
-            "fixture",
-            0,
-            Some(&next[0].plan_id),
-        )
-        .unwrap();
+        .test_turn(&conversation, ORCHESTRATOR, 0, Some(&next[0].plan_id));
     let mut args = json!({"dependency":"baseline"});
     let mut text = String::new();
     loop {
@@ -587,8 +566,7 @@ fn rejected_audit_reference_is_defaulted_for_finish_turn_and_request_replan() {
     // finish_turn without audit_ref: the turn's single rejected audit fills it.
     let turn = core
         .store
-        .start_turn(&conversation, ORCHESTRATOR, "fixture", upto, Some(plan))
-        .unwrap();
+        .test_turn(&conversation, ORCHESTRATOR, upto, Some(plan));
     core.agent_tool(
         &conversation,
         ORCHESTRATOR,
@@ -601,8 +579,7 @@ fn rejected_audit_reference_is_defaulted_for_finish_turn_and_request_replan() {
     // request_replan without audit_ref: the same binding feeds the handoff.
     let turn = core
         .store
-        .start_turn(&conversation, ORCHESTRATOR, "fixture", upto, Some(plan))
-        .unwrap();
+        .test_turn(&conversation, ORCHESTRATOR, upto, Some(plan));
     core.agent_tool(
         &conversation,
         ORCHESTRATOR,
@@ -621,8 +598,7 @@ fn rejected_audit_reference_is_defaulted_for_finish_turn_and_request_replan() {
     // An explicit wrong reference still goes through the regular verification.
     let turn = core
         .store
-        .start_turn(&conversation, ORCHESTRATOR, "fixture", upto, Some(plan))
-        .unwrap();
+        .test_turn(&conversation, ORCHESTRATOR, upto, Some(plan));
     let error = core
         .agent_tool(
             &conversation,

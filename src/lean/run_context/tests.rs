@@ -92,9 +92,7 @@ fn context_cannot_change_scope_profile_or_directory() {
             Some(original.clone())
         );
     }
-    store
-        .finish_turn(&original.turn_id, TurnStatus::Done, None)
-        .unwrap();
+    store.test_turn_done(&original.turn_id);
     assert!(store.record_run_context(&original).is_err());
 }
 

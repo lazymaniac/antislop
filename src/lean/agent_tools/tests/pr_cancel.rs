@@ -16,8 +16,7 @@ fn finished() -> (tempfile::TempDir, Arc<Core>, String) {
     let branch = core.persisted_session_branch(&conversation).unwrap();
     let payload = json!({"branch":branch,"summary":"Done"});
     core.store
-        .append_event(&conversation, None, None, "session_completed", &payload)
-        .unwrap();
+        .test_session_event(&conversation, "session_completed", &payload);
     (directory, core, conversation)
 }
 

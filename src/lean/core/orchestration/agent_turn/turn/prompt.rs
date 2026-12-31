@@ -342,6 +342,7 @@ fn append_round_handoff(
 mod tests {
     use super::*;
     use crate::lean::core::orchestration::prompt_helpers::orchestrator_prompt;
+    use crate::lean::plan_tests::analysis_spec;
     use crate::lean::prompt_context::{SessionContext, SessionStart};
     use crate::lean::risks::default_for_task;
 
@@ -400,14 +401,11 @@ mod tests {
                     for start in [SessionStart::Initial, SessionStart::Resumed] {
                         let session = format!("{role}-{start:?}");
                         if start != SessionStart::Initial {
-                            let previous = core
-                                .store
-                                .start_turn(&conversation, &role, "fixture", 0, Some(&task.plan_id))
-                                .unwrap();
+                            let previous =
+                                core.store
+                                    .test_turn(&conversation, &role, 0, Some(&task.plan_id));
                             core.store.set_session(&previous.id, &session).unwrap();
-                            core.store
-                                .finish_turn(&previous.id, store::TurnStatus::Done, None)
-                                .unwrap();
+                            core.store.test_turn_done(&previous.id);
                         }
 
                         let project =
@@ -528,9 +526,7 @@ mod tests {
                             .map(|part| part[1].as_u64().unwrap())
                             .sum();
                         assert_eq!(total, prompt.len() as u64);
-                        core.store
-                            .finish_turn(&state.turn.id, store::TurnStatus::Done, None)
-                            .unwrap();
+                        core.store.test_turn_done(&state.turn.id);
                     }
                 }
             }
@@ -685,9 +681,7 @@ mod tests {
                     .map(|part| part[1].as_u64().unwrap())
                     .sum();
                 assert_eq!(total, prompt.len() as u64);
-                core.store
-                    .finish_turn(&state.turn.id, store::TurnStatus::Done, None)
-                    .unwrap();
+                core.store.test_turn_done(&state.turn.id);
             }
         }
     }
@@ -695,16 +689,14 @@ mod tests {
     #[test]
     fn activation_guidance_interpolates_runtime_flags_only_for_workers() {
         let (_directory, core, conversation) = Core::example_session();
-        let tasks = core
-            .store
-            .add_plan(
-                &conversation,
-                &[json!({"id":"activate","title":"Activate","goal":"Activate the successor build with antislop activate",
-                    "kind":"analysis","change_kind":"none",
-                    "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}]})],
-            )
-            .unwrap();
-        let task = &tasks[0];
+        let task = &core.store.test_task(
+            &conversation,
+            &analysis_spec(
+                "activate",
+                "Activate",
+                "Activate the successor build with antislop activate",
+            ),
+        );
         let spec = core.test_spec(
             crate::config::ProviderKind::Codex,
             "unused-preview".into(),
@@ -757,9 +749,7 @@ mod tests {
                 assert!(!prompt.contains("--conversation CONVERSATION"), "{prompt}");
             }
             let _ = &contract;
-            core.store
-                .finish_turn(&state.turn.id, store::TurnStatus::Done, None)
-                .unwrap();
+            core.store.test_turn_done(&state.turn.id);
         }
     }
 
@@ -769,12 +759,9 @@ mod tests {
         let role = format!("worker:{}", task.id);
         let previous = core
             .store
-            .start_turn(&conversation, &role, "fixture", 0, Some(&task.plan_id))
-            .unwrap();
+            .test_turn(&conversation, &role, 0, Some(&task.plan_id));
         core.store.set_session(&previous.id, "old-session").unwrap();
-        core.store
-            .finish_turn(&previous.id, store::TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&previous.id);
         core.store
             .db()
             .execute(
@@ -815,9 +802,7 @@ mod tests {
             "{prompt}"
         );
         assert!(!prompt.contains("Task role:"), "{prompt}");
-        core.store
-            .finish_turn(&state.turn.id, store::TurnStatus::Done, None)
-            .unwrap();
+        core.store.test_turn_done(&state.turn.id);
     }
 
     fn state_for<'a>(
@@ -828,10 +813,7 @@ mod tests {
         plan: Option<&str>,
         kind: RoleKind,
     ) -> TurnState<'a> {
-        let turn = core
-            .store
-            .start_turn(conversation, role, "fixture", 0, plan)
-            .unwrap();
+        let turn = core.store.test_turn(conversation, role, 0, plan);
         TurnState {
             session_policy: SessionPolicy::Role,
             conversation,
@@ -863,7 +845,7 @@ mod tests {
         let mut contract: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
         contract.goal = large.clone();
         for text in [large.as_str(), "LAST_MESSAGE_SENTINEL"] {
-            core.store.add_message(&conversation, "user", text).unwrap();
+            core.store.test_user_message(&conversation, text);
         }
         let messages = core.store.messages_by(&conversation, "user", 0).unwrap();
         let project_text = project.to_string_lossy();
@@ -935,9 +917,7 @@ mod tests {
                 first.2["text"].as_str().unwrap().contains("LARGE_SENTINEL"),
                 "{role}"
             );
-            core.store
-                .finish_turn(&state.turn.id, store::TurnStatus::Done, None)
-                .unwrap();
+            core.store.test_turn_done(&state.turn.id);
         }
     }
 

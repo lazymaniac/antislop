@@ -337,8 +337,7 @@ fn attention_session_stops_name_their_role_and_clear_when_superseded() {
     ended_turn(&core.store, &conversation, ORCHESTRATOR, TurnStatus::Done);
     assert_eq!(of(&core, AttentionKind::SessionStop), stops[1..]);
     core.store
-        .append_event(&conversation, None, None, "session_completed", &json!({}))
-        .unwrap();
+        .test_session_event(&conversation, "session_completed", &json!({}));
     assert!(of(&core, AttentionKind::SessionStop).is_empty());
     ended_turn(
         &core.store,
@@ -407,7 +406,7 @@ fn question(id: &str) -> Question {
 fn attention_questions_follow_supersession_and_answers() {
     let (_dir, core, conversation) = core();
     let say = |text: &str| {
-        core.store.add_message(&conversation, "user", text).unwrap();
+        core.store.test_user_message(&conversation, text);
     };
     core.store
         .ask_interview_question(&conversation, &question("q1"))
@@ -451,8 +450,7 @@ fn attention_question_ends_when_a_fix_gives_the_session_another_goal() {
     let started = || {
         let event = "code_review_fix_started";
         core.store
-            .append_event(&conversation, None, None, event, &json!({}))
-            .unwrap()
+            .test_session_event(&conversation, event, &json!({}))
     };
     core.store
         .ask_user_decision(&conversation, &question("d1"))
@@ -472,21 +470,16 @@ fn attention_question_ends_when_a_fix_gives_the_session_another_goal() {
 fn attention_completion_matches_action_admission() {
     let (_dir, core, conversation) = core();
     let complete = || {
-        core.store
-            .append_event(
-                &conversation,
-                None,
-                None,
-                "session_completed",
-                &json!({"summary":"Finished","cleanup_complete":true}),
-            )
-            .unwrap()
+        core.store.test_session_event(
+            &conversation,
+            "session_completed",
+            &json!({"summary":"Finished","cleanup_complete":true}),
+        )
     };
     let first = complete();
     core.store.set_paused(&conversation, true).unwrap();
     core.store
-        .add_message(&conversation, "user", "[user comment #1 on plan] nit")
-        .unwrap();
+        .test_user_message(&conversation, "[user comment #1 on plan] nit");
     let card = items(&core);
     assert_eq!(card[0].arrival_seq, first);
     assert_eq!(card[0].identity, format!("completion:{first}"));
@@ -503,8 +496,7 @@ fn attention_completion_matches_action_admission() {
     let second = complete();
     assert_eq!(items(&core)[0].arrival_seq, second);
     core.store
-        .add_message(&conversation, "user", "one more thing")
-        .unwrap();
+        .test_user_message(&conversation, "one more thing");
     assert!(items(&core).is_empty());
 }
 
@@ -530,9 +522,7 @@ fn attention_deferred_question_and_later_failure_are_both_visible() {
         .unwrap();
     core.wait_for_question(&conversation, &mut task, &request, false)
         .unwrap();
-    core.store
-        .finish_turn(&turn.id, TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&turn.id);
     assert!(items(&core).is_empty(), "the orchestrator holds it");
 
     core.store
@@ -583,9 +573,7 @@ fn attention_deferred_question_leaves_with_its_settled_task() {
         .unwrap();
     core.wait_for_question(&conversation, &mut task, &request, false)
         .unwrap();
-    core.store
-        .finish_turn(&turn.id, TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&turn.id);
     core.store
         .defer_question_to_user(&conversation, &request, "Your call")
         .unwrap();
@@ -750,7 +738,7 @@ fn attention_unreadable_conversation_is_left_out_and_reported() {
     assert_eq!(stop.len(), 1);
     approval(&core.store, &damaged, "user");
     let say = |text: &str| {
-        core.store.add_message(&damaged, "user", text).unwrap();
+        core.store.test_user_message(&damaged, text);
     };
     say("Export the report");
     core.store
@@ -841,8 +829,7 @@ fn attention_engine_error_fails_the_whole_snapshot() {
 fn attention_without_a_question_never_loads_user_messages() {
     let (_dir, core, conversation) = core();
     core.store
-        .add_message(&conversation, "user", "Export the report")
-        .unwrap();
+        .test_user_message(&conversation, "Export the report");
     core.store
         .db()
         .execute(

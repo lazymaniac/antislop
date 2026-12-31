@@ -1,6 +1,15 @@
 use super::*;
 use serde_json::json;
 
+fn document_spec(title: &str, goal: &str, outputs: &[&str], review: &str) -> Value {
+    json!({
+        "id": "writer", "title": title, "goal": goal,
+        "kind": "writing", "change_kind": "artifact", "outputs": outputs,
+        "acceptance_criteria": [{"id":"C1","text":"The task goal is verified"}],
+        "reviewer": {"summary": review}
+    })
+}
+
 /// Unreferenced content is gone. A process another test spawns meanwhile holds
 /// a copy of the content lease until it execs, which leaves the file to the
 /// next collection.
@@ -22,21 +31,15 @@ fn declared_text_outputs_survive_reopen_and_remain_distinct() {
     let database = directory.path().join("core.db");
     let store = Store::open(&database).unwrap();
     let conversation = store.test_conversation(directory.path());
-    let task = store
-        .add_plan(
-            &conversation.id,
-            &[json!({
-                "id":"writer",
-                "title":"Write documents",
-                "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Create two deliverables",
-                "kind":"writing",
-                "change_kind":"artifact",
-                "outputs":["brief.md", "notes.txt"],
-                "reviewer":{"summary":"Check the documents"}
-            })],
-        )
-        .unwrap()
-        .remove(0);
+    let task = store.test_task(
+        &conversation.id,
+        &document_spec(
+            "Write documents",
+            "Create two deliverables",
+            &["brief.md", "notes.txt"],
+            "Check the documents",
+        ),
+    );
 
     store.test_completion(
         &task,
@@ -166,21 +169,15 @@ fn undeclared_report_paths_cannot_become_result_documents() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(&directory.path().join("core.db")).unwrap();
     let conversation = store.test_conversation(directory.path());
-    let task = store
-        .add_plan(
-            &conversation.id,
-            &[json!({
-                "id":"writer",
-                "title":"Write a document",
-                "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Create a deliverable",
-                "kind":"writing",
-                "change_kind":"artifact",
-                "outputs":["deliverable.md"],
-                "reviewer":{"summary":"Check the document"}
-            })],
-        )
-        .unwrap()
-        .remove(0);
+    let task = store.test_task(
+        &conversation.id,
+        &document_spec(
+            "Write a document",
+            "Create a deliverable",
+            &["deliverable.md"],
+            "Check the document",
+        ),
+    );
 
     assert!(
         store
@@ -202,21 +199,15 @@ fn publication_racing_session_delete_never_resurrects_or_leaks_content() {
     let database = directory.path().join("core.db");
     let store = std::sync::Arc::new(Store::open(&database).unwrap());
     let conversation = store.test_conversation(directory.path());
-    let task = store
-        .add_plan(
-            &conversation.id,
-            &[json!({
-                "id":"writer",
-                "title":"Write a document",
-                "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Create a deliverable",
-                "kind":"writing",
-                "change_kind":"artifact",
-                "outputs":["deliverable.md"],
-                "reviewer":{"summary":"Check the document"}
-            })],
-        )
-        .unwrap()
-        .remove(0);
+    let task = store.test_task(
+        &conversation.id,
+        &document_spec(
+            "Write a document",
+            "Create a deliverable",
+            &["deliverable.md"],
+            "Check the document",
+        ),
+    );
     let prepared = store
         .spool_text_content("durable text".as_bytes())
         .unwrap()
@@ -353,13 +344,10 @@ fn deletion_during_directory_sync_keeps_lease_then_collects_orphan_without_resur
     let content_directory = database.with_file_name("session-content");
     let store = std::sync::Arc::new(Store::open(&database).unwrap());
     let conversation = store.test_conversation(directory.path());
-    let task = store
-        .add_plan(
-            &conversation.id,
-            &[json!({"id":"writer","title":"Write","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Write a document","kind":"writing","change_kind":"artifact","outputs":["deliverable.md"],"reviewer":{"summary":"Review"}})],
-        )
-        .unwrap()
-        .remove(0);
+    let task = store.test_task(
+        &conversation.id,
+        &document_spec("Write", "Write a document", &["deliverable.md"], "Review"),
+    );
     let prepared = store
         .spool_text_content("must not become a dangling reference".as_bytes())
         .unwrap()
@@ -422,13 +410,10 @@ fn directory_sync_failure_is_reported_and_published_orphan_is_collected() {
     let content_directory = database.with_file_name("session-content");
     let store = Store::open(&database).unwrap();
     let conversation = store.test_conversation(directory.path());
-    let task = store
-        .add_plan(
-            &conversation.id,
-            &[json!({"id":"writer","title":"Write","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Write a document","kind":"writing","change_kind":"artifact","outputs":["deliverable.md"],"reviewer":{"summary":"Review"}})],
-        )
-        .unwrap()
-        .remove(0);
+    let task = store.test_task(
+        &conversation.id,
+        &document_spec("Write", "Write a document", &["deliverable.md"], "Review"),
+    );
     store
         .content
         .set_directory_sync_hook(|| Err(std::io::Error::other("injected directory fsync failure")));
@@ -457,13 +442,10 @@ fn idempotency_read_failure_after_directory_sync_collects_published_orphan() {
     let content_directory = database.with_file_name("session-content");
     let store = std::sync::Arc::new(Store::open(&database).unwrap());
     let conversation = store.test_conversation(directory.path());
-    let task = store
-        .add_plan(
-            &conversation.id,
-            &[json!({"id":"writer","title":"Write","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Write a document","kind":"writing","change_kind":"artifact","outputs":["deliverable.md"],"reviewer":{"summary":"Review"}})],
-        )
-        .unwrap()
-        .remove(0);
+    let task = store.test_task(
+        &conversation.id,
+        &document_spec("Write", "Write a document", &["deliverable.md"], "Review"),
+    );
 
     let hook_store = store.clone();
     store.content.set_directory_sync_hook(move || {

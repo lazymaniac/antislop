@@ -25,7 +25,7 @@ impl Core {
         tasks: &[Task],
         cancel: &AtomicBool,
     ) {
-        let mut plans = self.activity.plans.lock().expect("plans mutex");
+        let mut plans = self.activity.lock_plans();
         if cancel.load(Ordering::SeqCst) {
             plans.remove(conversation);
             return;

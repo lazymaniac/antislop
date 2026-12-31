@@ -2,6 +2,7 @@ use super::*;
 use crate::lean::core::task::runtime;
 use crate::lean::core::worktree::legacy::adopt_existing_checkouts;
 use crate::lean::core::worktree::paths::{branch, release_settled_views, worktree_path};
+use crate::lean::plan_tests::analysis_spec;
 use crate::lean::store::runtime_names::{self, NameRequest, Namespace};
 use rusqlite::params;
 use std::fs;
@@ -21,8 +22,8 @@ pub(super) fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Vec<Task>, Str
         .add_plan(
             &conversation,
             &[
-                json!({"id":"analysis","title":"Analysis","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report","change_kind": "none", "kind":"analysis"}),
-                json!({"id":"other","title":"Other","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Other","change_kind": "none", "kind":"analysis"}),
+                analysis_spec("analysis", "Analysis", "Report"),
+                analysis_spec("other", "Other", "Other"),
             ],
         )
         .unwrap();
@@ -652,13 +653,7 @@ fn registry_cleanup_handles_compact_and_legacy_names_and_leaves_unregistered_for
     // A view of a registered task whose session was deleted is still released.
     let deleted_conversation = core.store.test_conversation(&root).id;
     let deleted_task = core
-        .store
-        .add_plan(
-            &deleted_conversation,
-            &[json!({"id":"gone","title":"Gone","acceptance_criteria":[{"id":"C1","text":"ok"}],"goal":"g","change_kind":"none","kind":"analysis"})],
-        )
-        .unwrap()
-        .remove(0);
+        .store.test_task(&deleted_conversation, &json!({"id":"gone","title":"Gone","acceptance_criteria":[{"id":"C1","text":"ok"}],"goal":"g","change_kind":"none","kind":"analysis"}));
     let (deleted_view_name, deleted_view) =
         allocate_view(&core, &deleted_task, "observation", 0, 0, &commit);
     core.store.delete_session(&deleted_conversation).unwrap();

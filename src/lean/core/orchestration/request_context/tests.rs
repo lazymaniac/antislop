@@ -67,11 +67,10 @@ fn fixture_with_unscoped_plan(provider: &str) -> Fixture {
 
 impl Fixture {
     fn message(&self, text: &str) -> u64 {
-        let message = self
-            .core
+        self.core
             .store
-            .add_message(&self.conversation, "user", text);
-        message.unwrap().seq
+            .test_user_message(&self.conversation, text)
+            .seq
     }
 
     fn ask(&self, role: &str, text: &str) -> Turn {
@@ -194,7 +193,7 @@ fn answered_without_a_session(fixture: &Fixture, role: &str, provider: &str) -> 
     let turn = store
         .start_turn(&fixture.conversation, role, provider, message, None)
         .unwrap();
-    store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+    store.test_turn_done(&turn.id);
     message
 }
 

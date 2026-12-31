@@ -54,11 +54,6 @@ impl Graph {
         tick: u64,
     ) {
         let focus = focus.into();
-        let nodes: HashMap<&str, &Node> = self
-            .nodes
-            .iter()
-            .map(|node| (node.key.as_str(), node))
-            .collect();
         let selected = self.work.card_key(focus.card);
         let critical_path: std::collections::HashSet<String> =
             view.critical_path_chain().into_iter().collect();
@@ -71,7 +66,9 @@ impl Graph {
         let room = (self.office && theme.office_cards())
             .then(|| super::super::office::Room::new(self, view, theme, tick, focus));
         if room.is_none() {
-            self.render_edges(canvas, relations, &selected, &nodes, theme);
+            for (edge, path) in self.routed_edges(|edge| relations.shows(edge, Some(&selected))) {
+                self.render_edge(canvas, edge, &path, theme);
+            }
         }
         self.render_nodes(
             view,
@@ -84,33 +81,29 @@ impl Graph {
         if let Some(room) = room {
             room.draw(canvas, relations);
         }
-        self.render_expanded_frame_overlay(view, canvas, &nodes, theme);
+        self.render_expanded_frame_overlay(view, canvas, theme);
+    }
+
+    /// A card can fill its whole task frame when expanded.
+    fn covered_frame(&self, node: &Node) -> Option<&Frame> {
+        if !node.visible {
+            return None;
+        }
+        self.frame(node.group.as_deref()?).filter(|frame| {
+            (frame.x, frame.y, frame.width, frame.height)
+                == (node.x, node.y, node.width, node.height)
+        })
     }
 
     /// Restore the group heading and incoming arrows after an expanded card
     /// paints over their rows.
-    fn render_expanded_frame_overlay(
-        &self,
-        view: &View,
-        canvas: &mut Canvas,
-        nodes: &HashMap<&str, &Node>,
-        theme: &Theme,
-    ) {
-        let Some(node) = self
+    fn render_expanded_frame_overlay(&self, view: &View, canvas: &mut Canvas, theme: &Theme) {
+        let Some(frame) = self
             .expanded
             .as_deref()
-            .and_then(|key| nodes.get(key).copied())
-            .filter(|node| node.visible)
+            .and_then(|key| self.nodes.iter().rfind(|node| node.key == key))
+            .and_then(|node| self.covered_frame(node))
         else {
-            return;
-        };
-        let Some(group) = node.group.as_deref() else {
-            return;
-        };
-        let Some(frame) = self.frame(group).filter(|frame| {
-            (frame.x, frame.y, frame.width, frame.height)
-                == (node.x, node.y, node.width, node.height)
-        }) else {
             return;
         };
         if let Some(task) = view.task_by_id(&frame.task) {
@@ -128,57 +121,24 @@ impl Graph {
         &self,
         theme: &Theme,
     ) -> Vec<(u16, u16, Style)> {
-        let Some(node) = self
+        let Some(frame) = self
             .expanded
             .as_deref()
             .and_then(|key| self.node(key))
-            .filter(|node| node.visible)
+            .and_then(|node| self.covered_frame(node))
         else {
             return Vec::new();
         };
-        let Some(group) = node.group.as_deref() else {
-            return Vec::new();
-        };
-        if !self.frame(group).is_some_and(|frame| {
-            (frame.x, frame.y, frame.width, frame.height)
-                == (node.x, node.y, node.width, node.height)
-        }) {
-            return Vec::new();
-        }
-        let nodes: HashMap<&str, &Node> = self
-            .nodes
-            .iter()
-            .map(|node| (node.key.as_str(), node))
-            .collect();
-        self.edges
-            .iter()
-            .filter(|edge| edge.to == group)
-            .filter_map(|edge| {
-                let path = self.edge_path(edge, &nodes)?;
+        self.routed_edges(|edge| edge.to == frame.key)
+            .filter_map(|(edge, path)| {
                 let &(x, y) = path.last()?;
-                (y.saturating_add(1) == node.y).then_some((
+                (y.saturating_add(1) == frame.y).then_some((
                     x,
-                    node.y,
+                    frame.y,
                     theme.style(edge.kind.style()),
                 ))
             })
             .collect()
-    }
-
-    fn render_edges(
-        &self,
-        canvas: &mut Canvas,
-        relations: Relations,
-        selected: &str,
-        nodes: &HashMap<&str, &Node>,
-        theme: &Theme,
-    ) {
-        let shown = |edge: &&Edge| relations.shows(edge, Some(selected));
-        for edge in self.edges.iter().filter(shown) {
-            if let Some(path) = self.edge_path(edge, nodes) {
-                self.render_edge(canvas, edge, &path, theme);
-            }
-        }
     }
 
     /// Task groups use a title and the layout's existing spacing, without a box.

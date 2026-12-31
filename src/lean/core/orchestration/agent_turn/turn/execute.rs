@@ -548,6 +548,7 @@ fn record_rejected_tool(
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::lean::plan_tests::analysis_spec;
 
     #[test]
     fn only_a_refused_resume_replaces_the_session() {
@@ -598,7 +599,7 @@ mod tests {
             .add_plan(
                 &conversation,
                 &[
-                    json!({"id":"inventory","title":"Inventory","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"List inputs","change_kind":"none","kind":"analysis"}),
+                    analysis_spec("inventory", "Inventory", "List inputs"),
                     json!({"id":"consumer","title":"Consumer","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Use inventory","change_kind":"none","kind":"analysis","depends_on":["inventory"]}),
                 ],
             )
@@ -620,8 +621,7 @@ mod tests {
         let role = format!("worker:{}", consumer.id);
         let turn = core
             .store
-            .start_turn(&conversation, &role, "fixture", 0, Some(&consumer.plan_id))
-            .unwrap();
+            .test_turn(&conversation, &role, 0, Some(&consumer.plan_id));
 
         let outcome = core.agent_tool(
             &conversation,

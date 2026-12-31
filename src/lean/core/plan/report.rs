@@ -508,21 +508,18 @@ mod tests {
         std::fs::create_dir(&project).unwrap();
         let core = Core::open_example(&dir.path().join("state"));
         let conversation = core.store.test_conversation(&project).id;
-        let tasks = core
-            .store
-            .add_plan(
-                &conversation,
-                &[json!({
-                    "id":"review",
-                    "title":"Review candidate",
-                    "goal":"Inspect the candidate",
-                    "kind":"code_review",
-                    "change_kind":"none",
-                    "acceptance_criteria":[{"id":"C1","text":"Findings are supported by evidence"}]
-                })],
-            )
-            .unwrap();
-        let plan_id = &tasks[0].plan_id;
+        let task = core.store.test_task(
+            &conversation,
+            &json!({
+                "id":"review",
+                "title":"Review candidate",
+                "goal":"Inspect the candidate",
+                "kind":"code_review",
+                "change_kind":"none",
+                "acceptance_criteria":[{"id":"C1","text":"Findings are supported by evidence"}]
+            }),
+        );
+        let plan_id = &task.plan_id;
         let report = "Scope: src/lib.rs:1-80\nVerdict: no confirmed findings";
         let verdict = Ok(Verdict {
             approved: false,
@@ -572,22 +569,19 @@ mod tests {
         core.store
             .choose_agents(&conversation, tasks::AgentSet::NONE)
             .unwrap();
-        let tasks = core
-            .store
-            .add_plan(
-                &conversation,
-                &[json!({
-                    "id":"implementation",
-                    "title":"Implement requested change",
-                    "goal":"Make the requested change",
-                    "kind":"implementation",
-                    "change_kind":"code",
-                    "acceptance_criteria":[{"id":"C1","text":"The requested behavior is present"}]
-                })],
-            )
-            .unwrap();
+        let task = core.store.test_task(
+            &conversation,
+            &json!({
+                "id":"implementation",
+                "title":"Implement requested change",
+                "goal":"Make the requested change",
+                "kind":"implementation",
+                "change_kind":"code",
+                "acceptance_criteria":[{"id":"C1","text":"The requested behavior is present"}]
+            }),
+        );
         let (report, audit) = core
-            .finished_plan_report(&conversation, &tasks[0].plan_id, &AtomicBool::new(false))
+            .finished_plan_report(&conversation, &task.plan_id, &AtomicBool::new(false))
             .unwrap();
         assert!(report.contains("Results of each task follow"));
         assert!(!report.contains("Independent audit"));

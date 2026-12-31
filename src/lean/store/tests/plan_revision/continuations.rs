@@ -38,15 +38,12 @@ fn inserting_a_task_before_completed_work_reassesses_the_retained_result() {
     for t in &baseline {
         store.update_task(t).unwrap();
     }
-    let worker = store
-        .start_turn(
-            &conversation,
-            &format!("worker:{}", baseline[1].id),
-            "fixture",
-            0,
-            Some(&baseline[1].plan_id),
-        )
-        .unwrap();
+    let worker = store.test_turn(
+        &conversation,
+        &format!("worker:{}", baseline[1].id),
+        0,
+        Some(&baseline[1].plan_id),
+    );
     store
         .save_turn_result(
             &worker.id,
@@ -58,9 +55,7 @@ fn inserting_a_task_before_completed_work_reassesses_the_retained_result() {
             },
         )
         .unwrap();
-    store
-        .finish_turn(&worker.id, TurnStatus::Done, None)
-        .unwrap();
+    store.test_turn_done(&worker.id);
     let mut middle: TaskContract = serde_json::from_value(baseline[0].spec.clone()).unwrap();
     middle.id = "middle".into();
     middle.depends_on = vec!["a".into()];
@@ -177,14 +172,12 @@ fn replanning_preserves_unintegrated_checkpoints_without_approving_them() {
         tasks[0].base = Some("partial-base".into());
         tasks[0].result = Some("partial-checkpoint".into());
         store.update_task(&tasks[0]).unwrap();
-        let next = store
-            .add_plan(&conversation, &[tasks[0].spec.clone()])
-            .unwrap();
+        let next = store.test_task(&conversation, &tasks[0].spec);
         store
-            .bind_plan_scope(&conversation, &next[0].plan_id, &run)
+            .bind_plan_scope(&conversation, &next.plan_id, &run)
             .unwrap();
-        store.queue_plan(&conversation, &next[0].plan_id).unwrap();
-        let continued = store.task_by_id(&next[0].id).unwrap().unwrap();
+        store.queue_plan(&conversation, &next.plan_id).unwrap();
+        let continued = store.task_by_id(&next.id).unwrap().unwrap();
         assert_eq!(continued.status, "queued", "{state}");
         assert_eq!(continued.base, tasks[0].base);
         assert_eq!(continued.result, tasks[0].result);
@@ -203,7 +196,7 @@ fn replanning_prefers_the_latest_unfinished_checkpoint_over_an_older_exact_contr
     store.update_task(&original[0]).unwrap();
     let mut changed = original[0].spec.clone();
     changed["goal"] = "Repair the existing instrument".into();
-    let mut recent = store.add_plan(&conversation, &[changed]).unwrap().remove(0);
+    let mut recent = store.test_task(&conversation, &changed);
     store
         .bind_plan_scope(&conversation, &recent.plan_id, &run)
         .unwrap();
@@ -212,14 +205,12 @@ fn replanning_prefers_the_latest_unfinished_checkpoint_over_an_older_exact_contr
     recent.base = Some("repair-base".into());
     recent.result = Some("latest-repair".into());
     store.update_task(&recent).unwrap();
-    let next = store
-        .add_plan(&conversation, &[original[0].spec.clone()])
-        .unwrap();
+    let next = store.test_task(&conversation, &original[0].spec);
     store
-        .bind_plan_scope(&conversation, &next[0].plan_id, &run)
+        .bind_plan_scope(&conversation, &next.plan_id, &run)
         .unwrap();
-    store.queue_plan(&conversation, &next[0].plan_id).unwrap();
-    let continued = store.task_by_id(&next[0].id).unwrap().unwrap();
+    store.queue_plan(&conversation, &next.plan_id).unwrap();
+    let continued = store.task_by_id(&next.id).unwrap().unwrap();
     assert_eq!(continued.status, "queued");
     assert_eq!(continued.report, recent.report);
     assert_eq!(continued.base, recent.base);
@@ -246,14 +237,12 @@ fn a_reviewed_successor_recovers_historical_code_without_approval_or_retirement(
         )
         .unwrap();
     let source = source.clone();
-    let next = store
-        .add_plan(&conversation, &[previous[0].spec.clone()])
-        .unwrap();
+    let next = store.test_task(&conversation, &previous[0].spec);
     store
-        .bind_plan_scope(&conversation, &next[0].plan_id, &run)
+        .bind_plan_scope(&conversation, &next.plan_id, &run)
         .unwrap();
-    store.queue_plan(&conversation, &next[0].plan_id).unwrap();
-    let baseline = store.plan(&next[0].plan_id).unwrap();
+    store.queue_plan(&conversation, &next.plan_id).unwrap();
+    let baseline = store.plan(&next.plan_id).unwrap();
     let mut successor: TaskContract = serde_json::from_value(source.spec.clone()).unwrap();
     successor.id = "recover-repair".into();
     successor.goal =
@@ -262,7 +251,7 @@ fn a_reviewed_successor_recovers_historical_code_without_approval_or_retirement(
         tasks: vec![successor.clone()],
         replacements: std::collections::BTreeMap::from([(successor.id.clone(), source.id.clone())]),
         ..PlanRevision::new(
-            next[0].plan_id.clone(),
+            next.plan_id.clone(),
             0,
             "Recover code omitted by the earlier replan".into(),
         )

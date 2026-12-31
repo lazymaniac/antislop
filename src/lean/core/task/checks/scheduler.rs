@@ -151,19 +151,11 @@ impl<'a> Scheduler<'a> {
     }
 
     fn is_schedulable(&self, task: &Task, id: &str) -> bool {
-        !self
-            .core
-            .revisions
-            .revising
-            .lock()
-            .expect("revision mutex")
-            .contains(&task.id)
+        !self.core.revisions.lock_revising().contains(&task.id)
             && !self
                 .core
                 .activity
-                .task_cancels
-                .lock()
-                .expect("task cancel mutex")
+                .lock_task_cancels()
                 .contains_key(&task.id)
             && !self.core.task_park_recovering(&task.id)
             && !self.core.activity.manual_review_running(&task.id)
@@ -222,15 +214,10 @@ impl<'a> Scheduler<'a> {
     {
         let tx = self.done_tx.clone();
         let task_cancel = Arc::new(AtomicBool::new(self.cancel.load(Ordering::SeqCst)));
-        self.core
-            .activity
-            .task_cancels
-            .lock()
-            .expect("task cancel mutex")
-            .insert(
-                task.id.clone(),
-                (self.conversation.into(), task_cancel.clone()),
-            );
+        self.core.activity.lock_task_cancels().insert(
+            task.id.clone(),
+            (self.conversation.into(), task_cancel.clone()),
+        );
         let core = self.core;
         let conversation = self.conversation;
         scope.spawn(move || {
@@ -284,6 +271,7 @@ fn dependencies_approved(task: &Task, states: &HashMap<String, String>) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::plan_tests::analysis_spec;
 
     #[test]
     fn reservations_track_independent_tasks_and_release_them() {
@@ -381,7 +369,7 @@ mod tests {
         let mut tasks = core.store.add_plan(&conversation, &[
             json!({"id":"future","title":"Future","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Preserve future obligation","change_kind": "code", "kind":"implementation","deferred":true}),
             json!({"id":"consumer","title":"Consumer","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Wait for future result","change_kind": "none", "kind":"analysis","depends_on":["future"]}),
-            json!({"id":"diagnose","title":"Diagnose","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Inspect current files","change_kind": "none", "kind":"analysis"})
+            analysis_spec("diagnose", "Diagnose", "Inspect current files")
         ]).unwrap();
         tasks.sort_by_key(|task| match task.spec["id"].as_str() {
             Some("future") => 0,

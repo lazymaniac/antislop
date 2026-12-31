@@ -412,8 +412,7 @@ sys.exit(0)
     let request = harness
         .core
         .store
-        .add_message(&harness.conversation, "user", "Plan the work")
-        .unwrap()
+        .test_user_message(&harness.conversation, "Plan the work")
         .seq;
     harness
         .core
@@ -504,22 +503,17 @@ fn approved_change(harness: &mut Harness) -> (store::Task, PathBuf) {
     std::fs::create_dir(&project).unwrap();
     let base = init_git_project(&project);
     harness.conversation = harness.core.store.test_conversation(&project).id;
-    let mut task = harness
-        .core
-        .store
-        .add_plan(
-            &harness.conversation,
-            &[json!({
-                "id": "t1",
-                "title": "Task 1",
-                "goal": "Deliver change",
-                "change_kind": "code",
-                "kind": "implementation",
-                "acceptance_criteria": [{"id": "C1", "text": "Done"}]
-            })],
-        )
-        .unwrap()
-        .remove(0);
+    let mut task = harness.core.store.test_task(
+        &harness.conversation,
+        &json!({
+            "id": "t1",
+            "title": "Task 1",
+            "goal": "Deliver change",
+            "change_kind": "code",
+            "kind": "implementation",
+            "acceptance_criteria": [{"id": "C1", "text": "Done"}]
+        }),
+    );
     let worktree = worktree_path(&harness.core.state, &task).unwrap();
     let branch = worktree_branch(&harness.core.state, &task).unwrap();
     git::add_worktree(&project, &worktree, &branch, &base).unwrap();
@@ -684,9 +678,7 @@ fn parked_role_recovery_code_review_records_the_checks_it_started_with() {
         let retained = store.publish_durable_text(&selection).unwrap();
         let payload = json!({"id": task.id, "status": "running",
             "selected_risks": {"session_content": retained.reference, "count": 1}});
-        store
-            .append_event(&harness.conversation, None, None, "code_review", &payload)
-            .unwrap();
+        store.test_session_event(&harness.conversation, "code_review", &payload);
         selection
     };
     started("An earlier review");
@@ -864,22 +856,17 @@ print(json.dumps({"type": "text", "part": {"text": json.dumps({"approved": True,
 sys.exit(0)
 "#,
     );
-    let mut task = harness
-        .core
-        .store
-        .add_plan(
-            &harness.conversation,
-            &[json!({
-                "id": "only",
-                "title": "Only",
-                "goal": "List inputs",
-                "change_kind": "none",
-                "kind": "analysis",
-                "acceptance_criteria": [{"id": "C1", "text": "Done"}]
-            })],
-        )
-        .unwrap()
-        .remove(0);
+    let mut task = harness.core.store.test_task(
+        &harness.conversation,
+        &json!({
+            "id": "only",
+            "title": "Only",
+            "goal": "List inputs",
+            "change_kind": "none",
+            "kind": "analysis",
+            "acceptance_criteria": [{"id": "C1", "text": "Done"}]
+        }),
+    );
     harness.accept(&task.plan_id);
     task.status = status::APPROVED.into();
     task.report = Some("done".into());
@@ -1190,22 +1177,17 @@ fn parked_role_recovery_unsubmitted_startup_late_identity_and_unbound_hold() {
 
     {
         let mut harness = Harness::new(ProviderKind::Claude);
-        let mut task = harness
-            .core
-            .store
-            .add_plan(
-                &harness.conversation,
-                &[json!({
-                    "id": "held",
-                    "title": "Held",
-                    "goal": "Hold on unresolved identity",
-                    "change_kind": "none",
-                    "kind": "analysis",
-                    "acceptance_criteria": [{"id": "C1", "text": "Done"}]
-                })],
-            )
-            .unwrap()
-            .remove(0);
+        let mut task = harness.core.store.test_task(
+            &harness.conversation,
+            &json!({
+                "id": "held",
+                "title": "Held",
+                "goal": "Hold on unresolved identity",
+                "change_kind": "none",
+                "kind": "analysis",
+                "acceptance_criteria": [{"id": "C1", "text": "Done"}]
+            }),
+        );
         harness.accept(&task.plan_id);
         task.round = 1;
         task.status = status::WORKING.into();
@@ -1483,9 +1465,7 @@ sys.exit(0)
     store
         .save_turn_result(&produced, &TurnResult::decode(&result))
         .unwrap();
-    store
-        .finish_turn(&produced, store::TurnStatus::Done, None)
-        .unwrap();
+    store.test_turn_done(&produced);
     let worker = format!("worker:{}", task.id);
     let reset_at = store::now_ms() + HOUR;
     let turn = park_turn(
@@ -1643,22 +1623,17 @@ fn parked_role_recovery_manual_review_applies_verdict_once_and_awaits_consent() 
     std::fs::write(project.join("base.txt"), "manual fix\n").unwrap();
     let snapshot = git::snapshot(&project, git::CommitPurpose::ConflictSnapshot).unwrap();
 
-    let mut task = harness
-        .core
-        .store
-        .add_plan(
-            &conversation,
-            &[json!({
-                "id": "manual",
-                "title": "Manual",
-                "goal": "Manual fix",
-                "change_kind": "code",
-                "kind": "implementation",
-                "acceptance_criteria": [{"id": "C1", "text": "Fixed"}]
-            })],
-        )
-        .unwrap()
-        .remove(0);
+    let mut task = harness.core.store.test_task(
+        &conversation,
+        &json!({
+            "id": "manual",
+            "title": "Manual",
+            "goal": "Manual fix",
+            "change_kind": "code",
+            "kind": "implementation",
+            "acceptance_criteria": [{"id": "C1", "text": "Fixed"}]
+        }),
+    );
     task.base = Some(base);
     task.result = Some(snapshot);
     task.round = 1;
@@ -1699,22 +1674,18 @@ fn parked_role_recovery_manual_review_applies_verdict_once_and_awaits_consent() 
 
 /// A proposed one-task draft awaiting its independent review.
 fn drafted_plan(harness: &Harness) -> store::Task {
-    let mut tasks = harness
-        .core
-        .store
-        .add_plan(
-            &harness.conversation,
-            &[json!({
-                "id": "draft",
-                "title": "Draft",
-                "goal": "Draft task",
-                "change_kind": "none",
-                "kind": "analysis",
-                "acceptance_criteria": [{"id": "C1", "text": "Done"}]
-            })],
-        )
-        .unwrap();
-    let plan = tasks[0].plan_id.clone();
+    let task = harness.core.store.test_task(
+        &harness.conversation,
+        &json!({
+            "id": "draft",
+            "title": "Draft",
+            "goal": "Draft task",
+            "change_kind": "none",
+            "kind": "analysis",
+            "acceptance_criteria": [{"id": "C1", "text": "Done"}]
+        }),
+    );
+    let plan = task.plan_id.clone();
     let scope = harness
         .core
         .store
@@ -1730,7 +1701,7 @@ fn drafted_plan(harness: &Harness) -> store::Task {
         .store
         .add_message(&harness.conversation, PLANNER_DRAFT, "# Plan\nDraft")
         .unwrap();
-    tasks.remove(0)
+    task
 }
 
 /// Focused caller test: PlanReview recovery records the approval of the plan.
@@ -1835,22 +1806,17 @@ sys.exit(0)
 #[test]
 fn parked_role_recovery_task_reviewer_preserves_round_and_generation() {
     let harness = Harness::new(ProviderKind::Claude);
-    let mut task = harness
-        .core
-        .store
-        .add_plan(
-            &harness.conversation,
-            &[json!({
-                "id": "reviewed",
-                "title": "Reviewed",
-                "goal": "Analyze",
-                "change_kind": "none",
-                "kind": "analysis",
-                "acceptance_criteria": [{"id": "C1", "text": "Done"}]
-            })],
-        )
-        .unwrap()
-        .remove(0);
+    let mut task = harness.core.store.test_task(
+        &harness.conversation,
+        &json!({
+            "id": "reviewed",
+            "title": "Reviewed",
+            "goal": "Analyze",
+            "change_kind": "none",
+            "kind": "analysis",
+            "acceptance_criteria": [{"id": "C1", "text": "Done"}]
+        }),
+    );
     harness.accept(&task.plan_id);
 
     let worker_role = format!("worker:{}", task.id);
@@ -1885,11 +1851,7 @@ fn parked_role_recovery_task_reviewer_preserves_round_and_generation() {
             params![&worker_turn, &completed],
         )
         .unwrap();
-    harness
-        .core
-        .store
-        .finish_turn(&worker_turn, store::TurnStatus::Done, None)
-        .unwrap();
+    harness.core.store.test_turn_done(&worker_turn);
 
     task.round = 1;
     task.status = status::REVIEWING.into();

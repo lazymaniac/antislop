@@ -32,8 +32,7 @@ impl Fixture {
         let spec = json!({"id":"t1","title":"Task","checkout_name":"task-checkout",
             "goal":"Write the result","kind":"implementation","change_kind":"code",
             "acceptance_criteria":[{"id":"C1","text":"The result is written"}]});
-        let task = core.store.add_plan(&conversation, &[spec]).unwrap();
-        let task = task.into_iter().next().unwrap();
+        let task = core.store.test_task(&conversation, &spec);
         let fixture = Self {
             core,
             project,
@@ -75,9 +74,7 @@ impl Fixture {
         store
             .set_session(&turn.id, session.to_str().unwrap())
             .unwrap();
-        store
-            .finish_turn(&turn.id, crate::lean::store::TurnStatus::Done, None)
-            .unwrap();
+        store.test_turn_done(&turn.id);
     }
 
     fn commit(&self, path: &Path) {

@@ -351,7 +351,7 @@ fn finished_session(core: &Arc<Core>, project: &Path, write: impl FnOnce(&Path))
         "kind": "implementation", "change_kind": "code",
         "acceptance_criteria": [{"id": "C1", "text": "The result is written"}]
     });
-    let mut task = core.store.add_plan(id, &[spec]).unwrap().remove(0);
+    let mut task = core.store.test_task(id, &spec);
     write(&worktree);
     core.test_approval(&mut task, "Wrote the result.");
     core.store
@@ -398,8 +398,7 @@ fn merge(core: &Arc<Core>, conversation: &Conversation) -> Value {
     let read = messages.last().map_or(0, |message| message.seq);
     let turn = core
         .store
-        .start_turn(&conversation.id, ORCHESTRATOR, "fixture", read, None)
-        .unwrap();
+        .test_turn(&conversation.id, ORCHESTRATOR, read, None);
     let result = core
         .agent_tool(
             &conversation.id,
@@ -409,9 +408,7 @@ fn merge(core: &Arc<Core>, conversation: &Conversation) -> Value {
             &json!({"turn": turn.id}),
         )
         .unwrap();
-    core.store
-        .finish_turn(&turn.id, TurnStatus::Done, None)
-        .unwrap();
+    core.store.test_turn_done(&turn.id);
     result
 }
 
@@ -617,14 +614,7 @@ fn a_pending_session_checkout_holds_back_its_session_until_repaired() {
     assert!(core.frontend_idle(id, seq).unwrap());
     assert!(core.is_idle(id), "the daemon can stop while it waits");
     core.store
-        .append_event(
-            id,
-            None,
-            None,
-            "workflow",
-            &json!({"phase":"implementation"}),
-        )
-        .unwrap();
+        .test_session_event(id, "workflow", &json!({"phase":"implementation"}));
     assert!(!core.frontend_idle(id, u64::MAX).unwrap(), "a new goal");
     core.finish_idle_sessions();
     let notices = events_of(&core, &session, "session_cleanup_pending");

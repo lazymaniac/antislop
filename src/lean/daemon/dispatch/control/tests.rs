@@ -121,10 +121,8 @@ fn start(fixture: &Fixture, workflow: Workflow, cancel: &Arc<AtomicBool>) -> Run
     }
     let plan = core
         .store
-        .add_plan(&conversation, &[contract("Inspect")])
-        .unwrap()[0]
-        .plan_id
-        .clone();
+        .test_task(&conversation, &contract("Inspect"))
+        .plan_id;
     let scope = core
         .store
         .create_scope(&conversation, "Inspect the project")

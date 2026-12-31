@@ -213,15 +213,11 @@ mod tests {
 
         let core = Core::open_example(&state);
         let conversation = core.store.test_conversation(&project);
-        core.store
-            .append_event(
-                &conversation.id,
-                None,
-                None,
-                "session_completed",
-                &json!({"cleanup_complete":true,"branch":"antislop/session/tool-test"}),
-            )
-            .unwrap();
+        core.store.test_session_event(
+            &conversation.id,
+            "session_completed",
+            &json!({"cleanup_complete":true,"branch":"antislop/session/tool-test"}),
+        );
         let turn = core
             .store
             .start_turn(&conversation.id, ORCHESTRATOR, "codex", 1, None)
@@ -292,15 +288,11 @@ mod tests {
             );
             let core = Core::open_example(&directory.path().join("state"));
             let conversation = core.store.test_conversation(&project).id;
-            core.store
-                .append_event(
-                    &conversation,
-                    None,
-                    None,
-                    "session_completed",
-                    &json!({"cleanup_complete":true,"branch":BRANCH}),
-                )
-                .unwrap();
+            core.store.test_session_event(
+                &conversation,
+                "session_completed",
+                &json!({"cleanup_complete":true,"branch":BRANCH}),
+            );
             let turn = core
                 .store
                 .start_turn(&conversation, ORCHESTRATOR, "codex", 1, None)
@@ -433,15 +425,11 @@ mod tests {
         git(&worktree, &["add", "feature.txt"]);
         git(&worktree, &["commit", "-m", "feat: add feature"]);
 
-        core.store
-            .append_event(
-                &conversation.id,
-                None,
-                None,
-                "session_completed",
-                &json!({"cleanup_complete":true,"branch":"feat/dedicated-branch"}),
-            )
-            .unwrap();
+        core.store.test_session_event(
+            &conversation.id,
+            "session_completed",
+            &json!({"cleanup_complete":true,"branch":"feat/dedicated-branch"}),
+        );
         let turn = core
             .store
             .start_turn(&conversation.id, ORCHESTRATOR, "codex", 1, None)
@@ -471,15 +459,11 @@ mod tests {
         );
 
         let rejected = core.start(&project).unwrap();
-        core.store
-            .append_event(
-                &rejected.id,
-                None,
-                None,
-                "session_completed",
-                &json!({"cleanup_complete":true,"branch":"main"}),
-            )
-            .unwrap();
+        core.store.test_session_event(
+            &rejected.id,
+            "session_completed",
+            &json!({"cleanup_complete":true,"branch":"main"}),
+        );
         let rejected_turn = core
             .store
             .start_turn(&rejected.id, ORCHESTRATOR, "codex", 1, None)

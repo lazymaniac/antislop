@@ -814,7 +814,7 @@ fn single_agent_is_optional_and_rejects_non_boolean_values() {
 /// Another process writes the script: Linux runs no file that is open for
 /// writing, and a child that another test starts meanwhile would hold the file
 /// open if this process wrote it.
-fn discovery_script(directory: &Path, name: &str, body: &str) -> PathBuf {
+pub(crate) fn discovery_script(directory: &Path, name: &str, body: &str) -> PathBuf {
     let path = directory.join(name);
     let written = Command::new("sh")
         .args([

@@ -93,15 +93,8 @@ fn restore_snapshot_conflicts_with_budget(
         }
     }
 
-    let mut restore_paths = Vec::new();
-    let mut delete_paths = Vec::new();
-    for file in files {
-        if present.contains(file) {
-            restore_paths.push(file);
-        } else {
-            delete_paths.push(file);
-        }
-    }
+    let (restore_paths, delete_paths): (Vec<_>, Vec<_>) =
+        files.iter().partition(|file| present.contains(*file));
 
     process_count += apply_snapshot_paths(
         project,
@@ -163,78 +156,40 @@ fn apply_snapshot_paths(
     before_open: impl FnOnce(),
     before_operation: impl FnOnce(),
 ) -> Result<usize> {
-    struct Group {
-        parent: git::Parent,
-        relative_parent: PathBuf,
-        restore: Vec<String>,
-        delete: Vec<String>,
+    #[derive(Default)]
+    struct Group<'a> {
+        restore: Vec<&'a str>,
+        delete: Vec<&'a str>,
     }
-    let mut paths = std::collections::BTreeMap::<PathBuf, (Vec<String>, Vec<String>)>::new();
+    let mut paths = std::collections::BTreeMap::<&Path, Group<'_>>::new();
     for (items, restoring) in [(restore_paths, true), (delete_paths, false)] {
         for file in items {
-            let key = Path::new(file.as_str())
-                .parent()
-                .unwrap_or(Path::new("."))
-                .to_path_buf();
-            let group = paths.entry(key).or_default();
+            let parent = Path::new(file).parent().expect("validated recovery path");
+            let group = paths.entry(parent).or_default();
             if restoring {
-                group.0.push(file.as_str().to_owned());
+                group.restore.push(file);
             } else {
-                group.1.push(file.as_str().to_owned());
+                group.delete.push(file);
             }
         }
     }
+
+    // Pin every destination before changing any files. One path opens
+    // the shared parent, creating it only if there is something to restore.
     before_open();
     let mut groups = Vec::new();
-    for (relative_parent, (restore, delete)) in paths {
-        let needs_directory = !restore.is_empty();
-        let probe = restore.first().or_else(|| delete.first()).unwrap();
-        let parent_path = if relative_parent.as_os_str().is_empty() {
-            "."
-        } else {
-            relative_parent
-                .to_str()
-                .ok_or_else(|| Error::Invalid("recovery parent path is not UTF-8".into()))?
-        };
-        let file_name = Path::new(probe).file_name().unwrap().to_string_lossy();
-        let opened = git::Parent::recovery_at(
-            project,
-            &format!("{parent_path}/{file_name}"),
-            needs_directory,
-        );
-        let parent = match opened {
-            Ok((parent, _)) => parent,
-            Err(Error::Io(error))
-                if !needs_directory && error.kind() == std::io::ErrorKind::NotFound =>
-            {
-                continue;
-            }
+    for group in paths.into_values() {
+        let create = !group.restore.is_empty();
+        let probe = group
+            .restore
+            .first()
+            .or_else(|| group.delete.first())
+            .unwrap();
+        match git::Parent::recovery_at(project, probe, create) {
+            Ok((parent, _)) => groups.push((parent, group)),
+            Err(Error::Io(error)) if !create && error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
-        };
-        groups.push(Group {
-            parent,
-            relative_parent,
-            restore: restore
-                .iter()
-                .map(|p| {
-                    Path::new(p)
-                        .file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .into_owned()
-                })
-                .collect(),
-            delete: delete
-                .iter()
-                .map(|p| {
-                    Path::new(p)
-                        .file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .into_owned()
-                })
-                .collect(),
-        });
+        }
     }
     // Materialize tracked snapshot entries through Git's checkout-index so
     // attributes, filters, symlink entries, and executable modes use Git's
@@ -251,9 +206,12 @@ fn apply_snapshot_paths(
         Some(materialize_snapshot(project, snapshot, restore_paths)?)
     };
     let launches = if staging.is_some() { 2 } else { 0 };
-    for group in groups {
-        for name in &group.delete {
-            match group.parent.unlink(name) {
+    for (parent, group) in groups {
+        for path in group.delete {
+            let name = Path::new(path)
+                .file_name()
+                .expect("validated recovery path");
+            match parent.unlink(&name.to_string_lossy()) {
                 Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),
                 Ok(()) => {}
@@ -261,14 +219,10 @@ fn apply_snapshot_paths(
         }
         if !group.restore.is_empty() {
             let staging = staging.as_ref().expect("restore paths have staging");
-            for name in &group.restore {
-                let path = group.relative_parent.join(name);
-                let path = path
-                    .to_str()
-                    .ok_or_else(|| Error::Invalid("recovery path is not UTF-8".into()))?;
-                let (source_parent, source_name) =
-                    git::Parent::recovery_at(&staging.path().join("tree"), path, false)?;
-                source_parent.rename(&source_name, &group.parent, name)?;
+            let tree = staging.path().join("tree");
+            for path in group.restore {
+                let (source, name) = git::Parent::recovery_at(&tree, path, false)?;
+                source.rename(&name, &parent, &name)?;
             }
         }
     }

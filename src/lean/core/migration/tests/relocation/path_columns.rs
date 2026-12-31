@@ -22,7 +22,7 @@ struct Handoff {
 fn claimed_handoff(fixture: &Fixture, store: &Store, session: String) -> Handoff {
     let project = fixture.project.to_str().unwrap();
     let conversation = store.create_conversation(project).unwrap().id;
-    let request = store.add_message(&conversation, "user", "Request").unwrap();
+    let request = store.test_user_message(&conversation, "Request");
     let start = || {
         store
             .start_turn(&conversation, ORCHESTRATOR, "pi", request.seq, None)
@@ -33,7 +33,7 @@ fn claimed_handoff(fixture: &Fixture, store: &Store, session: String) -> Handoff
     store
         .record_interview_reframing(&conversation, &origin, &reframing())
         .unwrap();
-    store.finish_turn(&origin, TurnStatus::Done, None).unwrap();
+    store.test_turn_done(&origin);
     let entry = store.pending_interview_reframings(&conversation).unwrap()[0].entry_seq;
     let turn = start();
     store.set_session(&turn, &session).unwrap();

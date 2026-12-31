@@ -84,11 +84,7 @@ impl Core {
     }
 
     fn release_review(&self, conversation: &str) {
-        self.activity
-            .reviews
-            .lock()
-            .expect("reviews mutex")
-            .remove(conversation);
+        self.activity.lock_reviews().remove(conversation);
     }
 
     fn publish_code_review_status(
@@ -174,7 +170,7 @@ impl Core {
         &self,
         conversation: &str,
     ) -> Result<Arc<AtomicBool>> {
-        let mut reviews = self.activity.reviews.lock().expect("reviews mutex");
+        let mut reviews = self.activity.lock_reviews();
         require(!reviews.contains_key(conversation), CODE_REVIEW_RUNNING)?;
         let cancel = Arc::new(AtomicBool::new(false));
         reviews.insert(conversation.to_owned(), cancel.clone());
@@ -187,7 +183,7 @@ impl Core {
         let task = &publication.spec.id;
         // Keep the review-to-orchestrator handoff atomic to idle observers
         // and cancellation, using the same outer lock as plan completion.
-        let _plans = self.activity.plans.lock().expect("plans mutex");
+        let _plans = self.activity.lock_plans();
         if let Err(error) = publish_code_review(&self, publication, &review, (false, false)) {
             self.notice(
                 &publication.conversation,
@@ -234,7 +230,7 @@ impl Core {
         let selected_risks = self.review_selection(Some(turn_id), &task.id, &spec)?;
         let work = ReviewPublication::new(conversation, plan, task.id, spec, selected_risks);
         let review = review_outcome(self, &work, answer);
-        let _plans = self.activity.plans.lock().expect("plans mutex");
+        let _plans = self.activity.lock_plans();
         if cancel.load(Ordering::SeqCst) {
             return Ok(false);
         }
@@ -832,8 +828,7 @@ mod tests {
         let inline = json!({"id": "send", "status": "done", "selected_risks": expected(&large)});
         let seq = core
             .store
-            .append_event(&conversation, None, None, "code_review", &inline)
-            .unwrap();
+            .test_session_event(&conversation, "code_review", &inline);
         assert_eq!(read_selection(&core, &conversation, seq), expected(&large));
         let stored = core.store.events_since(&conversation, seq - 1, 1).unwrap();
         assert_eq!(stored[0].payload, inline);

@@ -113,10 +113,7 @@ mod tests {
             .create_conversation(&project.to_string_lossy())
             .unwrap();
         let task = core
-            .store
-            .add_plan(
-                &conversation.id,
-                &[json!({
+            .store.test_task(&conversation.id, &json!({
                     "id":"writer",
                     "title":"Write result",
                     "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Create the session result",
@@ -124,10 +121,7 @@ mod tests {
                     "change_kind":"artifact",
                     "outputs":["brief.md"],
                     "reviewer":{"summary":"Check result"}
-                })],
-            )
-            .unwrap()
-            .remove(0);
+                }));
         let text = "Persisted result: café 👩‍💻";
         core.store
             .record_result_document(&conversation.id, &task.id, "brief.md", "commit-1", text)
@@ -196,23 +190,14 @@ mod tests {
             .unwrap();
         let prior = core
             .store
-            .add_message(
-                &conversation.id,
-                "user",
-                "Keep the existing branch and context.",
-            )
-            .unwrap();
+            .test_user_message(&conversation.id, "Keep the existing branch and context.");
         let session_tree = core.session_worktree(&conversation.id, &project).unwrap();
         let branch = crate::lean::git::worktree_branch(&session_tree).unwrap();
-        core.store
-            .append_event(
-                &conversation.id,
-                None,
-                None,
-                "session_completed",
-                &json!({"cleanup_complete":true,"branch":branch}),
-            )
-            .unwrap();
+        core.store.test_session_event(
+            &conversation.id,
+            "session_completed",
+            &json!({"cleanup_complete":true,"branch":branch}),
+        );
         core.store.db().execute(
             "INSERT INTO turns(id,conversation_id,role,provider,session_id,status,upto_message,started_ms) VALUES('prior-turn',?1,'orchestrator','codex','provider-session-42','completed',?2,1)",
             rusqlite::params![conversation.id, prior.seq as i64],

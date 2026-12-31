@@ -197,16 +197,11 @@ fn user_branches_are_never_renamed_by_their_name_alone() {
         in_project(&fixture, &["branch", branch]);
     }
     let session = Legacy::add(&fixture, &fixture.conversation, "feat/short-name");
-    fixture
-        .store()
-        .append_event(
-            &fixture.conversation,
-            None,
-            None,
-            "session_started",
-            &json!({"branch": long}),
-        )
-        .unwrap();
+    fixture.store().test_session_event(
+        &fixture.conversation,
+        "session_started",
+        &json!({"branch": long}),
+    );
     let work = session.work(&session.worktree(&fixture, &session.digest));
 
     assert!(fixture.migrate().is_empty());

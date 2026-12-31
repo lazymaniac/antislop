@@ -258,8 +258,7 @@ mod tests {
         let core = Core::open(&state, config.clone()).unwrap();
         let conversation = core.store.test_conversation(dir.path()).id;
         core.store
-            .add_message(&conversation, "user", "Export CSV locally")
-            .unwrap();
+            .test_user_message(&conversation, "Export CSV locally");
         let old_scope = core
             .store
             .create_scope(&conversation, "Export CSV locally")
@@ -452,9 +451,7 @@ mod tests {
         let state = dir.path().join("state");
         let core = Core::open_example(&state);
         let conversation = core.store.test_conversation(dir.path()).id;
-        core.store
-            .add_message(&conversation, "user", "Build tool")
-            .unwrap();
+        core.store.test_user_message(&conversation, "Build tool");
         let scope = core
             .store
             .create_scope(&conversation, "Build tool")
@@ -514,9 +511,7 @@ mod tests {
                     rusqlite::params![&turn.id, result.to_string()],
                 )
                 .unwrap();
-            core.store
-                .finish_turn(&turn.id, store::TurnStatus::Done, None)
-                .unwrap();
+            core.store.test_turn_done(&turn.id);
             turn.id
         };
 

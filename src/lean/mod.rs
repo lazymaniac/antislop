@@ -342,12 +342,7 @@ fn record_message_and_wake(
 fn wake_locked(core: &Arc<Core>, conversation: &str, cancelled: &AtomicBool) {
     if daemon::activation::pending(core)
         || core.state.join("stopped").exists()
-        || core
-            .activity
-            .finishing
-            .lock()
-            .expect("session finish mutex")
-            .contains_key(conversation)
+        || core.activity.lock_finishing().contains_key(conversation)
         || core.recovered_park_holds_orchestration(conversation)
     {
         return;

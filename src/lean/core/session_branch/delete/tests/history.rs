@@ -38,14 +38,14 @@ pub(super) fn antislop_references(fixture: &Fixture) -> String {
 pub(super) fn bystanders(fixture: &Fixture) -> String {
     let other = fixture.core.start(&fixture.project).unwrap().id;
     let spec = json!({"id":"t1","title":"Task","checkout_name":"other-checkout"});
-    let task = fixture.core.store.add_plan(&other, &[spec]).unwrap();
-    let identity = CheckoutIdentity::view(&task[0].id, "review", 0, 1);
+    let task = fixture.core.store.test_task(&other, &spec);
+    let identity = CheckoutIdentity::view(&task.id, "review", 0, 1);
     keep_names(
         fixture,
         &[
-            task[0].checkout.clone(),
+            task.checkout.clone(),
             register(fixture, &identity, "other-view", false),
-            legacy_base_name(&task[0].plan_id, "t1"),
+            legacy_base_name(&task.plan_id, "t1"),
             format!("{}-g7", fixture.task.id),
         ],
     );

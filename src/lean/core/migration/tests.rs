@@ -155,7 +155,7 @@ impl Fixture {
         if let Some(session) = session {
             store.set_session(&turn.id, &session).unwrap();
         }
-        store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+        store.test_turn_done(&turn.id);
         turn.id
     }
 
