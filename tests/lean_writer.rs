@@ -4,6 +4,7 @@ use antislop::{
     config::Config,
     lean::{Core, tasks::AgentSet},
 };
+use common::after_cleanup;
 use serde_json::Value;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
@@ -221,22 +222,6 @@ fn original_tasks(core: &Core, conversation: &str) -> Vec<antislop::lean::store:
         .into_iter()
         .filter(|task| task.spec["kind"] != "options" && task.spec["quality_gate"] != true)
         .collect()
-}
-
-/// Retries work refused while the finished session removes its checkouts.
-fn after_cleanup<T>(mut work: impl FnMut() -> antislop::Result<T>) -> T {
-    let deadline = Instant::now() + Duration::from_secs(120);
-    loop {
-        match work() {
-            Err(error)
-                if error.to_string().contains("finalizing its result")
-                    && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            result => return result.unwrap(),
-        }
-    }
 }
 
 fn wait_idle(core: &Core, conversation: &str) {

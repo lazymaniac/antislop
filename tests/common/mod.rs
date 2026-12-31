@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 #[path = "../support/resources.rs"]
 mod resources;
 pub mod tui;
@@ -19,6 +20,23 @@ pub fn wait_until(what: &str, done: impl FnMut() -> bool) {
 #[track_caller]
 pub fn wait_until_or(done: impl FnMut() -> bool, failure: impl Fn() -> String) {
     resources::wait_for_or(20, done, failure);
+}
+
+/// Retries work refused while the finished session removes its checkouts.
+#[track_caller]
+pub fn after_cleanup<T>(mut work: impl FnMut() -> antislop::Result<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        match work() {
+            Err(error)
+                if error.to_string().contains("finalizing its result")
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => return result.unwrap(),
+        }
+    }
 }
 
 pub struct ReleaseOnDrop(pub std::path::PathBuf);
@@ -180,20 +198,20 @@ impl Drop for DaemonStateGuard {
 }
 
 pub fn stop_daemon(client: &antislop::lean::daemon::Client) {
-    stop_daemon_within(client, std::time::Duration::from_secs(120));
+    stop_daemon_within(client, Duration::from_secs(120));
 }
 
 /// `release` bounds the wait for the state lock after the stop.
-pub fn stop_daemon_within(client: &antislop::lean::daemon::Client, release: std::time::Duration) {
+pub fn stop_daemon_within(client: &antislop::lean::daemon::Client, release: Duration) {
     use std::os::unix::fs::FileTypeExt;
     let stopped = antislop::lean::daemon::Client::stop(client.state_dir(), true);
     // A process forked just before the stop can hold a copy of the lock for a
     // moment longer.
-    let deadline = std::time::Instant::now() + release;
+    let deadline = Instant::now() + release;
     let released = loop {
         match resources::daemon_lock_released(client.state_dir()) {
-            Err(_) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(50));
+            Err(_) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
             }
             released => break released,
         }

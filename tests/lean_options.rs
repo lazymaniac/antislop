@@ -9,11 +9,11 @@ use antislop::{
         tasks::{self, AgentSet, OptionalAgent, TaskContract},
     },
 };
+use common::after_cleanup;
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 use std::{
     collections::HashSet,
-    fmt::Display,
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
@@ -1170,26 +1170,8 @@ impl ForceStopFixture {
             .unwrap();
     }
 
-    fn retry_while_finalizing<T, E: Display>(&self, mut op: impl FnMut() -> Result<T, E>) -> T {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            match op() {
-                Ok(value) => return value,
-                Err(error)
-                    if error
-                        .to_string()
-                        .contains("the session is finalizing its result")
-                        && Instant::now() < deadline =>
-                {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(error) => panic!("{error}"),
-            }
-        }
-    }
-
     fn message_worker(&self, core: &Arc<Core>, task: &Task, text: &str) {
-        self.retry_while_finalizing(|| {
+        after_cleanup(|| {
             core.send_to_agent(&AgentMessage {
                 conversation: self.conversation.clone(),
                 plan: Some(task.plan_id.clone()),
@@ -1824,8 +1806,7 @@ fn a_replayed_blocked_result_does_not_repeat_for_later_work() {
             let held = core.task(&task.plan_id, "w").unwrap();
             assert_eq!((held.status.as_str(), held.round), ("coordinating", 1));
             assert_eq!(fixture.agent_calls(true).len(), 1);
-            fixture
-                .retry_while_finalizing(|| core.resume_plan(&fixture.conversation, &task.plan_id));
+            after_cleanup(|| core.resume_plan(&fixture.conversation, &task.plan_id));
         }
         fixture.wait_approved(&core, 2);
         let workers = fixture.agent_calls(true);
@@ -1857,7 +1838,7 @@ fn explicit_resume_of_a_failed_reviewer_continuation_starts_the_next_round() {
     let failed = core.task(&task.plan_id, "w").unwrap();
     assert_eq!((failed.status.as_str(), failed.round), ("waiting", 1));
 
-    fixture.retry_while_finalizing(|| core.resume_plan(&fixture.conversation, &task.plan_id));
+    after_cleanup(|| core.resume_plan(&fixture.conversation, &task.plan_id));
     fixture.wait_approved(&core, 2);
     assert_eq!(fixture.agent_calls(true).len(), 1);
     assert_eq!(fixture.agent_calls(false).len(), 3);
@@ -1886,7 +1867,7 @@ fn explicit_work_after_an_approved_round_runs_the_worker_in_the_next_round() {
                 [&task.id],
             )
             .unwrap();
-        fixture.retry_while_finalizing(|| {
+        after_cleanup(|| {
             core.recover_task(TaskRecoveryRequest {
                 conversation: fixture.conversation.clone(),
                 plan: task.plan_id.clone(),
