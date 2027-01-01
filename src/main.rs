@@ -119,7 +119,7 @@ fn run() -> Result<()> {
             println!("{}", daemon::runtime_preflight(project, config, state)?);
             Ok(())
         }
-        // Put before a build or a test by the agents of a code review.
+        // Put before a build or a test by the agents.
         Some("__build") => std::process::exit(build_turn::run(&args[1..])?),
         // Started by Agy as its stdio MCP server; see `antislop setup agy`.
         Some("mcp-bridge") => mcp::bridge(),

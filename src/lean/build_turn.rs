@@ -5,7 +5,7 @@
 //! of memory. So a command waits for one of a few *places*, of which each lets one
 //! command run. A command that has started and only waits itself, such
 //! as a test that hangs, leaves its place to the next one, and takes one again
-//! when it works on.
+//! when it works on. A command that only formats the code waits for none.
 //!
 //! The command of an agent of a code review that has changed nothing runs in a
 //! checkout where the commit is built already. Who has changed something, and every
@@ -14,6 +14,7 @@
 
 mod built;
 mod copy;
+mod formatting;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +22,7 @@ use crate::lean::{daemon, paths, process_tree, terminal};
 use crate::{Result, invalid};
 use built::{Built, Supply};
 use copy::AgentCheckout;
+use formatting::only_formats;
 use std::collections::HashMap;
 use std::fs::File;
 use std::os::unix::process::ExitStatusExt;
@@ -65,8 +67,8 @@ pub fn run(command: &[String]) -> Result<i32> {
     let mut child = Command::new(program);
     child.args(arguments).env(HAS_PLACE, "1");
     let prepared = match std::env::var_os(HAS_PLACE) {
-        Some(_) => Prepared::default(),
-        None => Prepared::new(&mut child, command)?,
+        None if !only_formats(command) => Prepared::new(&mut child, command)?,
+        _ => Prepared::default(),
     };
     let mut child = child
         .spawn()

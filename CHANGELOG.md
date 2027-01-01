@@ -174,7 +174,7 @@ one kind of work, and you can switch each of them on or off.
   command that takes longer than 30 minutes is stopped. In one large review the
   fact checkers had spent more than half of their time on whole test suites.
 - Agents that build or test the project for a task wait for their turn too, like
-  those of a code review.
+  those of a code review. A command that only formats the code does not wait.
 - Claude is reminded again when it ends its turn without a result. Its input line
   was no longer recognized, so that an agent could stand still for hours. One that
   waits for a command of its own is left alone, and nobody is reminded more than
