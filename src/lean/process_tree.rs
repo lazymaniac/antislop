@@ -121,6 +121,26 @@ pub(crate) fn listing_contains(fragment: &str) -> bool {
     })
 }
 
+/// Whether a process under `root` is a shell that was given a command to run.
+pub(crate) fn runs_a_shell_command(root: i32) -> bool {
+    let table = listed(&["-A", "-ww", "-o", "pid=,ppid=,command="]);
+    let family = descendants(&table, root);
+    table
+        .iter()
+        .any(|process| family.contains(&process.pid) && is_shell_command(&process.line))
+}
+
+fn is_shell_command(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    let program = words.next().and_then(|path| path.rsplit('/').next());
+    let is_shell =
+        program.is_some_and(|name| ["sh", "bash", "zsh", "dash", "fish"].contains(&name));
+    is_shell
+        && words
+            .take_while(|word| word.starts_with('-'))
+            .any(|word| word.ends_with('c'))
+}
+
 /// The processor time that `root` and each of its descendants has used, by
 /// process; `None` when the system does not tell.
 pub(crate) fn processor_times(root: i32) -> Option<HashMap<i32, Duration>> {
@@ -290,6 +310,35 @@ mod tests {
             })
             .collect();
         assert_eq!(descendants(&table, 10), vec![11, 12]);
+    }
+
+    #[test]
+    fn a_shell_with_a_command_is_told_from_other_processes() {
+        for line in [
+            "/bin/zsh -c source x && make",
+            "sh -c make",
+            "bash -lc make",
+        ] {
+            assert!(is_shell_command(line), "{line}");
+        }
+        for line in [
+            "-zsh",
+            "/bin/bash",
+            "sh run.sh -c",
+            "caffeinate -i -t 300",
+            "node -c x",
+        ] {
+            assert!(!is_shell_command(line), "{line}");
+        }
+        let mut shell = Command::new("sh")
+            .args(["-c", "sleep 60; true"])
+            .spawn()
+            .unwrap();
+        assert!(runs_a_shell_command(std::process::id().cast_signed()));
+        assert!(!runs_a_shell_command(shell.id().cast_signed()));
+        kill_descendants(Some(shell.id().cast_signed()), "of no agent");
+        shell.kill().unwrap();
+        shell.wait().unwrap();
     }
 
     #[test]

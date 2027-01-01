@@ -1,11 +1,20 @@
+use super::approvals::is_rule;
 use crate::config::ProviderKind;
+use std::time::{Duration, Instant};
 
 const BRAILLE_SPINNERS: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+/// An agent that cannot do what it is reminded of is not asked without end.
+const MOST_REMINDERS: u8 = 3;
+/// How long a reminder waits for a command that the agent left running.
+const LATER: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub(super) struct Tracker {
     saw_work: bool,
     reminded: bool,
+    reminders: u8,
+    not_before: Option<Instant>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,12 +60,28 @@ impl Tracker {
                 self.reminded = false;
                 false
             }
-            ScreenState::Ready if self.saw_work && !self.reminded && !paused => {
+            ScreenState::Ready if self.is_due() && !paused => {
                 self.reminded = true;
+                self.reminders += 1;
                 true
             }
             ScreenState::Ready | ScreenState::Unknown => false,
         }
+    }
+
+    fn is_due(&self) -> bool {
+        self.saw_work
+            && !self.reminded
+            && self.reminders < MOST_REMINDERS
+            && self.not_before.is_none_or(|time| Instant::now() >= time)
+    }
+
+    /// Takes back the reminder that was just due: the agent waits for a command
+    /// of its own, whose end wakes it.
+    pub(super) fn remind_later(&mut self) {
+        self.reminded = false;
+        self.reminders -= 1;
+        self.not_before = Some(Instant::now() + LATER);
     }
 }
 
@@ -69,6 +94,11 @@ pub(super) fn classify(provider: ProviderKind, screen: &str) -> ScreenState {
     if lines.is_empty() {
         return ScreenState::Unknown;
     }
+    if provider == ProviderKind::Claude
+        && let Some(state) = claude_composer(&lines)
+    {
+        return state;
+    }
     // Provider status and animation rows sit beside the input line. Older
     // assistant messages often remain visible above it and are not activity.
     let recent = lines.iter().rev().take(2).copied().collect::<Vec<_>>();
@@ -80,6 +110,25 @@ pub(super) fn classify(provider: ProviderKind, screen: &str) -> ScreenState {
     } else {
         ScreenState::Unknown
     }
+}
+
+/// What the rows around Claude Code's empty input line tell. It stands between two
+/// rules. Under it come the user's own status line and the mode, which names the
+/// key that interrupts while Claude works.
+fn claude_composer(lines: &[&str]) -> Option<ScreenState> {
+    let input = lines
+        .iter()
+        .rposition(|line| is_ready_prompt(ProviderKind::Claude, line))?;
+    let above = lines[..input].last()?;
+    let (below, footer) = lines[input + 1..].split_first()?;
+    if !is_rule(above) || !is_rule(below) {
+        return None;
+    }
+    let works = footer.iter().any(|line| line.contains("esc to interrupt"));
+    Some(match works {
+        true => ScreenState::Working,
+        false => ScreenState::Ready,
+    })
 }
 
 pub(super) fn is_ready_prompt(provider: ProviderKind, line: &str) -> bool {
@@ -394,6 +443,52 @@ mod tests {
         assert!(tracker.observe(ProviderKind::Codex, "›", false, false));
         assert!(!tracker.observe(ProviderKind::Codex, "›", false, false));
         assert!(!tracker.observe(ProviderKind::Codex, "◦ Running", false, false));
+        assert!(tracker.observe(ProviderKind::Codex, "›", false, false));
+    }
+
+    fn claude_screen(name: &str) -> String {
+        let path = format!("tests/fixtures/provider_blocks/claude/{name}-screen.txt");
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn a_real_claude_screen_tells_work_from_waiting() {
+        let working = claude_screen("none-real-working");
+        let idle = working.replace(" · esc to interrupt", "");
+        let mut tracker = Tracker::default();
+        assert!(!tracker.observe(ProviderKind::Claude, &idle, false, false));
+        assert!(!tracker.observe(ProviderKind::Claude, &working, false, false));
+        assert!(tracker.observe(ProviderKind::Claude, &idle, false, false));
+        let server = claude_screen("unavailable-real-server-429");
+        assert_eq!(classify(ProviderKind::Claude, &server), ScreenState::Ready);
+        // The user has begun to type.
+        let typed = idle
+            .replace("\n❯\u{a0}\n", "\n❯ wait\n")
+            .replace("\n❯\n", "\n❯ wait\n");
+        assert_ne!(typed, idle);
+        assert_eq!(classify(ProviderKind::Claude, &typed), ScreenState::Unknown);
+    }
+
+    #[test]
+    fn an_agent_is_not_reminded_without_end() {
+        let mut tracker = Tracker::default();
+        for turn in 0..MOST_REMINDERS + 2 {
+            assert!(!tracker.observe(ProviderKind::Codex, "• Working", false, false));
+            let reminded = tracker.observe(ProviderKind::Codex, "›", false, false);
+            assert_eq!(reminded, turn < MOST_REMINDERS);
+        }
+    }
+
+    #[test]
+    fn a_reminder_put_off_comes_later_and_does_not_count() {
+        let mut tracker = Tracker::default();
+        assert!(!tracker.observe(ProviderKind::Codex, "• Working", false, false));
+        for _ in 0..MOST_REMINDERS + 1 {
+            assert!(tracker.observe(ProviderKind::Codex, "›", false, false));
+            tracker.remind_later();
+            assert!(!tracker.observe(ProviderKind::Codex, "›", false, false));
+            tracker.not_before = Some(Instant::now());
+        }
         assert!(tracker.observe(ProviderKind::Codex, "›", false, false));
     }
 

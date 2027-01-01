@@ -1176,11 +1176,26 @@ impl Session {
             return Ok(());
         }
         let paused = core.store.paused_by_user(&self.conversation)?;
-        let ready = self.ready_unless_gave_up(&mut *readiness.lock().map_err(invalid)?, paused)?;
+        let mut tracker = readiness.lock().map_err(invalid)?;
+        let mut ready = self.ready_unless_gave_up(&mut tracker, paused)?;
+        if ready && self.waits_for_its_command() {
+            tracker.remind_later();
+            ready = false;
+        }
+        drop(tracker);
         if ready && !cancel.load(Ordering::SeqCst) {
             self.type_reminder(&core, turn, cancel)?;
         }
         Ok(())
+    }
+
+    /// Claude can end its answer while a command goes on in the background, and is
+    /// woken by its end. The screen then looks like that of one that is done.
+    fn waits_for_its_command(&self) -> bool {
+        self.spec.provider == ProviderKind::Claude
+            && self.pid().is_some_and(|pid| {
+                crate::lean::process_tree::runs_a_shell_command(pid.cast_signed())
+            })
     }
 
     /// Fails the turn of a CLI that gave up; otherwise whether it is due a
