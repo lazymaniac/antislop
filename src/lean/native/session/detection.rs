@@ -6,6 +6,7 @@ use crate::config::ProviderKind;
 use crate::lean::native::Prompted;
 use crate::lean::native::blocks::{self, BlockCause, ProviderBlock};
 use crate::lean::native::readiness::{self, ScreenState};
+pub(super) use layout::without_printed_dialogs;
 use layout::{Judged, judge, last_messages, server_text_at_end};
 use std::thread;
 
@@ -215,7 +216,8 @@ impl Session {
             return Ok(());
         }
         let screen = self.redacted_tail();
-        let login = blocks::screen_blocks(self.spec.provider, &screen).any(|(block, _)| {
+        let own = without_printed_dialogs(self.spec.provider, &screen);
+        let login = blocks::screen_blocks(self.spec.provider, &own).any(|(block, _)| {
             block.cause == BlockCause::Login && !block.reason.starts_with(['⎿', '■', '∷'])
         });
         if login && readiness::classify(self.spec.provider, &screen) != ScreenState::Working {

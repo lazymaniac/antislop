@@ -230,6 +230,7 @@ fn is_work_signal(provider: ProviderKind, line: &str) -> bool {
             ["✻", "✶", "✢", "◐", "◓", "◑", "◒", "● "]
                 .iter()
                 .any(|mark| line.contains(mark))
+                || is_claude_progress(line)
         }
         ProviderKind::Agy => ["✻", "✶", "✢", "⏺", "⎿", "◐", "◓", "◑", "◒", "● "]
             .iter()
@@ -245,6 +246,14 @@ fn is_work_signal(provider: ProviderKind, line: &str) -> bool {
         }
     };
     text_signal || animation
+}
+
+/// What Claude does now: a frame of its spinner, a few words and "…", then the
+/// time in brackets once it has taken a while.
+fn is_claude_progress(line: &str) -> bool {
+    let text = line.trim().strip_prefix(['·', '✢', '✳', '✶', '✻', '✽']);
+    let text = text.and_then(|text| text.strip_prefix(' '));
+    text.is_some_and(|text| text.ends_with('…') || text.contains("… ("))
 }
 
 fn has_braille_spinner(line: &str) -> bool {
@@ -407,6 +416,17 @@ mod tests {
         let mut tracker = Tracker::default();
         assert!(!tracker.observe(ProviderKind::Claude, "✻ Thinking", false, false));
         assert!(tracker.observe(ProviderKind::Claude, &screen, false, false));
+    }
+
+    #[test]
+    fn every_frame_of_claudes_spinner_is_work_and_a_dotted_answer_is_not() {
+        let state = |line: &str| classify(ProviderKind::Claude, line);
+        for frame in ["·", "✢", "✳", "✶", "✻", "✽"] {
+            for row in ["Waddling…", "Running the tests… (9s · ↓ 320 tokens)"] {
+                assert_eq!(state(&format!("{frame} {row}")), ScreenState::Working);
+            }
+        }
+        assert_eq!(state("· the first of two points"), ScreenState::Unknown);
     }
 
     #[test]

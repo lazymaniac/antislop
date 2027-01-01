@@ -262,6 +262,7 @@ impl Session {
             terminal::drain(&self.screen, *limit);
         }
         let screen = self.redacted_tail();
+        let own = detection::without_printed_dialogs(self.spec.provider, &screen);
         let buffer = LazyCell::new(|| self.scrollback_buffer());
         if let Some(pi) = &self.pi {
             pi.poll()?;
@@ -280,7 +281,7 @@ impl Session {
 
         let baseline = self.stop_baseline.lock().map_err(invalid)?;
         if baseline.is_some() {
-            let stop = stops::fresh_stop(self.spec.provider, &screen, baseline.as_ref(), || {
+            let stop = stops::fresh_stop(self.spec.provider, &own, baseline.as_ref(), || {
                 buffer.clone()
             });
             let limit = (stop == Some(StopCause::ProviderLimit) && !completed)
@@ -291,7 +292,7 @@ impl Session {
                 })
                 .flatten();
             let found = (stop, limit);
-            let (stop, limit) = self.heed_limit(record.state, &screen, found, baseline.as_ref());
+            let (stop, limit) = self.heed_limit(record.state, &own, found, baseline.as_ref());
             drop(baseline);
             // A process that exited cannot be parked: its quota line reports
             // the exit. Login and dialog causes keep their own marker.
@@ -346,8 +347,8 @@ impl Session {
             settled,
         );
         // Before a prompt only the startup observation may call a limit live;
-        // a login or dialog is always the live startup screen.
-        let stop = stops::fresh_stop(self.spec.provider, &screen, None, String::new);
+        // a login or dialog of its own is always the live startup screen.
+        let stop = stops::fresh_stop(self.spec.provider, &own, None, String::new);
         if let Some(cause) = stop
             && !(cause == StopCause::UnexpectedDialog && self.approval().is_some())
         {

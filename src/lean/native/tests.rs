@@ -4110,6 +4110,7 @@ mod network;
 mod raw_error;
 use raw_error::assert_raw_errors;
 mod before_prompt;
+mod printed_dialogs;
 mod running_turn;
 #[test]
 fn a_session_id_is_bound_during_the_turn_kept_on_interrupt_and_launched_again() {

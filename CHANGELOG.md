@@ -122,6 +122,8 @@ one kind of work, and you can switch each of them on or off.
   appears as an approval that names the repository's main folder and, when the
   dialog shows it, the folder the agent was started in. A yes trusts the whole
   repository.
+- A login screen or a question of a CLI that an agent only reads in a file or in the
+  output of a command no longer ends its turn.
 - A code review of the whole project, a path, a symbol, a commit, a range or
   your uncommitted changes, with a screen of its own. antislop measures sizes
   and runs your project's commands, agents judge the risks that fit the reviewed

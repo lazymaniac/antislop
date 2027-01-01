@@ -167,13 +167,53 @@ pub(super) fn limit_menu_open(provider: ProviderKind, screen: &str) -> bool {
     lines
         .iter()
         .rposition(|line| stops::live_status(provider, line).is_some())
-        .map(|row| &lines[row + 1..])
-        .is_some_and(|below| {
-            input_box(provider, below).is_none()
-                && !below
-                    .iter()
-                    .any(|line| readiness::is_composer(provider, line))
-        })
+        .is_some_and(|row| input_row(provider, &lines[row + 1..]).is_none())
+}
+
+/// The first row of the input box, or the last empty prompt without a box.
+fn input_row(provider: ProviderKind, rows: &[&str]) -> Option<usize> {
+    let prompt = |row: &&str| readiness::is_composer(provider, row);
+    input_box(provider, rows).or_else(|| rows.iter().rposition(prompt))
+}
+
+/// `screen` without the rows of a login screen or dialog that the CLI only
+/// printed, such as those of a file its agent reads. At one of its own the CLI
+/// waits for the user.
+pub(in crate::lean::native::session) fn without_printed_dialogs(
+    provider: ProviderKind,
+    screen: &str,
+) -> String {
+    let lines: Vec<&str> = screen.lines().collect();
+    let printed =
+        |row: usize| stops::asks_user(provider, lines[row]) && is_printed(provider, &lines[row..]);
+    let own = (0..lines.len()).filter(|row| !printed(*row));
+    own.map(|row| lines[row]).collect::<Vec<_>>().join("\n")
+}
+
+/// Whether the CLI went on below the first of `rows`: it printed a message or the
+/// output of a tool, works, or takes input though that row does not end its output.
+fn is_printed(provider: ProviderKind, rows: &[&str]) -> bool {
+    let Some((row, below)) = rows.split_first() else {
+        return false;
+    };
+    let marked = |row: &&str| row.trim_start().starts_with(['⏺', '⎿']);
+    let works = judge(provider, &below.join("\n")).state == ScreenState::Working
+        || ["esc to interrupt", "esc interrupt"]
+            .iter()
+            .any(|hint| shows(below.iter(), hint));
+    below.iter().any(marked)
+        || works
+        || input_row(provider, below).is_some_and(|input| !ends_output(row, &below[..input]))
+}
+
+/// Whether nothing was printed after the message that starts at `row`. Only
+/// Codex marks its errors, so only there a next row is known to be its rest.
+fn ends_output(row: &str, below: &[&str]) -> bool {
+    let wrapped = match row.trim_start().starts_with('■') {
+        true => below.iter().take_while(|row| !is_empty(row)).count(),
+        false => 0,
+    };
+    below[wrapped..].iter().all(|row| is_empty(row))
 }
 
 /// The rows above the input box, or all of them without one, up to the last
@@ -194,10 +234,15 @@ pub(super) fn server_text_at_end(provider: ProviderKind, rows: &str) -> Option<S
         .map(|(block, _)| block.reason)
 }
 
+/// Whether the row holds nothing but blanks and borders.
+fn is_empty(row: &str) -> bool {
+    row.chars()
+        .all(|c| c.is_whitespace() || ('\u{2500}'..='\u{257f}').contains(&c))
+}
+
 fn drop_prompt_and_borders(provider: ProviderKind, lines: &mut Vec<&str>) {
     while lines.last().is_some_and(|line| {
-        line.chars()
-            .all(|c| c.is_whitespace() || ('\u{2500}'..='\u{257f}').contains(&c))
+        is_empty(line)
             || readiness::is_ready_prompt(provider, line)
             || provider == ProviderKind::Opencode && line.trim_start().starts_with('▣')
     }) {

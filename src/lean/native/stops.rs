@@ -150,6 +150,12 @@ pub(crate) fn latest_limit(
         .map(|(raw, _)| LimitBlock::at(raw, now_ms))
 }
 
+/// Whether the row belongs to a login screen or dialog, by its words alone.
+pub(crate) fn asks_user(provider: ProviderKind, row: &str) -> bool {
+    let cause = line_stop(provider, &normalize(row));
+    cause.is_some_and(|cause| cause != StopCause::ProviderLimit)
+}
+
 /// Limit lines in `text` as printed, each with its normalized form.
 fn limits(provider: ProviderKind, text: &str) -> impl Iterator<Item = (&str, String)> {
     text.lines()
