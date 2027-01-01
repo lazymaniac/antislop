@@ -1110,6 +1110,18 @@ The menu of a task (`m`, the second tap on it, or the other mouse button) change
   3. The agent is the last row, with what it does; it is off until it is chosen.
   4. The first `x` asks, the second one deletes the agent and everything the settings said about it.
 
+### Additional case `UI-CF-008`: A Command for the End of a Plan
+- **Component / Surface:** Settings Panel → `5 Project`
+- **Priority:** P1
+- **Configurations:** `44×30`.
+- **Preconditions:** The project has no commands.
+- **User Actions:**
+  1. On `5 Project`, press `n` and type `make test`.
+  2. Tap the command, then `once at the end`.
+- **Expected Design Results:**
+  1. The row of the command says `after every task`.
+  2. The page of the command shows its text and both times; after the choice the list is back, its row says `once at the end`, and the settings file of the project holds it.
+
 ---
 
 ## 12. Modal Isolation, Input Ownership Priority, Mouse Routing & Fault Resilience
@@ -1590,4 +1602,4 @@ summary and `090–099` first-open offer.
 | **Total** | | **70** | **All UI components, configurations, and cross-cutting invariants** |
 
 The table and its total count the 70 frozen ids only. Additional cases are not
-counted: `UI-CF-005` to `UI-CF-007` and the 28 `UI-RV` cases of section 13.
+counted: `UI-CF-005` to `UI-CF-008` and the 28 `UI-RV` cases of section 13.

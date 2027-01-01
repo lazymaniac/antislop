@@ -73,7 +73,7 @@ impl Core {
     fn claim_due_final_audit(&self, conversation: &str, plan: &str) -> Result<()> {
         if self.store.accepted_plan(conversation)?.as_deref() != Some(plan)
             || !self.final_audit_due(plan)?
-            || !self.audits_delivery(conversation)?
+            || !self.has_work_at_plan_end(conversation)?
             || self.unfinished_final_audit_plan(conversation)?.is_some()
             || self.final_audit_current(conversation, plan)?
         {
@@ -410,6 +410,7 @@ fn dependencies_approved(task: &Task, tasks: &[Task]) -> bool {
 #[cfg(test)]
 mod deferred_tests {
     use super::*;
+    use crate::config::{CommandTime, ProjectCommand};
     use crate::lean::Startup;
     use crate::lean::plan_tests::analysis_spec;
     use rusqlite::params;
@@ -418,7 +419,11 @@ mod deferred_tests {
     use tempfile::tempdir;
 
     fn approved_plan(dir: &Path) -> (Arc<Core>, String, String) {
-        let core = Core::open(&dir.join("state"), Config::example()).unwrap();
+        approved_plan_with(dir, Config::example())
+    }
+
+    fn approved_plan_with(dir: &Path, config: Config) -> (Arc<Core>, String, String) {
+        let core = Core::open(&dir.join("state"), config).unwrap();
         let conversation = core.store.test_conversation(dir).id;
         let task = core
             .store
@@ -500,6 +505,30 @@ mod deferred_tests {
         audit["automatic"] = json!(true);
         record(&core, &audit);
         assert_eq!(unfinished().as_ref(), Some(&plan), "the plan qualifies");
+    }
+
+    #[test]
+    fn a_forced_stop_retains_the_commands_at_the_end_of_a_plan_without_an_auditor() {
+        for when in [CommandTime::EveryTask, CommandTime::PlanEnd] {
+            let dir = tempdir().unwrap();
+            let mut config = Config::example();
+            let command = ProjectCommand {
+                run: "true".into(),
+                enabled: true,
+                when,
+            };
+            config.commands.insert("501".into(), command);
+            let (core, conversation, plan) = approved_plan_with(dir.path(), config);
+            core.store
+                .choose_agents(&conversation, &tasks::AgentSet::NONE)
+                .unwrap();
+            std::fs::write(dir.path().join("state/stopped"), []).unwrap();
+
+            core.plan_runner(&conversation, &plan, &AtomicBool::new(false), false);
+
+            let unfinished = core.unfinished_final_audit_plan(&conversation).unwrap();
+            assert_eq!(unfinished.is_some(), when == CommandTime::PlanEnd);
+        }
     }
 
     #[test]

@@ -715,6 +715,7 @@ fn parked_role_recovery_checks_a_recovered_worker_answer_before_its_review() {
     let check = crate::config::ProjectCommand {
         run: "test ! -e delivered.txt".into(),
         enabled: true,
+        when: Default::default(),
     };
     harness.config.commands.insert("001".into(), check);
     let (mut task, _) = approved_change(&mut harness);

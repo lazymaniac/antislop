@@ -1,23 +1,26 @@
 use super::{AuditOutcome, PlanAuditInput};
 use crate::lean::core::plan::review::ReviewRecovery;
+use crate::lean::core::task::verification::Report;
 use crate::lean::prompts;
 use crate::lean::*;
 
 struct AuditScope {
     integrated: PathBuf,
     sources: String,
-    previous: String,
+    /// What is known already: an earlier audit, and what the project's
+    /// commands say about the joined result.
+    notes: String,
 }
 
 impl Core {
     pub(super) fn run_report_audit(
         self: &Arc<Self>,
         input: &PlanAuditInput<'_>,
-        binding: &str,
+        (binding, verified): (&str, Option<Report>),
         recovery: Option<ReviewRecovery>,
     ) -> Result<AuditOutcome> {
         let assignment = self.audit_assignment(input, binding)?;
-        let scope = self.audit_scope(input.conversation, input.plan_id)?;
+        let scope = self.audit_scope(input, verified)?;
         let project_text = scope.integrated.to_string_lossy().into_owned();
         self.review_with_assignment(
             input.conversation,
@@ -33,7 +36,7 @@ impl Core {
                     &project_text,
                     &audit_request,
                     input.results,
-                    &scope.previous,
+                    &scope.notes,
                     inputs,
                 ))
             },
@@ -63,7 +66,12 @@ impl Core {
         })
     }
 
-    fn audit_scope(&self, conversation: &str, plan_id: &str) -> Result<AuditScope> {
+    fn audit_scope(
+        &self,
+        input: &PlanAuditInput<'_>,
+        verified: Option<Report>,
+    ) -> Result<AuditScope> {
+        let (conversation, plan_id) = (input.conversation, input.plan_id);
         let project = PathBuf::from(self.store.conversation(conversation)?.project);
         let integrated = if git::is_repository(&project) {
             self.session_worktree(conversation, &project)?
@@ -83,8 +91,9 @@ impl Core {
                 project = project.display()
             ));
         }
+        let verified = verified.map(|report| report.for_reviewer() + "\n\n");
         Ok(AuditScope {
-            previous: self.previous_audit_note(conversation, plan_id)?,
+            notes: self.previous_audit_note(conversation, plan_id)? + &verified.unwrap_or_default(),
             integrated,
             sources,
         })

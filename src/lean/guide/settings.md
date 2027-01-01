@@ -13,8 +13,8 @@ folder of its own and writes nothing into your project.
   profile of its reviewer and its checks. `p` gives it the next profile, and `n`
   makes an agent of your own. See the topic agents.
 - Checks: what reviewers look for. See the topic checks.
-- Project: commands of your project that must pass, limits for the size of code,
-  and how antislop works. `Commit accepted work` off leaves changes uncommitted
+- Project: commands of your project that must pass and when they run, limits for
+  the size of code, and how antislop works. `Commit accepted work` off leaves changes uncommitted
   on the branch of the session. `One agent at a time` is for local models.
 
 ## For all projects, or for one

@@ -3,6 +3,7 @@
 
 use super::SettingsScreen;
 use super::page::{Page, Tab};
+use super::project::command_page;
 use super::prompt::Question;
 use crate::config::Change;
 
@@ -118,6 +119,7 @@ impl SettingsScreen {
             Page::Agent(agent) => self.agent_page(config, agent),
             Page::Check(id) => self.check_page(config, id),
             Page::Library(agent) => self.library_items(config, agent),
+            Page::Command(number) => command_page(config, number),
             Page::Choice(choice) => self.choices(config, choice),
         };
         let words = self.search().text.to_lowercase();

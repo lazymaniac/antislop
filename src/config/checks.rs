@@ -1,6 +1,6 @@
 //! The checks: what one is, and which of them are switched on.
 
-use super::{Config, WorkKind};
+use super::{CommandTime, Config, ProjectCommand, WorkKind};
 use crate::lean::code_size::{Limits, Rule};
 use serde::{Deserialize, Serialize};
 
@@ -79,8 +79,18 @@ impl CodeReviewUse {
 impl Config {
     /// The project's own commands that are switched on, in the order they run.
     pub fn commands(&self) -> Vec<String> {
+        self.commands_where(|_| true)
+    }
+
+    /// Those of them that run at this time of a plan.
+    pub fn commands_at(&self, when: CommandTime) -> Vec<String> {
+        self.commands_where(|command| command.when == when)
+    }
+
+    fn commands_where(&self, wanted: impl Fn(&ProjectCommand) -> bool) -> Vec<String> {
         let enabled = self.commands.values().filter(|command| command.enabled);
-        enabled.map(|command| command.run.clone()).collect()
+        let wanted = enabled.filter(|command| wanted(command));
+        wanted.map(|command| command.run.clone()).collect()
     }
 
     /// The largest values that need no attention, without the rules that are

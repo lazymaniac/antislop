@@ -21,6 +21,7 @@ cases! {
     ui_cf_005_taps_on_a_phone => ("UI-CF-005", "narrow_screens_by_touch", ui_cf_005);
     ui_cf_006_the_first_start => ("UI-CF-006", "found_and_missing_programs", ui_cf_006);
     ui_cf_007_an_agent_of_the_users_own => ("UI-CF-007", "made_chosen_and_deleted", ui_cf_007);
+    ui_cf_008_a_command_for_the_end_of_a_plan => ("UI-CF-008", "chosen_by_taps_on_a_phone", ui_cf_008);
 }
 
 /// The panel, opened at this size.
@@ -268,6 +269,28 @@ fn ui_cf_006() {
     escape(&mut tui);
     gone(&mut tui, "Welcome.");
     tui.wait_text("TXT");
+    quit(tui, &mut fixture);
+}
+
+fn ui_cf_008() {
+    let mut fixture = Fixture::new(|_, _| {});
+    let here = fixture.state.join("settings.toml");
+    let mut tui = panel(&mut fixture, (44, 30));
+    tui.key(b"5n");
+    tui.wait_text("Command that has to pass");
+    tui.key(b"make test\r");
+    wait_for_file(&here, "run = \"make test\"", true);
+    tui.wait_text("after every task");
+
+    // The first tap selects a row, the second one is Enter.
+    on(&mut tui, "make test");
+    tap(&mut tui, "make test");
+    tui.wait_text("When it runs");
+    tap(&mut tui, "once at the end");
+    tap(&mut tui, "once at the end");
+    wait_for_file(&here, "when = \"plan_end\"", true);
+    gone(&mut tui, "When it runs");
+    tui.wait_text("once at the end");
     quit(tui, &mut fixture);
 }
 

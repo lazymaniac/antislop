@@ -6,6 +6,7 @@ use crate::lean::store::Event;
 use crate::lean::*;
 
 mod audit_run;
+mod plan_end;
 
 const CANCELLED_AUDIT: &str = "final audit cancelled; retry the audit to finish this session";
 
@@ -49,26 +50,21 @@ impl Core {
         let tasks = self.store.plan(plan_id)?;
         let results = task_results(&self.store, &tasks)?;
         let mut text = report_intro(&results);
+        let input = PlanAuditInput {
+            conversation,
+            plan_id,
+            cancel,
+            tasks: &tasks,
+            results: &results,
+            automatic,
+        };
         // An audit that the user asked for runs in any case.
-        if automatic && !self.audits_delivery(conversation)? {
-            self.store
-                .settle_final_audit_interruptions(conversation, plan_id, None)?;
-            return Ok((text, None));
-        }
-        let audit = if cancel.load(Ordering::SeqCst) {
+        let audit = if automatic && !self.audits_delivery(conversation)? {
+            self.end_without_auditor(&input, &mut text)?
+        } else if cancel.load(Ordering::SeqCst) {
             None
         } else {
-            Some(self.append_plan_audit(
-                PlanAuditInput {
-                    conversation,
-                    plan_id,
-                    cancel,
-                    tasks: &tasks,
-                    results: &results,
-                    automatic,
-                },
-                &mut text,
-            )?)
+            Some(self.append_plan_audit(input, &mut text)?)
         };
         Ok((text, audit))
     }
@@ -117,7 +113,10 @@ impl Core {
             }
             AuditRecovery::Review(ReviewContinuation::Run(recovery)) => {
                 let origin = recovery.as_ref().map(|item| item.origin.clone());
-                (self.run_report_audit(&input, &binding, recovery)?, origin)
+                (
+                    self.audit_after_commands(&input, &binding, recovery)?,
+                    origin,
+                )
             }
         };
         let audit_ref = self.record_plan_audit(&input, &binding, origin.as_deref(), audit, text)?;

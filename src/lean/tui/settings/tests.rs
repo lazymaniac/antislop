@@ -1,6 +1,6 @@
 use super::choice::Choice;
 use super::*;
-use crate::config::ListingSource;
+use crate::config::{CommandTime, ListingSource};
 use crate::lean::doctor::{PREFERRED, Presence};
 use crate::lean::tui::App;
 use crate::lean::tui::tests::{key_press, terminal_text};
@@ -375,6 +375,23 @@ fn commands_of_the_project_are_added_switched_off_and_deleted() {
     // One for all projects comes before those of this one.
     panel.press("onmake all\n");
     assert_eq!(panel.here().commands.keys().next().unwrap(), "001");
+}
+
+#[test]
+fn a_command_of_the_project_can_wait_for_the_end_of_the_plan() {
+    let mut panel = Panel::new(&[]);
+    panel.press("5nmake test\n").on("make test");
+    assert_eq!(panel.row().value, "after every task");
+    panel.press("\n");
+    assert_eq!(panel.row().label, "after every task", "the one in use");
+    panel.on("once at the end").press("\n");
+    assert_eq!(panel.row().label, "make test", "back in the list");
+    assert_eq!(panel.row().value, "once at the end");
+    assert_eq!(panel.here().commands["501"].when, CommandTime::PlanEnd);
+
+    panel.press("\n").on("Command").press("\n --all\n");
+    assert_eq!(panel.here().commands["501"].run, "make test --all");
+    assert_eq!(panel.here().commands["501"].when, CommandTime::PlanEnd);
 }
 
 #[test]

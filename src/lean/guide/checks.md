@@ -50,6 +50,14 @@ worker, unless the command also fails without the change. Choose commands that
 While they run, the PTY tab of the task shows their output. Cancel the task to
 stop one that hangs.
 
+A long test suite makes every task wait. `Enter` on a command chooses when it
+runs: `after every task`, or `once at the end`, on what all tasks of a plan built
+together. A task then runs only the tests of what it changed, and its reviewer
+judges whether these are enough. A failure at the end rejects the result, as the
+final audit does, and the orchestrator plans the repair. What a single task broke
+is found later this way, so leave quick commands, such as the formatter and the
+linter, after every task.
+
 ## Size of the code
 
 - function: at most 29 lines, 5 parameters, 10 branches, 3 levels of nesting

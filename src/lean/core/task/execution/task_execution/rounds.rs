@@ -1,7 +1,8 @@
 use super::{Execution, InterruptedRound, RoundState};
 use super::{review::ReviewStart, worker};
+use crate::config::CommandTime;
 use crate::lean::core::task::feedback_helpers::land;
-use crate::lean::core::task::verification::{Report, Step, Subject};
+use crate::lean::core::task::verification::{self, Report, Step, Subject};
 use crate::lean::daemon::activation::gate_approval;
 use crate::lean::*;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -146,10 +147,14 @@ impl Execution<'_> {
         review: ReviewStart,
         started: SystemTime,
     ) -> Result<bool> {
-        let changes = match (&finished.changes, verified) {
-            (Some(changes), Some(report)) => Some(format!("{changes}\n{}", report.for_reviewer())),
-            (changes, _) => changes.clone(),
-        };
+        let changes = finished.changes.as_ref().map(|changes| {
+            let verified = verified.map(|report| format!("\n{}", report.for_reviewer()));
+            format!(
+                "{changes}{}{}",
+                verified.unwrap_or_default(),
+                self.still_to_run()
+            )
+        });
         let Some(completed) =
             self.review_round(round, state, &finished.report, changes.as_deref(), review)?
         else {
@@ -222,10 +227,21 @@ impl Execution<'_> {
         }
     }
 
+    /// Tells the reviewer of a code change which commands run only once the
+    /// whole plan is done.
+    fn still_to_run(&self) -> String {
+        if !self.spec.changes_code() {
+            return String::new();
+        }
+        let config = self.core.config_snapshot();
+        verification::left_for_the_end(&config.commands_at(CommandTime::PlanEnd))
+    }
+
     /// Runs the project checks on the round's commit; stops the task when they
     /// were cancelled.
     fn verify_commit(&mut self) -> Result<Verification> {
-        let commands = self.core.config_snapshot().commands();
+        let config = self.core.config_snapshot();
+        let commands = config.commands_at(CommandTime::EveryTask);
         let (Some(worktree), Some(base), Some(result)) =
             (&self.worktree, &self.task.base, &self.task.result)
         else {
@@ -234,13 +250,11 @@ impl Execution<'_> {
         if commands.is_empty() || !self.spec.changes_code() {
             return Ok(Verification::Skipped);
         }
-        // A pause holds new work, and the checks are new work.
-        while !self.cancel.load(Ordering::SeqCst) && self.core.store.paused(self.conversation)? {
-            std::thread::sleep(Duration::from_millis(200));
-        }
+        self.core
+            .hold_checks_while_paused(self.conversation, self.cancel)?;
         let subject = Subject {
             project: &self.project,
-            worktree,
+            worktree: Some(worktree),
             base,
             result,
         };

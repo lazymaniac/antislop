@@ -122,6 +122,12 @@ one kind of work, and you can switch each of them on or off.
   appears as an approval that names the repository's main folder and, when the
   dialog shows it, the folder the agent was started in. A yes trusts the whole
   repository.
+- A command of your project can run once at the end of a plan, on what all tasks
+  built together, and no longer after every task. Choose it in the settings (`C`,
+  page Project, `Enter` on the command). Until then each task runs only the tests of
+  what it changed. A failure at the end rejects the result and is repaired, and no
+  auditor starts before the commands passed. Your commands stay as they are until you
+  change them.
 - A login screen or a question of a CLI that an agent only reads in a file or in the
   output of a command no longer ends its turn.
 - A code review of the whole project, a path, a symbol, a commit, a range or

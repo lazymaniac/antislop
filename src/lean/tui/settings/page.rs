@@ -67,6 +67,8 @@ pub(in crate::lean::tui) enum Page {
     Check(String),
     /// All checks, to choose those of an agent.
     Library(Agent),
+    /// One command of the project, by its number, and when it runs.
+    Command(String),
     Choice(Choice),
 }
 
@@ -79,6 +81,7 @@ impl Page {
             Self::Agent(agent) => agent.title().into(),
             Self::Check(id) => flaw(id).map_or_else(|| format!("Check {id}"), str::to_owned),
             Self::Library(agent) => format!("Checks for {}", agent.title()),
+            Self::Command(_) => "Command that has to pass".into(),
             Self::Choice(choice) => choice.title(),
         }
     }

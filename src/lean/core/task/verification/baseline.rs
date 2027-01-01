@@ -1,4 +1,5 @@
-//! The checkout that project checks run on a task's base. A `git worktree
+//! The checkout where project checks run on a commit that has none of its own,
+//! such as a task's base or the joined work of a plan. A `git worktree
 //! prune` can take its entry away and another worktree can then get the same
 //! one, so what is at its place is decided before any Git command runs there.
 

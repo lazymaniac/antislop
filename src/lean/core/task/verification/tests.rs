@@ -36,7 +36,7 @@ impl Fixture {
     fn subject<'a>(&'a self, base: &'a str, result: &'a str) -> Subject<'a> {
         Subject {
             project: &self.project,
-            worktree: &self.worktree,
+            worktree: Some(&self.worktree),
             base,
             result,
         }
@@ -160,12 +160,39 @@ fn a_failure_that_the_base_shares_goes_to_the_reviewer_with_both_logs() {
         "still broken\n"
     );
     let text = report.for_reviewer();
-    assert!(text.contains("exit 1; it also fails on the task's base"));
+    assert!(text.contains("exit 1; it also fails on the code before the change"));
     assert!(text.contains(&base_log.display().to_string()));
 
     // The shared baseline checkout moves to the next base.
     let next = fixture.verify(&command, &fixture.base, &result);
     assert_eq!(next.failures().count(), 1);
+}
+
+#[test]
+fn a_commit_without_a_checkout_is_checked_where_the_baselines_are_built() {
+    let fixture = fixture();
+    let command = format!("pwd -P; {}", fixture.command());
+    let result = fixture.commit("good again\n");
+    let subject = Subject {
+        worktree: None,
+        ..fixture.subject(&fixture.base, &result)
+    };
+    let verify = || {
+        let report = fixture.core.verify_result(
+            std::slice::from_ref(&command),
+            subject,
+            &AtomicBool::new(false),
+            &|_| (),
+        );
+        report.unwrap().unwrap()
+    };
+    let report = verify();
+    assert!(report.checks[0].passed());
+    let log = fs::read_to_string(&report.checks[0].log).unwrap();
+    let baseline = fixture.core.baseline_path().canonicalize().unwrap();
+    assert_eq!(log, format!("{}\ngood again\n", baseline.display()));
+    verify();
+    assert_eq!(fixture.runs(), 1, "the same code is not checked again");
 }
 
 #[test]

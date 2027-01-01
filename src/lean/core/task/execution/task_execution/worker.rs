@@ -1,5 +1,6 @@
 use super::{ContinuationPhase, continuation_phase};
 use super::{Execution, RoundState};
+use crate::config::CommandTime;
 use crate::lean::core::plan::helpers::resume_scratch;
 use crate::lean::core::task::verification;
 use crate::lean::core::worktree::paths::{worktree_branch, worktree_path};
@@ -516,7 +517,9 @@ fn announced_checks(core: &Core, spec: &TaskContract) -> String {
     if !spec.changes_code() {
         return String::new();
     }
-    verification::announced_checks(&core.config_snapshot().commands())
+    let config = core.config_snapshot();
+    let now = verification::announced_checks(&config.commands_at(CommandTime::EveryTask));
+    now + &verification::announced_end(&config.commands_at(CommandTime::PlanEnd))
 }
 
 fn worker_dirs(spec: &TaskContract, add_dirs: &[PathBuf]) -> Vec<PathBuf> {

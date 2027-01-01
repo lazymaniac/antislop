@@ -1,7 +1,7 @@
 //! Helpers shared by the integration tests.
 #![allow(dead_code)]
 
-use antislop::config::{Config, OwnCheck, ProjectCommand, WorkKind};
+use antislop::config::{CommandTime, Config, OwnCheck, ProjectCommand, WorkKind};
 use antislop::lean::{Core, Startup, risks, tasks};
 use std::path::Path;
 use std::sync::Arc;
@@ -319,7 +319,13 @@ pub fn install_probe_cli(path: &Path, source: &str) {
 pub fn run_commands(config: &mut Config, commands: &[&str]) {
     let named = commands.iter().enumerate().map(|(at, command)| {
         let run = (*command).to_owned();
-        (at.to_string(), ProjectCommand { run, enabled: true })
+        let when = CommandTime::EveryTask;
+        let command = ProjectCommand {
+            run,
+            enabled: true,
+            when,
+        };
+        (at.to_string(), command)
     });
     config.commands = named.collect();
 }

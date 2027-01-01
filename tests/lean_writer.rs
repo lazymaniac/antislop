@@ -1630,6 +1630,20 @@ fn run_with_project_check(
     usize,
     Vec<String>,
 ) {
+    run_with_command(["broken", retry], "every_task")
+}
+
+/// The worker writes the first text, and does the second thing when the
+/// project's command, which runs at this time, sends its result back.
+fn run_with_command(
+    [first, retry]: [&str; 2],
+    when: &str,
+) -> (
+    tempfile::TempDir,
+    antislop::lean::store::Task,
+    usize,
+    Vec<String>,
+) {
     let dir = tempfile::tempdir().unwrap();
     let project = project(dir.path());
     let (codex, agy) = fake_clis(dir.path());
@@ -1639,7 +1653,7 @@ fn run_with_project_check(
         .replace(
             "    with open(\"hello.txt\", \"w\") as f:\n        f.write(\"from worker\\n\")\n",
             &format!(
-                "    if \"project checks on your committed result\" in prompt:\n        {retry}\n    else:\n        open(\"hello.txt\", \"w\").write(\"broken\\n\")\n"
+                "    if \"project checks on your committed result\" in prompt:\n        {retry}\n    else:\n        open(\"hello.txt\", \"w\").write(\"{first}\\n\")\n"
             ),
         )
         .replace(
@@ -1654,7 +1668,7 @@ fn run_with_project_check(
     let core = Core::open(
         &project.join(".antislop"),
         config_with(&codex, &agy, |text| {
-            format!("{text}\n[commands.1]\nrun = {command:?}\n")
+            format!("{text}\n[commands.1]\nrun = {command:?}\nwhen = {when:?}\n")
         }),
     )
     .unwrap();
@@ -1664,7 +1678,10 @@ fn run_with_project_check(
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str::<(String, String)>(line).unwrap())
-        .filter(|(_, prompt)| prompt.contains("Create hello.txt") && prompt.contains("t1"))
+        .filter(|(_, prompt)| {
+            prompt.contains("independent delivery auditor")
+                || prompt.contains("Create hello.txt") && prompt.contains("t1")
+        })
         .map(|(session, prompt)| format!("{session}\n{prompt}"))
         .filter(|prompt| !prompt.starts_with("gate-worker"))
         .collect();
@@ -1700,6 +1717,51 @@ fn a_failed_project_check_returns_to_the_worker_in_the_same_round_before_review(
     // Broken result, its baseline and the repaired result; unchanged gate
     // results reuse the last one.
     assert_eq!(runs, 3);
+}
+
+#[test]
+fn a_command_of_the_end_runs_once_for_the_plan_and_its_result_reaches_the_auditor() {
+    let (_dir, task, runs, prompts) = run_with_command(["fine", "pass"], "plan_end");
+    assert_eq!(task.status, "approved", "{:?}", task.report);
+    assert_eq!(runs, 1, "not after the task and its gates");
+    let with = |mark: &str| {
+        let found = prompts.iter().filter(|prompt| prompt.contains(mark));
+        found.collect::<Vec<_>>()
+    };
+    let workers: Vec<_> = prompts
+        .iter()
+        .filter(|prompt| prompt.starts_with("worker\n"))
+        .collect();
+    assert_eq!(workers.len(), 1, "{prompts:#?}");
+    assert!(workers[0].contains("Find the tests that cover what you changed"));
+    assert!(!workers[0].contains("the runtime commits your result and runs"));
+    let reviews = with("independent Task Reviewer");
+    assert!(!reviews.is_empty(), "{prompts:#?}");
+    assert!(reviews.iter().all(|prompt| {
+        prompt.contains("Not run on this change yet") && !prompt.contains("Runtime verification")
+    }));
+    let audits = with("independent delivery auditor");
+    assert_eq!(audits.len(), 1, "{prompts:#?}");
+    assert!(
+        audits[0].contains("Runtime verification of the reviewed tree")
+            && audits[0].contains("exit 0"),
+        "{}",
+        audits[0]
+    );
+}
+
+#[test]
+fn a_command_that_fails_at_the_end_rejects_the_plan_before_any_auditor_starts() {
+    let (_dir, task, runs, prompts) = run_with_command(["broken", "pass"], "plan_end");
+    assert_eq!(task.status, "approved", "its own review saw no failure");
+    assert_eq!(task.round, 1);
+    assert_eq!(runs, 2, "the joined work, and the code before the plan");
+    assert!(
+        !prompts
+            .iter()
+            .any(|prompt| prompt.contains("independent delivery auditor")),
+        "{prompts:#?}"
+    );
 }
 
 #[test]

@@ -206,14 +206,27 @@ pub struct Policy {
     pub single_agent: bool,
 }
 
-/// A shell command that the runtime runs on every committed code result before
-/// its review, from the root of the task's checkout.
+/// A shell command that the runtime runs on committed code, from the root of
+/// its checkout.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectCommand {
     pub run: String,
     #[serde(default = "switched_on")]
     pub enabled: bool,
+    #[serde(default)]
+    pub when: CommandTime,
+}
+
+/// When a command of the project runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandTime {
+    /// On the result of every task that changes code, before its review.
+    #[default]
+    EveryTask,
+    /// Once, on what all tasks of a plan built together, before its audit.
+    PlanEnd,
 }
 
 fn switched_on() -> bool {

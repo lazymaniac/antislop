@@ -102,7 +102,7 @@ the window.
 3. **Work.** Every task gets a worker with a separate checkout. Tasks that do not
    depend on each other run at the same time.
 4. **Checks.** antislop runs your project's commands, and a reviewer sends the work
-   back until it is right.
+   back until it is right. A long test suite can run once, when all tasks are done.
 5. **Result.** The approved work is on the branch of the session. You create a pull
    request, merge it into `main` or go on.
 

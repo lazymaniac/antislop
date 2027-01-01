@@ -41,6 +41,7 @@ impl Fixture {
         let command = ProjectCommand {
             run: "true".into(),
             enabled: true,
+            when: Default::default(),
         };
         config.commands.insert("check".into(), command);
         let core = Core::open(&directory.path().join("state"), config).unwrap();

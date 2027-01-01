@@ -203,6 +203,7 @@ fn a_problem_names_the_setting_in_words() {
                 let blank = ProjectCommand {
                     run: " ".into(),
                     enabled: true,
+                    when: CommandTime::default(),
                 };
                 config.commands.insert("001".into(), blank);
             },
@@ -289,6 +290,7 @@ fn only_commands_that_are_switched_on_run_and_in_order() {
     let command = |run: &str, enabled| ProjectCommand {
         run: run.into(),
         enabled,
+        when: CommandTime::default(),
     };
     let mut config = Config::example();
     assert!(config.commands().is_empty(), "nothing runs unless asked");
@@ -300,6 +302,16 @@ fn only_commands_that_are_switched_on_run_and_in_order() {
     .into();
     config.validate().unwrap();
     assert_eq!(config.commands(), ["cargo fmt --check", "make"]);
+}
+
+#[test]
+fn a_command_runs_after_every_task_unless_it_waits_for_the_end_of_the_plan() {
+    let text = "[commands.1]\nrun = 'lint'\n[commands.2]\nrun = 'test'\nwhen = 'plan_end'\n\
+                [commands.3]\nrun = 'slow'\nwhen = 'plan_end'\nenabled = false\n";
+    let config = Config::from_toml(text).unwrap();
+    assert_eq!(config.commands_at(CommandTime::EveryTask), ["lint"]);
+    assert_eq!(config.commands_at(CommandTime::PlanEnd), ["test"]);
+    assert_eq!(config.commands(), ["lint", "test"]);
 }
 
 #[test]

@@ -29,7 +29,7 @@ fn failing_check(core: &Core, fixture: &Fixture, worker: &Path) -> Checked {
     let result = commit(worker, "broken");
     let subject = Subject {
         project: &fixture.project,
-        worktree: worker,
+        worktree: Some(worker),
         base: &base,
         result: &result,
     };
@@ -63,7 +63,7 @@ fn recorded_check_logs_follow_the_renamed_state_directory() {
     let project = fixture.project.clone();
     let subject = Subject {
         project: &project,
-        worktree: &worker,
+        worktree: Some(&worker),
         base: &base,
         result: &result,
     };

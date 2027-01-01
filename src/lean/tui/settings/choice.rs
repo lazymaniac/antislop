@@ -35,7 +35,7 @@ impl Choice {
 }
 
 /// The value in effect is the one with a mark.
-fn value(
+pub(super) fn value(
     label: impl Into<String>,
     about: impl Into<String>,
     (now, change): (bool, Change),

@@ -1,9 +1,11 @@
 //! What a project asks of every change, and how antislop works in it.
 
 use super::SettingsScreen;
+use super::choice::value;
 use super::item::{Enter, Item};
+use super::page::Page;
 use super::prompt::Question;
-use crate::config::{Config, EVERY_CHANGE, Scope};
+use crate::config::{Change, CommandTime, Config, EVERY_CHANGE, Scope};
 use crate::lean::code_size::{Limits, Rule};
 
 /// How a size rule is called here, and where its limit is.
@@ -33,15 +35,49 @@ fn rule_words(rule: Rule, limits: &Limits) -> (&'static str, Option<(&'static st
     }
 }
 
+/// When a command runs, and what that means for the work.
+fn time_words(when: CommandTime) -> (&'static str, &'static str) {
+    match when {
+        CommandTime::EveryTask => (
+            "after every task",
+            "Runs after every task that changes code, before its review. The task goes on only when it ends well.",
+        ),
+        CommandTime::PlanEnd => (
+            "once at the end",
+            "Runs once, on what all tasks of a plan built together. Until then every task runs only the tests of what it changed. Good for a long test suite.",
+        ),
+    }
+}
+
+/// One command: what it runs, and when.
+pub(super) fn command_page(config: &Config, number: &str) -> Vec<Item> {
+    let Some(command) = config.commands.get(number) else {
+        return Vec::new();
+    };
+    let text = Item::new("Command", &command.run)
+        .about("Runs in a shell, in the directory of the project.")
+        .at(&["commands", number, "run"])
+        .enter(Enter::Ask(Question::Command(Some(number.into()))));
+    let times = [CommandTime::EveryTask, CommandTime::PlanEnd].map(|when| {
+        let saved = toml::Value::try_from(when).expect("a time is a word");
+        let change = Change::set(&["commands", number, "when"], saved);
+        let (label, about) = time_words(when);
+        let item = value(label, "", (command.when == when, change));
+        item.under("When it runs").about(about)
+    });
+    [text].into_iter().chain(times).collect()
+}
+
 impl SettingsScreen {
     pub(super) fn project_items(&self, config: &Config) -> Vec<Item> {
         let commands = config.commands.iter().map(|(number, command)| {
-            Item::new(&command.run, "")
+            let (when, about) = time_words(command.when);
+            Item::new(&command.run, when)
                 .with_switch(&["commands", number, "enabled"], command.enabled)
                 .under("Commands that have to pass")
-                .about("Runs after every task that changes code, before its review. The task goes on only when it ends well.")
+                .about(about)
                 .at(&["commands", number])
-                .enter(Enter::Ask(Question::Command(Some(number.clone()))))
+                .enter(Enter::Open(Page::Command(number.clone())))
         });
         let add = Item::new("add a command…", "")
             .under("Commands that have to pass")

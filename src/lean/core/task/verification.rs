@@ -1,5 +1,5 @@
-//! Project checks the runtime runs itself on a worker's committed result.
-//! A failure goes back to the worker before any review; a passing result is
+//! Project checks the runtime runs itself on committed code: on a worker's
+//! result, and on what all tasks of a plan built together. A passing result is
 //! kept by Git tree and command, so the same tree is never checked twice.
 mod baseline;
 
@@ -18,7 +18,8 @@ pub(in crate::lean) struct Check {
     /// `None` when a signal ended the command.
     pub exit: Option<i32>,
     pub log: PathBuf,
-    /// Log of the same failure on the task's base, which the task did not cause.
+    /// Log of the same failure on the code before the change, which did not
+    /// cause it then.
     pub base_failure: Option<PathBuf>,
 }
 
@@ -31,6 +32,19 @@ impl Check {
         self.exit
             .map_or_else(|| "signal".into(), |exit| format!("exit {exit}"))
     }
+
+    /// How it failed, with the end of its output.
+    pub(in crate::lean::core) fn failure(&self) -> String {
+        let tail = tail(&self.log).unwrap_or_else(|error| error.to_string());
+        let output = prompts::VERIFICATION_OUTPUT_LABEL;
+        format!(
+            prompts::template!(VERIFICATION_FAILURE),
+            command = self.command,
+            status = self.status(),
+            log = self.log.display(),
+            tail = crate::lean::prompt_context::untrusted(output, &tail)
+        )
+    }
 }
 
 /// What the runtime is doing with a result, for the user to see.
@@ -42,7 +56,7 @@ pub(in crate::lean) enum Step<'a> {
         command: &'a str,
         position: usize,
         total: usize,
-        /// The command failed and now runs on the code before the task.
+        /// The command failed and now runs on the code before the change.
         at_base: bool,
         /// Receives the output while the command runs.
         log: &'a Path,
@@ -71,7 +85,9 @@ impl Step<'_> {
 #[derive(Clone, Copy)]
 pub(in crate::lean) struct Subject<'a> {
     pub project: &'a Path,
-    pub worktree: &'a Path,
+    /// Without one the checks run in the checkout of the baselines, which has
+    /// build output already.
+    pub worktree: Option<&'a Path>,
     pub base: &'a str,
     pub result: &'a str,
 }
@@ -83,7 +99,7 @@ pub(in crate::lean) struct Report {
 }
 
 impl Report {
-    /// Failures the worker's own change caused.
+    /// Failures that the checked change caused.
     pub(in crate::lean) fn failures(&self) -> impl Iterator<Item = &Check> {
         self.checks
             .iter()
@@ -91,32 +107,24 @@ impl Report {
     }
 
     pub(in crate::lean) fn for_worker(&self) -> String {
-        let failures = self
-            .failures()
-            .map(|check| {
-                let tail = tail(&check.log).unwrap_or_else(|error| error.to_string());
-                format!(
-                    prompts::template!(VERIFICATION_FAILURE),
-                    command = check.command,
-                    status = check.status(),
-                    log = check.log.display(),
-                    tail = crate::lean::prompt_context::untrusted(
-                        prompts::VERIFICATION_OUTPUT_LABEL,
-                        &tail
-                    )
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let failures = self.failures().map(Check::failure).collect::<Vec<_>>();
         format!(
             prompts::template!(VERIFICATION_FOLLOWUP),
-            failures = failures
+            failures = failures.join("\n")
         )
     }
 
     pub(in crate::lean) fn for_reviewer(&self) -> String {
-        let checks = self
-            .checks
+        format!(
+            prompts::template!(VERIFICATION_REVIEW),
+            tree = self.tree,
+            checks = self.results()
+        )
+    }
+
+    /// Every command with how it ended, one in a line.
+    pub(in crate::lean) fn results(&self) -> String {
+        self.checks
             .iter()
             .map(|check| {
                 format!(
@@ -134,25 +142,39 @@ impl Report {
                     log = check.log.display()
                 )
             })
-            .collect::<String>();
-        format!(
-            prompts::template!(VERIFICATION_REVIEW),
-            tree = self.tree,
-            checks = checks
-        )
+            .collect()
     }
 }
 
 /// What the worker should know about the checks before it starts.
 pub(in crate::lean) fn announced_checks(commands: &[String]) -> String {
-    if commands.is_empty() {
-        return String::new();
-    }
-    let list = commands
-        .iter()
-        .map(|command| format!("- `{command}`\n"))
-        .collect::<String>();
-    format!(prompts::template!(VERIFICATION_NOTICE), commands = list)
+    listed(commands).map_or_else(String::new, |commands| {
+        format!(prompts::template!(VERIFICATION_NOTICE), commands = commands)
+    })
+}
+
+/// What the worker should know about the commands that its result does not go
+/// through on its own.
+pub(in crate::lean) fn announced_end(commands: &[String]) -> String {
+    listed(commands).map_or_else(String::new, |commands| {
+        format!(prompts::template!(VERIFICATION_AT_END), commands = commands)
+    })
+}
+
+/// The same for the reviewer.
+pub(in crate::lean) fn left_for_the_end(commands: &[String]) -> String {
+    listed(commands).map_or_else(String::new, |commands| {
+        format!(
+            prompts::template!(VERIFICATION_NOT_YET),
+            commands = commands
+        )
+    })
+}
+
+/// One command in a line; `None` without any.
+fn listed(commands: &[String]) -> Option<String> {
+    let lines = commands.iter().map(|command| format!("- `{command}`\n"));
+    (!commands.is_empty()).then(|| lines.collect())
 }
 
 impl Core {
@@ -189,8 +211,8 @@ impl Core {
         let Some(_running) = mail::lock_cancellable(&self.locks.verifying, cancel) else {
             return Ok(None);
         };
-        let tree = git::tree_identity(worktree, result)?;
-        let base_tree = git::tree_identity(worktree, base)?;
+        let tree = git::tree_identity(worktree.unwrap_or(project), result)?;
+        let base_tree = git::tree_identity(project, base)?;
         let mut checks = Vec::new();
         for (index, command) in commands.iter().enumerate() {
             let announce = |at_base, tree: &str| {
@@ -206,10 +228,12 @@ impl Core {
                 Some(check) if check.passed() => check,
                 _ => {
                     announce(false, &tree);
-                    match self.run_check(&tree, command, worktree, cancel)? {
-                        Some(check) => check,
-                        None => return Ok(None),
-                    }
+                    let ran = match worktree {
+                        Some(worktree) => self.run_check(&tree, command, worktree, cancel)?,
+                        None => self.run_at((project, result), &tree, command, cancel)?,
+                    };
+                    let Some(check) = ran else { return Ok(None) };
+                    check
                 }
             };
             if !check.passed() {
@@ -217,14 +241,9 @@ impl Core {
                     Some(check) => check,
                     None => {
                         announce(true, &base_tree);
-                        let checkout = match self.baseline_checkout(project, base) {
-                            Err(Error::Cancelled) => return Ok(None),
-                            checkout => checkout?,
-                        };
-                        match self.run_check(&base_tree, command, &checkout, cancel)? {
-                            Some(check) => check,
-                            None => return Ok(None),
-                        }
+                        let ran = self.run_at((project, base), &base_tree, command, cancel)?;
+                        let Some(check) = ran else { return Ok(None) };
+                        check
                     }
                 };
                 check.base_failure = (!at_base.passed()).then_some(at_base.log);
@@ -232,6 +251,33 @@ impl Core {
             checks.push(check);
         }
         Ok(Some(Report { tree, checks }))
+    }
+
+    /// Runs the command on a commit in the checkout of the baselines. `None`
+    /// means it was cancelled meanwhile.
+    fn run_at(
+        &self,
+        (project, commit): (&Path, &str),
+        tree: &str,
+        command: &str,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Check>> {
+        match self.baseline_checkout(project, commit) {
+            Err(Error::Cancelled) => Ok(None),
+            checkout => self.run_check(tree, command, &checkout?, cancel),
+        }
+    }
+
+    /// A pause holds new work, and checks are new work.
+    pub(in crate::lean::core) fn hold_checks_while_paused(
+        &self,
+        conversation: &str,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        while !cancel.load(Ordering::SeqCst) && self.store.paused(conversation)? {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        Ok(())
     }
 
     pub(in crate::lean::core) fn recorded_check(
