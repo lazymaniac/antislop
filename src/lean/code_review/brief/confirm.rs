@@ -34,7 +34,7 @@ pub(in crate::lean) fn confirm_prompt(
     format!(
         prompts::template!(CONFIRM_AGENT_PROMPT),
         dir = brief.dir,
-        read_only = trying_rules(),
+        read_only = trying_rules(brief),
         files = indexed_file_list(brief.files, inputs),
         target = target_text(brief.target),
         checks = check_list(brief.checks),

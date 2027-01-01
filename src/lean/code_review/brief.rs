@@ -42,34 +42,42 @@ pub struct Brief<'a> {
     pub sizes: Option<&'a Report>,
     /// Whether findings of low severity are wanted.
     pub trifles: bool,
+    /// The project's own commands with what they gave on the reviewed commit;
+    /// `None` when that is not known.
+    pub commands: Option<&'a [CommandResult]>,
 }
 
 /// For a reviewer, who reads where all the others read.
-fn reading_rules() -> String {
+fn reading_rules(brief: &Brief<'_>) -> String {
     format!(
         prompts::template!(READING_REVIEW),
-        BUILD_TURN = build_rules(),
+        commands = command_text(brief),
         TEMPORARY = prompts::REVIEW_TEMPORARY
     )
 }
 
 /// For an agent that may try things in the checkout it works in.
-fn trying_rules() -> String {
+fn trying_rules(brief: &Brief<'_>) -> String {
     format!(
         prompts::template!(TRYING_REVIEW),
+        commands = command_text(brief),
         BUILD_TURN = build_rules(),
         TEMPORARY = prompts::REVIEW_TEMPORARY
     )
 }
 
 fn build_rules() -> String {
-    format!(prompts::template!(BUILD_TURN), build = build_turn::prefix())
+    format!(
+        prompts::template!(BUILD_TURN),
+        build = build_turn::prefix(),
+        minutes = build_turn::REVIEW_LIMIT.as_secs() / 60
+    )
 }
 
 /// `reads_on` is for a reviewer that has just judged the same files by other
 /// checks and still has that conversation.
 pub fn check_prompt(brief: &Brief<'_>, reads_on: bool) -> String {
-    let read_only = reading_rules();
+    let read_only = reading_rules(brief);
     let (files, target) = (file_list(brief.files), target_text(brief.target));
     let (checks, size) = (check_list(brief.checks), size_text(brief));
     let trifles = no_trifles(brief);
@@ -114,22 +122,15 @@ pub struct CommandResult {
 }
 
 /// What a gate is told. `brief.files` are the files of the whole scope.
-pub(in crate::lean) fn gate_check_prompt(
-    brief: &Brief<'_>,
-    commands: &[CommandResult],
-    inputs: &mut TurnInputs,
-) -> String {
+pub(in crate::lean) fn gate_check_prompt(brief: &Brief<'_>, inputs: &mut TurnInputs) -> String {
     format!(
         prompts::template!(GATE_AGENT_PROMPT),
         dir = brief.dir,
-        read_only = trying_rules(),
+        read_only = trying_rules(brief),
         files = indexed_file_list(brief.files, inputs),
         target = target_text(brief.target),
         checks = check_list(brief.checks),
-        commands = match dependency_text(brief) {
-            Some(text) => text,
-            None => command_list(commands),
-        },
+        tools = dependency_text(brief).unwrap_or_default(),
         FINDING_RULES = prompts::FINDING_RULES,
         trifles = no_trifles(brief),
     )
@@ -147,6 +148,11 @@ fn dependency_text(brief: &Brief<'_>) -> Option<String> {
             tools = tools_text(paths)
         )
     })
+}
+
+fn command_text(brief: &Brief<'_>) -> String {
+    let unknown = || prompts::NO_COMMAND_RESULTS.to_owned();
+    brief.commands.map_or_else(unknown, command_list)
 }
 
 /// Only a command that passed or failed has a result and need not run again.

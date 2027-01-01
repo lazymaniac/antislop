@@ -11,7 +11,7 @@ use super::desks::Desk;
 use super::gate::commands_run;
 use super::job::{Job, independent_turn};
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
-use crate::lean::code_review::brief::{Brief, SIZE_CHECK, Target};
+use crate::lean::code_review::brief::{Brief, CommandResult, SIZE_CHECK, Target};
 use crate::lean::code_review::brief::{check_prompt, confirm_prompt, gate_check_prompt};
 use crate::lean::code_review::{AgentWork, Step, Work};
 use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE, Check, PartFile};
@@ -33,6 +33,8 @@ struct Judged<'a> {
     sizes: Option<&'a Report>,
     /// Whether findings of low severity are wanted now.
     trifles: bool,
+    /// What the project's own commands gave, so that no agent runs them.
+    commands: Vec<CommandResult>,
 }
 
 /// One turn at the desk of a part.
@@ -68,6 +70,7 @@ impl<'a> Judged<'a> {
                 _ => part.files.clone(),
             },
             sizes: sizes(job, part)?,
+            commands: commands_run(job)?,
             trifles: job
                 .slot
                 .core
@@ -85,11 +88,8 @@ impl<'a> Judged<'a> {
         }
         let failure = match self.part.kind {
             PartKind::Gate => {
-                let commands = commands_run(self.job)?;
                 let turn = self.new_turn(CHECK_ROLE, Step::Check);
-                self.turn(turn, |brief, _, inputs| {
-                    gate_check_prompt(brief, &commands, inputs)
-                })?
+                self.turn(turn, |brief, _, inputs| gate_check_prompt(brief, inputs))?
             }
             _ => self.read_and_check()?,
         };
@@ -224,6 +224,7 @@ impl<'a> Judged<'a> {
             checks: &self.checks,
             sizes: self.sizes,
             trifles: self.trifles,
+            commands: Some(&self.commands),
         }
     }
 }

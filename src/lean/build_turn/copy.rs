@@ -1,4 +1,5 @@
-//! Copies the build output of the baseline into the checkout of an agent.
+//! Copies the build output of the baseline into a checkout of a review, where it
+//! spares a build of all the libraries.
 //!
 //! The copies share their disk blocks with the original until one of them
 //! changes, so they take seconds and hardly any space. On a file system that
@@ -19,32 +20,45 @@ use std::time::SystemTime;
 /// What a copy is called until it is complete.
 const UNFINISHED: &str = ".antislop-copy";
 
-/// Gives the checkout around `directory` the build output that it lacks. Any
-/// other directory than the checkout of a review stays as it is.
-pub(super) fn give_output(directory: &Path) -> Result<()> {
-    let Ok(checkout) = git::ok(directory, &["rev-parse", "--show-toplevel"]) else {
-        return Ok(());
-    };
-    let checkout = PathBuf::from(checkout);
-    let Some(state) = Pin::state_of(&checkout) else {
-        return Ok(());
-    };
+/// A checkout that a review made.
+pub(super) struct ReviewCheckout {
+    pub checkout: PathBuf,
+    /// The state directory it belongs to.
+    pub state: PathBuf,
+}
+
+impl ReviewCheckout {
+    /// The one around `directory`; `None` for any other directory.
+    pub fn around(directory: &Path) -> Option<Self> {
+        let checkout = git::ok(directory, &["rev-parse", "--show-toplevel"]).ok()?;
+        let checkout = PathBuf::from(checkout);
+        let state = Pin::state_of(&checkout)?.to_path_buf();
+        Some(Self { checkout, state })
+    }
+
+    pub fn review(&self) -> Option<&str> {
+        self.checkout.parent()?.file_name()?.to_str()
+    }
+}
+
+/// Gives `checkout` the build output that it lacks.
+pub(super) fn give_output(checkout: &Path, state: &Path) -> Result<()> {
     let baseline = state.join(BASELINE);
     if !baseline.is_dir() {
         return Ok(());
     }
     // An agent may start two commands at once.
-    let alone = File::open(&checkout)?;
+    let alone = File::open(checkout)?;
     alone.lock()?;
-    let builds_anew = git::ignored(&checkout)?.is_empty();
+    let builds_anew = git::ignored(checkout)?.is_empty();
     let Some(_unchanged) = unchanged(&baseline, builds_anew)? else {
         return Ok(());
     };
     let mut copied = false;
     for entry in git::ignored(&baseline)? {
-        copied |= copy_entry(&baseline, &checkout, &entry)?;
+        copied |= copy_entry(&baseline, checkout, &entry)?;
     }
-    if copied { renew(&checkout) } else { Ok(()) }
+    if copied { renew(checkout) } else { Ok(()) }
 }
 
 /// Keeps the baseline from changing until the file is dropped. While a project
@@ -165,5 +179,5 @@ fn renew(checkout: &Path) -> Result<()> {
             File::open(&path)?.set_modified(now)?;
         }
     }
-    Ok(())
+    git::note_times(checkout)
 }

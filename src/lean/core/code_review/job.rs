@@ -1,6 +1,6 @@
-//! The parts of a running job: the size part first, then side by side the
-//! command and gate parts at one desk and the judged parts at all the others,
-//! and at last the summary. Each part is saved as it finishes.
+//! The parts of a running job: the size part and the command parts first, then
+//! side by side the gate parts at one desk and the judged parts at all the
+//! others, and at last the summary. Each part is saved as it finishes.
 
 use super::desks::Desk;
 use super::recheck::CHECKOUT as RECHECK_CHECKOUT;
@@ -75,11 +75,12 @@ impl Job {
             parts.collect()
         };
         self.at_project_desk(of(&[PartKind::Size]));
+        // The project is built and tested once, before any agent starts: all of
+        // them get the output and the results, and none has to do it again.
+        self.at_project_desk(of(&[PartKind::Command]));
         thread::scope(|scope| {
-            // Commands first: a gate is told what they found, and they do not
-            // load the machine at once.
-            let whole = of(&[PartKind::Command, PartKind::Gate]);
-            scope.spawn(|| self.at_project_desk(whole));
+            let gates = of(&[PartKind::Gate]);
+            scope.spawn(|| self.at_project_desk(gates));
             self.judge(of(&[PartKind::Judged]));
         });
         // It tells what all the other parts found.

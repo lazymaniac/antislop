@@ -383,7 +383,7 @@ fn build_output_is_reused_until_it_is_too_large() {
 
     // Sparse: it has the size and takes no space.
     let file = fs::File::create(&output).unwrap();
-    file.set_len(10_000_000_001).unwrap();
+    file.set_len(30_000_000_001).unwrap();
     assert_checks_base(&fixture, "large");
     assert!(!output.exists());
     assert!(baseline.join("state.txt").exists());

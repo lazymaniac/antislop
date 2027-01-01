@@ -245,10 +245,13 @@ fn build_output_stays_in_a_checkout_until_it_is_too_large() {
     assert!(path.join("build/output").exists());
     assert_ne!(fs::read(path.join("src/lib.rs")).unwrap(), b"changed\n");
 
-    // Sparse: it has the size and takes no space.
+    // However large it is, only a full disk is a reason to delete it. This one is
+    // sparse: it has the size and takes no space.
     let output = fs::File::create(path.join("build/output")).unwrap();
-    output.set_len(20_000_000_001).unwrap();
+    output.set_len(100_000_000_000).unwrap();
     pin.checkout("head", &commit).unwrap();
+    assert!(path.join("build/output").exists());
+    git::keep_room(&path, u64::MAX).unwrap();
     assert!(!path.join("build/output").exists());
     assert!(path.join("src/lib.rs").exists());
 }

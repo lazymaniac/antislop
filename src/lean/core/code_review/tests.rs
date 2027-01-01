@@ -271,6 +271,32 @@ fn assert_nothing_missing(fixture: &Fixture, review: &str) {
 }
 
 #[test]
+fn the_projects_commands_have_ended_before_an_agent_starts() {
+    let fixture = Fixture::new();
+    let kinds = Arc::new(Mutex::new(Vec::new()));
+    let ended = kinds.clone();
+    let dispatch = move |_: &Job, part: &ReviewPart, _: &Desk| {
+        if part.kind == PartKind::Command {
+            // Time enough for an agent that does not wait.
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        ended.lock().unwrap().push(part.kind);
+        Ok(passed(part))
+    };
+    fixture.start(Arc::new(dispatch)).unwrap();
+    assert_eq!(fixture.finished().state, ReviewState::Complete);
+    let kinds = kinds.lock().unwrap();
+    let commands = kinds.iter().filter(|kind| **kind == PartKind::Command);
+    let commands = commands.count();
+    assert!(commands > 0 && kinds.contains(&PartKind::Judged));
+    assert!(
+        kinds[..commands]
+            .iter()
+            .all(|kind| *kind == PartKind::Command)
+    );
+}
+
+#[test]
 fn a_complete_review_continues_only_its_failed_part() {
     let fixture = Fixture::new();
     let (dispatch, _) = recording(Some(PartKind::Command));

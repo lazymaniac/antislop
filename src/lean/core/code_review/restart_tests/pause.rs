@@ -5,7 +5,7 @@ use crate::lean::code_review::{Choices, Scope, resolve};
 use crate::lean::store::ReviewPart;
 use std::thread;
 
-/// The parts that ran, and what lets them return.
+/// The parts that ran, and what lets those of agents return.
 struct Gate {
     ran: Arc<Mutex<Vec<u32>>>,
     open: Arc<AtomicBool>,
@@ -17,24 +17,29 @@ fn gated() -> (Dispatch, Gate) {
     let (seen, release) = (ran.clone(), open.clone());
     let dispatch: Dispatch = Arc::new(move |_, part, _| {
         seen.lock().unwrap().push(part.position);
-        wait_until(|| release.load(Ordering::SeqCst));
+        if part.kind != PartKind::Command {
+            wait_until(|| release.load(Ordering::SeqCst));
+        }
         Ok(passed(part))
     });
     (dispatch, Gate { ran, open })
 }
 
-/// The desks that work side by side, each at one part at a time: the one of
-/// commands and gates, and one per portion of the judged parts.
-fn desks(parts: &[ReviewPart]) -> usize {
+/// How many parts have started when each desk is at its first: the commands, which
+/// have ended by then, and one part at the desk of the gates and for each portion
+/// of the judged parts.
+fn started(parts: &[ReviewPart]) -> usize {
+    let of_kind = |kind| parts.iter().filter(move |part| part.kind == kind);
+    let agents = of_kind(PartKind::Gate).chain(of_kind(PartKind::Judged));
     let mut desks = Vec::new();
-    for part in parts.iter().filter(|part| part.kind != PartKind::Size) {
+    for part in agents {
         let judged = part.kind == PartKind::Judged;
         let portion = judged.then(|| (part.files.clone(), part.reviewer.clone()));
         if !desks.contains(&portion) {
             desks.push(portion);
         }
     }
-    desks.len()
+    of_kind(PartKind::Command).count() + desks.len()
 }
 
 /// Pauses the session while one part of each desk runs and lets those finish.
@@ -42,7 +47,7 @@ fn desks(parts: &[ReviewPart]) -> usize {
 fn paused_run(fixture: &Fixture) -> (String, Gate, Vec<u32>) {
     let (dispatch, gate) = gated();
     let review = fixture.start(dispatch).unwrap();
-    let first = desks(&fixture.read().parts);
+    let first = started(&fixture.read().parts);
     wait_until(|| gate.ran.lock().unwrap().len() == first);
     fixture.core.pause(&fixture.conversation, true).unwrap();
     gate.open.store(true, Ordering::SeqCst);

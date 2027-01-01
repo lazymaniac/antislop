@@ -13,8 +13,8 @@ use std::fs::{self, File};
 use std::ops::Deref;
 
 /// Build tools add output for every base. Beyond this size the baseline starts
-/// over, which costs one full build.
-const MAX_BYTES: u64 = 10_000_000_000;
+/// over, which costs one full build here and in every review that runs.
+const MAX_BYTES: u64 = 30_000_000_000;
 
 /// The baseline, for as long as a check needs it. Agents of a code review copy
 /// its build output, and wait for that until this is dropped.

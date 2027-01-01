@@ -28,6 +28,7 @@ impl Recheck<'_> {
             sizes: None,
             // Whether the problem is gone does not depend on how small it is.
             trifles: true,
+            commands: None,
         };
         let label = finding_label(finding.number);
         let candidate = core.store.candidate(&self.review.id, &finding.id, label)?;

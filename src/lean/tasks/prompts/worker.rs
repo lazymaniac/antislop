@@ -1,5 +1,5 @@
 use super::*;
-use crate::lean::prompts;
+use crate::lean::{build_turn, prompts};
 
 // Preserve visible text byte-for-byte, including combining marks and quotes.
 // Escape only controls and Unicode line/paragraph separators in metadata so
@@ -193,6 +193,13 @@ pub fn worker_turn_prompt(
                 prompts::template!(ARTIFACT_DELIVERY_RULES),
                 task.outputs.join(", ")
             ),
+        );
+    }
+    if task.changes_code() {
+        let build = build_turn::prefix();
+        push_paragraph(
+            &mut prompt,
+            &format!(prompts::template!(WORKER_BUILDS), build = build),
         );
     }
     push_paragraph(&mut prompt, prompts::CLEAR_TEXT_RULES);

@@ -116,6 +116,15 @@ pub(crate) fn reset_to_commit(path: &Path, commit: &str) -> Result<()> {
     ok(path, &[&NO_HOOKS[..], &clean].concat()).map(drop)
 }
 
+/// Has Git note the times of the unchanged files of a checkout. Otherwise it
+/// writes each file anew when it puts the checkout back, and a build tool takes
+/// them all for changed.
+pub(crate) fn note_times(path: &Path) -> Result<()> {
+    let note = ["update-index", "-q", "--refresh"];
+    // It reports a file that is changed as a failure.
+    git(path, &[&NO_HOOKS[..], &note].concat()).map(drop)
+}
+
 /// Deletes what Git ignores in a checkout, such as build output, once the
 /// checkout is larger than `limit` bytes: build tools add output for every
 /// commit and never remove any. No hook runs.
@@ -126,8 +135,37 @@ pub(crate) fn limit_build_output(path: &Path, limit: u64) -> Result<()> {
     if bytes <= limit {
         return Ok(());
     }
+    delete_ignored(path)
+}
+
+/// Deletes what Git ignores in a checkout once its disk has less than `least`
+/// bytes left. No hook runs.
+pub(crate) fn keep_room(path: &Path, least: u64) -> Result<()> {
+    if free_bytes(path)? >= least {
+        return Ok(());
+    }
+    delete_ignored(path)
+}
+
+fn delete_ignored(path: &Path) -> Result<()> {
     let clean = ["clean", "--quiet", "--force", "-d", "-X"];
     ok(path, &[&NO_HOOKS[..], &clean].concat()).map(drop)
+}
+
+/// What the user may still write to the disk that holds `path`.
+#[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
+fn free_bytes(path: &Path) -> Result<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| Error::Invalid(format!("no such path: {}", path.display())))?;
+    // SAFETY: zeroes are a valid value of this structure of numbers.
+    let mut disk: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: the name ends with a zero byte, and both outlive the call.
+    if unsafe { libc::statvfs(name.as_ptr(), &raw mut disk) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    // The widths of both numbers differ between systems.
+    Ok(disk.f_bavail as u64 * disk.f_frsize as u64)
 }
 
 /// Bytes of the files below `path`, without following links. Build tools link

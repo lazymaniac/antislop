@@ -12,9 +12,9 @@ use std::time::Duration;
 
 const REFS: &str = "refs/antislop/code-review";
 pub(super) const DIRECTORY: &str = "code-reviews";
-/// Twice what the baseline may take, because a copy of its build output is in
-/// each checkout. Beyond this size the output is deleted and copied again.
-const MAX_BYTES: u64 = 20_000_000_000;
+/// Build output is only deleted when the disk has less room left than this: what
+/// is deleted has to be built again.
+const LEAST_ROOM: u64 = 20_000_000_000;
 /// How often a checkout is put back whose index another git may hold, and the
 /// time between two tries.
 const TRIES: u32 = 20;
@@ -35,9 +35,15 @@ impl Pin<'_> {
         git::ok(self.repository, &["update-ref", &reference, commit]).map(drop)
     }
 
+    /// The commit that [`Pin::keep`] holds.
+    pub(in crate::lean) fn kept(&self) -> Result<String> {
+        let commit = format!("{}^{{commit}}", self.reference()?);
+        git::ok(self.repository, &["rev-parse", "--verify", &commit])
+    }
+
     /// A detached worktree of `commit` called `name`. What an agent changed in
     /// it, in its files, its index or its `HEAD`, is put back; what git
-    /// ignores, such as build output, stays until it is too large. One that is
+    /// ignores, such as build output, stays until the disk is full. One that is
     /// missing or cannot be put back is made again.
     pub fn checkout(&self, name: &str, commit: &str) -> Result<PathBuf> {
         let path = self.directory()?.join(checked(name)?);
@@ -162,7 +168,20 @@ impl Pin<'_> {
         (reviews.file_name()? == DIRECTORY).then_some(state)
     }
 
-    fn directory(&self) -> Result<PathBuf> {
+    /// Whether `commit` is checked out unchanged, besides what git ignores.
+    pub(in crate::lean) fn holds(checkout: &Path, commit: &str) -> bool {
+        let status = ["status", "--porcelain", "--untracked-files=all"];
+        git::head(checkout).is_ok_and(|head| head == commit)
+            // A branch that an agent switched to would be seen by the next one.
+            && git::ok(checkout, &["branch", "--show-current"])
+                .is_ok_and(|branch| branch.is_empty())
+            && git::ok(checkout, &status).is_ok_and(|changed| changed.is_empty())
+            // Marks that hide a changed file from `status` show as another letter.
+            && git::ok(checkout, &["ls-files", "-v"])
+                .is_ok_and(|files| files.lines().all(|file| file.starts_with("H ")))
+    }
+
+    pub(in crate::lean) fn directory(&self) -> Result<PathBuf> {
         Ok(self.state.join(DIRECTORY).join(checked(self.review)?))
     }
 
@@ -220,20 +239,8 @@ fn complete(checkout: &Path) -> bool {
 fn restored(checkout: &Path, commit: &str) -> bool {
     complete(checkout)
         && git::reset_to_commit(checkout, commit).is_ok()
-        && git::limit_build_output(checkout, MAX_BYTES).is_ok()
-        && holds(checkout, commit)
-}
-
-/// Whether `commit` is checked out unchanged, besides what git ignores.
-fn holds(checkout: &Path, commit: &str) -> bool {
-    let status = ["status", "--porcelain", "--untracked-files=all"];
-    git::head(checkout).is_ok_and(|head| head == commit)
-        // A branch that an agent switched to would be seen by the next one.
-        && git::ok(checkout, &["branch", "--show-current"]).is_ok_and(|branch| branch.is_empty())
-        && git::ok(checkout, &status).is_ok_and(|changed| changed.is_empty())
-        // Marks that hide a changed file from `status` show as another letter.
-        && git::ok(checkout, &["ls-files", "-v"])
-            .is_ok_and(|files| files.lines().all(|file| file.starts_with("H ")))
+        && git::keep_room(checkout, LEAST_ROOM).is_ok()
+        && Pin::holds(checkout, commit)
 }
 
 /// A name that is safe as one path component and inside a ref.

@@ -112,7 +112,7 @@ one kind of work, and you can switch each of them on or off.
   output, are deleted unless a report cites them by path; loose files stay. The
   first start also does this for tasks approved earlier. The checkout that runs
   your project's commands on the code before a task starts over when it grows
-  beyond 10 GB. Every agent also gets a temporary directory of its own, which is
+  beyond 30 GB. Every agent also gets a temporary directory of its own, which is
   deleted when the agent ends. Before, reviewers left copies of the project with
   their build output in the temporary directory of the system, where nothing
   deleted them.
@@ -146,9 +146,27 @@ one kind of work, and you can switch each of them on or off.
   and has a fact checker beside it. Before, every part and every list started
   new agents with names like "code check 843". All reviewers read in one copy of
   the project, and only a fact checker, who may have to change something to prove
-  a finding, has one of its own. It starts with what your project's own commands
-  have built, and only a few builds run at once, so that many agents do not use
-  up the memory.
+  a finding, has one of its own. Only a few builds run at once, so that many agents
+  do not use up the memory.
+- A code review is much faster. antislop builds and tests the project once, before
+  the agents start, and hands all of them the results and the logs. Reviewers only
+  read. A fact checker decides by reading as well and runs a single test where that
+  leaves something open; as long as it has changed nothing, the test runs where the
+  commit is built already. None of them runs the whole test suite any more, and a
+  command that takes longer than 30 minutes is stopped. In one large review the
+  fact checkers had spent more than half of their time on whole test suites.
+- Agents that build or test the project for a task wait for their turn too, like
+  those of a code review.
+- Claude is reminded again when it ends its turn without a result. Its input line
+  was no longer recognized, so that an agent could stand still for hours. One that
+  waits for a command of its own is left alone, and nobody is reminded more than
+  three times.
+- antislop no longer takes text that an agent shows inside an approval dialog for
+  the question of the dialog itself. Such text could make a dialog look like one
+  that antislop answers by itself.
+- A merge conflict in a file with letters such as `ż` in its name is found again, and
+  your own new file in a new directory is no longer reported as a conflict between
+  commits.
 - You choose how many reviewers work at once, before a code review and while it
   runs (`+` and `-`). It starts at 8 and has no upper limit. Before, the number
   followed from your profiles and could not be changed.

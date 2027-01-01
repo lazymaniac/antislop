@@ -65,6 +65,18 @@ fn candidate(problem: &str) -> Candidate {
     }
 }
 
+fn brief<'a>(files: &'a [PartFile], checks: &'a [Check]) -> Brief<'a> {
+    Brief {
+        dir: "/checkout",
+        target: Target::Existing,
+        files,
+        checks,
+        sizes: None,
+        trifles: true,
+        commands: None,
+    }
+}
+
 /// Both prompts for one brief over a checkout that holds the part's file.
 fn prompts_for(target: Target<'_>, checks: &[Check], sizes: Option<&Report>) -> [String; 2] {
     let checkout = tempfile::tempdir().unwrap();
@@ -78,6 +90,7 @@ fn prompts_for(target: Target<'_>, checks: &[Check], sizes: Option<&Report>) -> 
         checks,
         sizes,
         trifles: true,
+        commands: None,
     };
     let candidates = [candidate("CANDIDATE_PROBLEM")];
     [
@@ -88,7 +101,8 @@ fn prompts_for(target: Target<'_>, checks: &[Check], sizes: Option<&Report>) -> 
 
 #[test]
 fn prompts_name_files_and_checks_without_contents_and_are_read_only() {
-    let rules = [reading_rules(), trying_rules()];
+    let brief = brief(&[], &[]);
+    let rules = [reading_rules(&brief), trying_rules(&brief)];
     let prompts = prompts_for(Target::Existing, &[check("R001")], None);
     for (prompt, rules) in prompts.iter().zip(rules) {
         assert!(prompt.contains("- src/a.rs lines 10-90"), "{prompt}");
@@ -217,14 +231,7 @@ fn candidates_are_untrusted_data_to_reproduce() {
 #[test]
 fn large_candidates_must_be_read_before_confirming() {
     let files = files();
-    let brief = Brief {
-        dir: "/checkout",
-        target: Target::Existing,
-        files: &files,
-        checks: &[],
-        sizes: None,
-        trifles: true,
-    };
+    let brief = brief(&files, &[]);
     let mut inputs = TurnInputs::default();
     let problem = "long ".repeat(3000);
     let prompt = confirm_prompt(&brief, &[candidate(&problem)], &[], &mut inputs);
@@ -235,30 +242,68 @@ fn large_candidates_must_be_read_before_confirming() {
     assert!(inputs.require_reads("confirm_findings").is_err());
 }
 
-#[test]
-fn a_command_without_a_result_is_not_given_as_run() {
-    let files = files();
-    let brief = Brief {
-        dir: "/checkout",
-        target: Target::Existing,
-        files: &files,
-        checks: &[],
-        sizes: None,
-        trifles: true,
-    };
-    let unrun = CommandResult {
+fn ran(status: CheckStatus, note: &str) -> [CommandResult; 1] {
+    [CommandResult {
         command: "make test".into(),
         result: CheckResult {
             check: "cmd:test".into(),
-            status: CheckStatus::NotReached,
-            note: "the command was stopped".into(),
+            status,
+            note: note.into(),
         },
+    }]
+}
+
+/// What a reviewer, a gate and a confirm agent are told.
+fn all_prompts(commands: Option<&[CommandResult]>) -> [String; 3] {
+    let files = files();
+    let brief = Brief {
+        commands,
+        ..brief(&files, &[])
     };
-    let prompt = gate_check_prompt(&brief, &[unrun], &mut TurnInputs::default());
-    assert!(prompt.contains(prompts::COMMANDS_UNRUN), "{prompt}");
-    assert!(prompt.contains("- `make test`: not_reached. the command was stopped"));
-    assert!(!prompt.contains(prompts::COMMANDS_RAN), "{prompt}");
-    assert!(!prompt.contains(prompts::NO_COMMANDS), "{prompt}");
+    [
+        check_prompt(&brief, false),
+        gate_check_prompt(&brief, &mut TurnInputs::default()),
+        confirm_prompt(&brief, &[], &[], &mut TurnInputs::default()),
+    ]
+}
+
+#[test]
+fn every_agent_gets_the_results_of_the_projects_commands_and_runs_none_of_them() {
+    for prompt in all_prompts(Some(&ran(CheckStatus::Passed, "log: /state/test.log"))) {
+        let results = reference_text_in_prompt(&prompt, prompts::COMMAND_RESULTS_LABEL).unwrap();
+        assert!(results.contains("- `make test`: passed. log: /state/test.log"));
+        assert!(prompt.contains(prompts::COMMANDS_RAN), "{prompt}");
+    }
+    for prompt in all_prompts(Some(&[])) {
+        assert!(prompt.contains(prompts::NO_COMMANDS), "{prompt}");
+    }
+    for prompt in all_prompts(None) {
+        assert!(prompt.contains(prompts::NO_COMMAND_RESULTS), "{prompt}");
+    }
+}
+
+#[test]
+fn only_an_agent_with_a_checkout_of_its_own_is_told_how_to_build() {
+    let [reviewer, gate, confirm] = all_prompts(None);
+    assert!(!reviewer.contains("__build"), "{reviewer}");
+    for prompt in [gate, confirm] {
+        assert!(prompt.contains("__build"), "{prompt}");
+        assert!(
+            prompt.contains("Never run the whole test suite"),
+            "{prompt}"
+        );
+    }
+}
+
+#[test]
+fn a_command_without_a_result_is_not_given_as_run() {
+    let unrun = ran(CheckStatus::NotReached, "the command was stopped");
+    for prompt in all_prompts(Some(&unrun)) {
+        assert!(prompt.contains(prompts::COMMANDS_UNRUN), "{prompt}");
+        assert!(prompt.contains("- `make test`: not_reached. the command was stopped"));
+        assert!(!prompt.contains(prompts::COMMANDS_RAN), "{prompt}");
+        assert!(!prompt.contains(prompts::NO_COMMANDS), "{prompt}");
+    }
 }
 
 fn reported(number: u32, state: FindingState) -> ReviewFinding {
@@ -288,14 +333,7 @@ fn reported(number: u32, state: FindingState) -> ReviewFinding {
 #[test]
 fn a_confirm_agent_compares_its_findings_with_those_of_others() {
     let files = files();
-    let brief = Brief {
-        dir: "/checkout",
-        target: Target::Existing,
-        files: &files,
-        checks: &[],
-        sizes: None,
-        trifles: true,
-    };
+    let brief = brief(&files, &[]);
     let told = |candidates: &[Candidate], known: &[ReviewFinding]| {
         confirm_prompt(&brief, candidates, known, &mut TurnInputs::default())
     };
@@ -323,15 +361,8 @@ fn a_confirm_agent_compares_its_findings_with_those_of_others() {
 #[test]
 fn check_and_gate_agents_report_one_defect_once() {
     let files = files();
-    let brief = Brief {
-        dir: "/checkout",
-        target: Target::Existing,
-        files: &files,
-        checks: &[],
-        sizes: None,
-        trifles: true,
-    };
-    let gate = gate_check_prompt(&brief, &[], &mut TurnInputs::default());
+    let brief = brief(&files, &[]);
+    let gate = gate_check_prompt(&brief, &mut TurnInputs::default());
     for prompt in [check_prompt(&brief, false), gate] {
         assert!(prompt.contains(prompts::FINDING_RULES), "{prompt}");
     }
@@ -348,15 +379,8 @@ fn both_agents_of_a_dependency_check_are_told_how_to_ask_its_registry() {
         source: Source::Dependency,
         ..check("D001")
     }];
-    let brief = Brief {
-        dir: "/checkout",
-        target: Target::Existing,
-        files: &manifests,
-        checks: &checks,
-        sizes: None,
-        trifles: true,
-    };
-    let looks = gate_check_prompt(&brief, &[], &mut TurnInputs::default());
+    let brief = brief(&manifests, &checks);
+    let looks = gate_check_prompt(&brief, &mut TurnInputs::default());
     let tests = confirm_prompt(&brief, &[], &[], &mut TurnInputs::default());
     for prompt in [looks, tests] {
         assert_eq!(
