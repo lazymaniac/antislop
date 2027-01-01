@@ -1,5 +1,5 @@
 //! Claude Code's trust dialogs and the paths they name.
-use super::{Approval, Kind, finish, is_solid_rule, navigation_choices};
+use super::{Approval, Kind, finish, navigation_choices, opens_dialog};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +113,7 @@ impl<'a> Rows<'a> {
         let full_width = rows[..at]
             .iter()
             .rfind(|line| !line.trim().is_empty())
-            .filter(|line| is_solid_rule(line))
+            .filter(|line| opens_dialog(line))
             .map(|line| line.width() - 1);
         let start = rows[at + 1..]
             .iter()

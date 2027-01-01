@@ -1,8 +1,8 @@
 //! Claude Code's dialogs: numbered tool permissions, and the trust of a folder
 //! or a repository.
 use super::{
-    Approval, Key, Kind, Numbered, choice, finish, is_rule, is_solid_rule, marked_choices,
-    navigation_choices, numbered_choices,
+    Approval, Key, Kind, Numbered, choice, finish, is_rule, marked_choices, navigation_choices,
+    numbered_choices, opens_dialog,
 };
 
 #[cfg(test)]
@@ -32,11 +32,17 @@ fn tool(lines: &[&str], first: usize, numbered: Numbered) -> Option<Approval> {
     if !question.ends_with('?') {
         return None;
     }
-    let summary = tool_summary(&lines[..first - 1]);
+    let above = &lines[..first - 1];
+    let summary = tool_summary(above);
     if summary.is_empty() {
         return None;
     }
-    let (kind, server) = tool_kind(&summary);
+    // Without the start of the dialog, its first lines may be the agent's own.
+    let whole = above.iter().any(|line| opens_dialog(line));
+    let (kind, server) = match whole {
+        true => tool_kind(&summary),
+        false => (Kind::Other, None),
+    };
     let choices = numbered
         .into_iter()
         .map(|(number, label, _)| {
@@ -55,7 +61,7 @@ fn tool_summary(above: &[&str]) -> Vec<String> {
     let mut summary = above
         .iter()
         .rev()
-        .take_while(|line| !is_solid_rule(line))
+        .take_while(|line| !opens_dialog(line))
         .map(|line| line.trim().trim_start_matches('│').trim().to_owned())
         .filter(|line| !line.is_empty() && !is_rule(line) && !line.starts_with("Tip:"))
         .collect::<Vec<_>>();

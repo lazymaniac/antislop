@@ -8,6 +8,8 @@
 use crate::config::ProviderKind;
 
 mod claude;
+#[cfg(test)]
+mod forged_tests;
 
 /// A key typed into the CLI to answer a dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +154,7 @@ fn agy_tool(lines: &[&str], first: usize, numbered: Numbered) -> Option<Approval
     }
     let rule = lines[..question]
         .iter()
-        .rposition(|line| is_solid_rule(line))?;
+        .rposition(|line| opens_dialog(line))?;
     let heading = lines[rule.checked_sub(1)?].trim();
     let summary: Vec<&str> = lines[rule + 1..question]
         .iter()
@@ -163,10 +165,7 @@ fn agy_tool(lines: &[&str], first: usize, numbered: Numbered) -> Option<Approval
     let kind = match heading {
         "Command" => Kind::Command,
         "MCP" => {
-            server = summary
-                .first()
-                .and_then(|tool| tool.split_once('/'))
-                .map(|(server, _)| server.to_owned());
+            server = agy_server(summary.first(), &numbered);
             Kind::Mcp
         }
         "Pending edit" | "File access" => Kind::Other,
@@ -178,6 +177,18 @@ fn agy_tool(lines: &[&str], first: usize, numbered: Numbered) -> Option<Approval
         .map(|(index, (number, label, cursor))| choice(number, label, navigate(cursor, index)))
         .collect();
     finish(kind, summary.join("\n"), choices).map(|approval| Approval { server, ..approval })
+}
+
+/// The server of the tool that an MCP dialog asks for. The choices name the tool
+/// too, and nothing the agent wrote reaches them, so both have to agree.
+fn agy_server(tool: Option<&&str>, numbered: &Numbered) -> Option<String> {
+    let tool = *tool?;
+    let (server, _) = tool.split_once('/')?;
+    let quoted = format!("'{tool}'");
+    let mut labels = numbered.iter().map(|(_, label, _)| label);
+    labels
+        .any(|label| label.contains(&quoted))
+        .then(|| server.to_owned())
 }
 
 /// Gemini draws its tool confirmation in a bordered box: a question, then
@@ -319,22 +330,16 @@ fn codex(lines: &[&str]) -> Option<Approval> {
         return None;
     }
     let (first, numbered) = numbered_choices(lines, footer)?;
-    let question = lines[..first].iter().rposition(|line| {
-        let line = line.trim();
-        line.starts_with("Would you like to")
-            || line.starts_with("Trust this folder?")
-            || mcp_heading(line).is_some()
-    })?;
+    let choices = codex_choices(numbered);
+    let asked = codex_kind(&choices);
+    let question = codex_heading(&lines[..first], asked)?;
     let heading = lines[question].trim();
-    let server = mcp_heading(heading).map(str::to_owned);
-    let kind = if server.is_some() {
-        Kind::Mcp
-    } else if heading.starts_with("Trust this folder?") {
-        Kind::Trust
-    } else if heading.contains("run the following command") {
-        Kind::Command
-    } else {
-        Kind::Other
+    let server = (asked == Kind::Mcp)
+        .then(|| only_server(&lines[..first]))
+        .flatten();
+    let kind = match asked {
+        Kind::Other if heading.contains("run the following command") => Kind::Command,
+        asked => asked,
     };
     let folder = (kind == Kind::Trust)
         .then(|| {
@@ -360,7 +365,11 @@ fn codex(lines: &[&str]) -> Option<Approval> {
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let choices = numbered
+    finish(kind, summary, choices).map(|approval| Approval { server, ..approval })
+}
+
+fn codex_choices(numbered: Numbered) -> Vec<Choice> {
+    numbered
         .into_iter()
         .enumerate()
         .map(|(position, (number, label, cursor))| {
@@ -373,8 +382,42 @@ fn codex(lines: &[&str]) -> Option<Approval> {
             };
             choice(number, label, keys)
         })
-        .collect();
-    finish(kind, summary, choices).map(|approval| Approval { server, ..approval })
+        .collect()
+}
+
+/// What a Codex dialog asks for, as its choices tell. A command that is shown in
+/// the dialog can hold any heading, but it cannot change the choices under it.
+fn codex_kind(choices: &[Choice]) -> Kind {
+    let label = |choice: Option<&Choice>| choice.map(|choice| choice.label.clone());
+    match (label(choices.first()), label(choices.last())) {
+        (Some(first), Some(last)) if first == "Allow" && last == "Cancel" => Kind::Mcp,
+        (Some(first), _) if first == "Trust and continue" => Kind::Trust,
+        _ => Kind::Other,
+    }
+}
+
+/// The line with the heading of a dialog of this kind. What the agent wrote
+/// comes after the heading, so of several the first counts.
+fn codex_heading(above: &[&str], asked: Kind) -> Option<usize> {
+    let starts = |heading: &'static str| move |line: &&str| line.trim().starts_with(heading);
+    match asked {
+        Kind::Mcp => above.iter().position(|line| mcp_heading(line).is_some()),
+        Kind::Trust => above.iter().rposition(starts("Trust this folder?")),
+        _ => above
+            .iter()
+            .position(starts("Would you like to run the following command?"))
+            .or_else(|| above.iter().rposition(starts("Would you like to"))),
+    }
+}
+
+/// The server that every MCP heading on the screen names. With two of them, one
+/// may be an argument of the call, and it cannot be told which.
+fn only_server(above: &[&str]) -> Option<String> {
+    let mut servers = above.iter().filter_map(|line| mcp_heading(line));
+    let server = servers.next()?;
+    servers
+        .all(|other| other == server)
+        .then(|| server.to_owned())
 }
 
 /// The server named by `Allow the <server> MCP server to run tool "<tool>"?`.
@@ -395,18 +438,6 @@ fn opencode(lines: &[&str]) -> Option<Approval> {
     if !hint.contains("enter confirm") {
         return None;
     }
-    let confirming = rows
-        .iter()
-        .rposition(|row| row.contains("Always allow"))
-        .filter(|&at| {
-            rows[at + 1..footer]
-                .iter()
-                .any(|row| row.starts_with("This will allow the following patterns"))
-        });
-    let heading = confirming.or_else(|| {
-        rows.iter()
-            .rposition(|row| row.contains("Permission required"))
-    })?;
     let options = hint.split("ctrl+f").next()?.split('⇆').next()?.trim();
     let labels: Vec<&str> = options
         .split("  ")
@@ -416,6 +447,14 @@ fn opencode(lines: &[&str]) -> Option<Approval> {
     if labels.len() < 2 || labels.iter().any(|label| label.split(' ').count() > 3) {
         return None;
     }
+    // A command in the dialog can hold the heading of the other step, but it
+    // cannot change the choices.
+    let confirming = labels == ["Confirm", "Cancel"];
+    let title = match confirming {
+        true => "Always allow",
+        false => "Permission required",
+    };
+    let heading = rows[..footer].iter().rposition(|row| row.contains(title))?;
     let summary = rows[heading + 1..footer]
         .iter()
         .take_while(|row| !row.starts_with("Patterns"))
@@ -432,7 +471,7 @@ fn opencode(lines: &[&str]) -> Option<Approval> {
             choice(position as u32 + 1, (*label).to_owned(), keys)
         })
         .collect();
-    let kind = if confirming.is_some() {
+    let kind = if confirming {
         Kind::Confirm
     } else {
         Kind::Other
@@ -626,14 +665,16 @@ fn finish(kind: Kind, summary: String, choices: Vec<Choice>) -> Option<Approval>
     })
 }
 
-fn is_rule(line: &str) -> bool {
+pub(super) fn is_rule(line: &str) -> bool {
     let line = line.trim();
     line.chars().count() >= 10 && line.chars().all(|ch| matches!(ch, '─' | '╌' | '━'))
 }
 
-/// The unbroken rule that opens a Claude dialog, not the dashed one around a command.
-fn is_solid_rule(line: &str) -> bool {
-    is_rule(line) && !line.contains('╌')
+/// The unbroken rule that opens a dialog, not the dashed one around a command. It
+/// starts at the left edge. The CLIs indent what an agent wrote, so a rule in a
+/// command does not.
+fn opens_dialog(line: &str) -> bool {
+    is_rule(line) && !line.contains('╌') && !line.starts_with(char::is_whitespace)
 }
 
 #[cfg(test)]
