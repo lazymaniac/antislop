@@ -48,6 +48,16 @@ impl Findings {
         self.mark(shown, "Nothing shown can be marked.")
     }
 
+    /// Every listed finding that `wanted` takes, whatever the filter shows.
+    pub(in crate::lean::tui::review) fn mark_where(
+        &mut self,
+        wanted: impl Fn(&Finding) -> bool,
+    ) -> Result<Act, String> {
+        let rows = self.listing.rows.iter().enumerate();
+        let wanted = rows.filter(|(_, row)| wanted(row)).map(|(at, _)| at);
+        self.mark(wanted.collect(), "Nothing like this can be marked.")
+    }
+
     /// Marks all of `rows`, or unmarks them when all are marked.
     fn mark(&mut self, rows: Vec<usize>, none: &str) -> Result<Act, String> {
         let rows = rows.iter().map(|&row| &self.listing.rows[row]);

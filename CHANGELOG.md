@@ -129,7 +129,11 @@ one kind of work, and you can switch each of them on or off.
   what they report. Every check says whether it failed, passed, is not
   applicable, was not reached or is switched off. Mark the findings you want
   fixed and antislop plans the fix in the session of the review, in as many
-  batches as you like, then checks each finding again. A review can be stopped
+  batches as you like, then checks each finding again. The Fix tab can also mark all
+  findings of a severity and worse at once. More than 100 are fixed in rounds: one
+  fix after another, the files with the worst findings first, until none is marked.
+  You approve the plan of each round, or press `a` to let a round start once the plan
+  reviewer approved it; `x` starts no further round. A review can be stopped
   and continued, also after a daemon restart, and a review of a change ends with a
   written summary.
   Agent findings can be wrong or incomplete, and a full review of a large project

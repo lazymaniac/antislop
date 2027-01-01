@@ -16,6 +16,9 @@ pub struct FixShown {
     pub findings: Vec<Previewed>,
     /// How many of the findings go into the fix.
     pub fixes: u64,
+    /// In how many rounds they can be fixed; 0 from a daemon that knows none.
+    #[serde(default)]
+    pub rounds: u64,
     pub recommendation: Option<Advice>,
     /// The branch the fix starts from.
     #[serde(default = "main_branch")]

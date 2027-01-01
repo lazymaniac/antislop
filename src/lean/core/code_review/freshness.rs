@@ -6,6 +6,7 @@ use crate::lean::code_review::{Resolved, ScopeFile, SizeReview};
 use crate::lean::code_review::{Version, Versions, fix_preview, unread};
 use crate::lean::code_review::{measure_sizes, size_review};
 use crate::lean::code_size::Limits;
+use crate::lean::core::session_branch::PlanStart;
 use crate::lean::store::{CodeReview, ReviewFinding};
 use crate::lean::tasks::status;
 use crate::lean::*;
@@ -36,7 +37,7 @@ impl Core {
             let reason = format!("marked files cannot be read:{errors}");
             return Ok(FixCheck::Blocked(reason));
         }
-        let versions = versions(&project, &review, &marked, [&start.commit, &work.commit])?;
+        let versions = versions(&project, &review, &marked, &start, &work.commit)?;
         let start = FixStart {
             branch: &start.branch,
             commit: &start.commit,
@@ -49,7 +50,7 @@ impl Core {
 }
 
 /// Whether a plan has work left that nobody cancelled.
-fn is_unfinished(plan: &[Task]) -> bool {
+pub(super) fn is_unfinished(plan: &[Task]) -> bool {
     let done = [status::APPROVED, status::CANCELLED, status::SKIPPED];
     plan.iter()
         .any(|task| !done.contains(&task.status.as_str()))
@@ -59,23 +60,42 @@ fn versions(
     project: &Path,
     review: &CodeReview,
     marked: &[ReviewFinding],
-    [start, work]: [&str; 2],
+    start: &PlanStart,
+    work: &str,
 ) -> Result<Versions> {
-    let measured = |commit: &str| -> Result<Version> {
-        Ok(Version {
-            files: files(project, commit, marked)?,
-            sizes: sizes(project, commit, marked, &review.limits)?.findings,
-        })
-    };
     let reviewed = Version {
         files: files(project, &review.snapshot, marked)?,
         ..Version::default()
     };
+    let at = |commit: &str| version(project, review, marked, &reviewed, commit);
+    let fork = git::common_base(project, &start.commit, &start.main)?;
+    let fork = (fork != start.commit).then(|| at(&fork)).transpose()?;
+    let (start, work) = (at(&start.commit)?, at(work)?);
     Ok(Versions {
         reviewed,
-        start: measured(start)?,
-        work: measured(work)?,
+        fork,
+        start,
+        work,
     })
+}
+
+/// Measuring reads the whole project, so it is left out when each file with a
+/// size finding is as it was reviewed.
+fn version(
+    project: &Path,
+    review: &CodeReview,
+    marked: &[ReviewFinding],
+    reviewed: &Version,
+    commit: &str,
+) -> Result<Version> {
+    let files = files(project, commit, marked)?;
+    let changed = marked.iter().filter(|finding| {
+        let path = finding.path.as_deref().unwrap_or_default();
+        reviewed.blob(path) != files.get(path).map(|file| file.blob.as_str())
+    });
+    let changed: Vec<ReviewFinding> = changed.cloned().collect();
+    let sizes = sizes(project, commit, &changed, &review.limits)?.findings;
+    Ok(Version { files, sizes })
 }
 
 /// The files of the findings that `commit` holds.

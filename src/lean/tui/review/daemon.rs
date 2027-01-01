@@ -4,7 +4,7 @@
 use super::reply::{FileChecks, FilesPage, SkippedPage};
 use super::{Asked, Failure, FindingText, Page, Preview, Read, SkippedFile};
 use super::{FileCheck, FileRow, FixCheck};
-use crate::lean::code_review::{Choices, Offered, Scope, Suggestions, Topic};
+use crate::lean::code_review::{Choices, FixRounds, Offered, Scope, Suggestions, Topic};
 use crate::lean::daemon::{Client, ControlRequest, ConversationRequest, Request};
 use crate::lean::tasks::AgentSet;
 use crate::lean::tui::details::AgentFinding;
@@ -141,6 +141,20 @@ pub fn start_fix(
         reason: "the daemon did not name the fix session".into(),
         uncertain: true,
     })
+}
+
+/// Fixes the marked findings in rounds from now on, or ends that.
+pub fn set_rounds(
+    client: &Client,
+    conversation: &str,
+    rounds: Option<FixRounds>,
+) -> Result<(), String> {
+    let request = ConversationRequest::SetFixRounds {
+        conversation: conversation.into(),
+        operation_id: Some(crate::id()),
+        rounds,
+    };
+    call(client, request).map(drop)
 }
 
 /// Every skipped and unreadable file of the session's review.

@@ -328,6 +328,15 @@ pub(super) fn route(context: &Context<'_>, request: ConversationRequest) -> Resu
             agents,
             ..
         } => code_review::fix(context, &conversation, &token, agents)?,
+        SetFixRounds {
+            conversation,
+            rounds,
+            ..
+        } => {
+            context.check_conversation(&conversation)?;
+            core.set_fix_rounds(&conversation, rounds.as_ref())?;
+            Value::Null
+        }
         AnswerReviewOffer {
             conversation,
             accept,

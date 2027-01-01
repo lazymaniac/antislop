@@ -19,6 +19,7 @@ mod requests;
 mod restart;
 #[cfg(test)]
 mod restart_tests;
+mod rounds;
 mod size;
 mod slot;
 mod summary;

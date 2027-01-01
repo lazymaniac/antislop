@@ -1,7 +1,7 @@
 //! The Fix tab as lines: the marked findings and what would become of them,
 //! then the findings that were sent to a fix.
 
-use super::{Confirm, Cursor, ReviewScreen};
+use super::{Bulk, Confirm, Cursor, FixButton, ReviewScreen};
 use crate::lean::code_review::Outcome;
 use crate::lean::tui::review::findings::listed_order;
 use crate::lean::tui::review::{Advice, FixCheck, FixShown, Fresh};
@@ -44,6 +44,8 @@ pub enum FixLine {
     /// The findings are not all read.
     Reading,
     NothingMarked,
+    /// Marks this many findings at once.
+    Bulk(Bulk, u64),
     Summary(Counts),
     Agents,
     Heading(Fresh, u64),
@@ -55,24 +57,6 @@ pub enum FixLine {
     Blank,
     Totals(Totals),
     Started(usize),
-}
-
-/// What stands where the button is.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum FixButton<'a> {
-    /// The preview of the marks is not here yet.
-    Checking,
-    Offer(&'a FixShown),
-    Sending,
-    Started,
-    /// An earlier fix in the session is not finished.
-    Running,
-    /// No marked finding is on this branch, where the fix would start.
-    NoneOn(&'a str),
-    /// Why no fix can start in the repository.
-    Blocked(&'a str),
-    /// Why the preview could not be read.
-    Failed(&'a str),
 }
 
 impl ReviewScreen {
@@ -92,23 +76,6 @@ impl ReviewScreen {
         self.shown_preview()?.recommendation.as_ref()
     }
 
-    pub fn fix_button(&self) -> FixButton<'_> {
-        let marked = self.marked_ids();
-        match &self.fix.confirm {
-            Confirm::Sending(_) => return FixButton::Sending,
-            Confirm::Started(sent) if *sent == marked => return FixButton::Started,
-            _ if self.fix_running() => return FixButton::Running,
-            _ => {}
-        }
-        match self.fix.preview.current(&marked) {
-            None => FixButton::Checking,
-            Some(Err(reason)) => FixButton::Failed(reason),
-            Some(Ok(FixCheck::Blocked { blocked })) => FixButton::Blocked(blocked),
-            Some(Ok(FixCheck::Shown(shown))) if shown.fixes == 0 => FixButton::NoneOn(&shown.start),
-            Some(Ok(FixCheck::Shown(shown))) => FixButton::Offer(shown),
-        }
-    }
-
     pub fn fix_lines(&self) -> Vec<FixLine> {
         if !self.findings.listing.loaded {
             return vec![FixLine::Reading];
@@ -125,8 +92,8 @@ impl ReviewScreen {
         let refused = refused.then_some(FixLine::Refused);
         if marked.is_empty() {
             // A lost reply may have started the fix that cleared the marks.
-            let nothing = [FixLine::NothingMarked].into_iter();
-            return nothing.chain(refused).collect();
+            let nothing = [FixLine::NothingMarked].into_iter().chain(refused);
+            return nothing.chain(self.bulk_lines()).collect();
         }
         let groups = self.groups_of(&marked);
         let known = self.shown_preview().is_some();
@@ -190,10 +157,11 @@ impl ReviewScreen {
     /// Whether the cursor can stand on the line.
     pub fn is_stop(&self, line: FixLine) -> bool {
         match line {
-            FixLine::Marked(_) | FixLine::Started(_) => true,
-            FixLine::Button => {
-                matches!(self.fix_button(), FixButton::Offer(_) | FixButton::Sending)
-            }
+            FixLine::Marked(_) | FixLine::Started(_) | FixLine::Bulk(..) => true,
+            FixLine::Button => matches!(
+                self.fix_button(),
+                FixButton::Offer(_) | FixButton::Queue(_) | FixButton::Sending
+            ),
             _ => false,
         }
     }
@@ -211,13 +179,16 @@ impl ReviewScreen {
         if awaited {
             return None;
         }
-        let stops = (0..lines.len()).filter(|&at| self.is_stop(lines[at]));
+        // A line that marks many findings takes only a cursor that is put there.
+        let stops = (0..lines.len())
+            .filter(|&at| self.is_stop(lines[at]) && !matches!(lines[at], FixLine::Bulk(..)));
         stops.min_by_key(|at| (at.abs_diff(self.fix.at), *at < self.fix.at))
     }
 
     fn is_on(&self, line: FixLine) -> bool {
         match (&self.fix.cursor, line) {
             (Cursor::Button, FixLine::Button) => true,
+            (Cursor::Bulk(on), FixLine::Bulk(bulk, _)) => *on == bulk,
             (Cursor::Finding(id), FixLine::Marked(row) | FixLine::Started(row)) => {
                 self.findings.listing.rows[row].id == *id
             }
@@ -237,6 +208,7 @@ impl ReviewScreen {
             FixLine::Marked(row) | FixLine::Started(row) => {
                 Cursor::Finding(self.findings.listing.rows[row].id.clone())
             }
+            FixLine::Bulk(bulk, _) => Cursor::Bulk(bulk),
             _ => Cursor::Button,
         }
     }

@@ -33,14 +33,14 @@ grant execution permissions.
 
 ## Compatibility inventory
 
-All 78 operations below have literal expected JSON and independently constructed
+All 79 operations below have literal expected JSON and independently constructed
 grouped values in `tests/fixtures.rs`. This inventory and those fixtures are
 maintained separately from the production declaration.
 
 | Group | Operations |
 | --- | --- |
 | Control (14) | `identity`, `activate_runtime`, `runtime_activation_status`, `runtime_activation_operation`, `cancel_runtime_activation`, `classify_runtime_failure`, `runtime_notice`, `get_settings`, `change_settings`, `shutdown`, `force_shutdown`, `conversations`, `attention`, `start` |
-| Conversation (43) | `add_source`, `get_source`, `recover`, `comment`, `send_to_agent`, `send`, `reject`, `resume`, `take_control`, `restart_orchestrator`, `cancel`, `pause`, `set_approval_mode`, `answer_approval`, `review_comments`, `change_task`, `plans`, `plan`, `comments`, `comment_status`, `diff`, `review`, `task_checks`, `task`, `revise_plan`, `choose_agents`, `resolve_review_scope`, `suggest_review_scopes`, `code_review`, `review_skipped`, `review_files`, `review_findings`, `review_finding`, `start_code_review`, `choose_for_code_review`, `review_agent_findings`, `stop_code_review`, `continue_code_review`, `restart_review_agent`, `mark_findings`, `preview_fix`, `fix_findings`, `answer_review_offer` |
+| Conversation (44) | `add_source`, `get_source`, `recover`, `comment`, `send_to_agent`, `send`, `reject`, `resume`, `take_control`, `restart_orchestrator`, `cancel`, `pause`, `set_approval_mode`, `answer_approval`, `review_comments`, `change_task`, `plans`, `plan`, `comments`, `comment_status`, `diff`, `review`, `task_checks`, `task`, `revise_plan`, `choose_agents`, `resolve_review_scope`, `suggest_review_scopes`, `code_review`, `review_skipped`, `review_files`, `review_findings`, `review_finding`, `start_code_review`, `choose_for_code_review`, `review_agent_findings`, `stop_code_review`, `continue_code_review`, `restart_review_agent`, `mark_findings`, `preview_fix`, `fix_findings`, `set_fix_rounds`, `answer_review_offer` |
 | History (7) | `task_rounds`, `task_round`, `history_content`, `history_messages`, `events`, `history`, `mail` |
 | Session (9) | `session_action`, `completion_action`, `run_context`, `session_events`, `session_content`, `result_documents`, `result_document_content`, `sessions`, `delete_session` |
 | Terminal (5) | `terminal_open`, `terminal_read`, `terminal_input`, `terminal_resize`, `terminal_detach` |
@@ -113,8 +113,8 @@ their files and checks), `results` (one per check, with its findings counted by
 state; a fixed one counts as `fixed` instead, and with `files_left`, the files
 a check that judges files has not reached), `missing` (parts and failed or
 stopped rechecks a continue would run), the number of reviewed `files`, of
-`skipped` and of `unreadable` files, the number of `marked` findings and
-`revision`. Read it again after each `code_review_progress` event.
+`skipped` and of `unreadable` files, the number of `marked` findings, `rounds`
+(as in `set_fix_rounds`, null while no fix is to follow another) and `revision`. Read it again after each `code_review_progress` event.
 
 A review of a commit, a range or uncommitted changes ends with a part of kind
 `summary`. Once it was tried, a `code_review_summary` event carries the
@@ -158,8 +158,10 @@ the local branch `main`, or from the session's branch while that holds work not
 on `main` or is checked out elsewhere. It returns `findings` (`id`, `number` and `group`:
 `ready` with the `line` at the start, null for a finding that names no line, such
 as a command failure without a path; `not_on_main` for code only in uncommitted
-changes or on another branch; or `outdated` with a `reason`), `fixes` (how many
-are `ready` or `outdated`), `recommendation` (`agents` and `reason`, null without
+changes or on another branch; or `outdated` with a `reason`, also where an earlier
+fix of the session changed the code), `fixes` (how many are `ready` or
+`outdated`), `rounds` (in how many fixes one after another `set_fix_rounds` would
+take them), `recommendation` (`agents` and `reason`, null without
 a marked finding), `start` (the branch it starts from), `replaces_plan` (its
 plan takes the place of an unfinished one) and a `token` that changes with a
 mark, a marked finding or the start. When no fix can start in the repository, or the file of a marked finding
@@ -179,6 +181,19 @@ revision or an agent of the session works. The findings it takes lose their mark
 and get the outcome `waiting`; those not at the start stay marked. The event
 `code_review_fix_started` closes an open question of the session, and a proposal
 the user has not accepted is cancelled.
+
+`set_fix_rounds` (`rounds`: `agents`, null for those recommended for each round,
+and `accept_plans`) fixes the marked findings one fix after another until none is
+marked. It is accepted while a fix runs, and again to change the two settings; with
+`rounds` null no further fix starts and the running one goes on. A round takes up
+to 100 findings, the files with the worst ones first, and a file stays in one
+round where it fits. Its plan waits for the user unless `accept_plans` is set: then
+it starts once the plan reviewer approved it and no comment on it is open. The
+daemon keeps the setting over a restart. The next round waits while the session is
+paused, an agent works, or the user has an interview, a question or a plan open.
+Cancelling the session ends the rounds, and so does a round that cannot start,
+with a `notice` that says why. What is marked meanwhile goes into a later round; a
+finding that failed again is not taken again until it is marked.
 
 The `outcome` of such a finding is `fixing` while the plan of its fix runs and
 `checking` from the end of the fix until the runtime has run the check that found

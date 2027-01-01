@@ -114,3 +114,11 @@ END;
 CREATE TABLE IF NOT EXISTS code_review_unchecked(
     finding TEXT PRIMARY KEY REFERENCES code_review_findings(id) ON DELETE CASCADE,
     conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE);
+-- A review whose marked findings are fixed in rounds, one after another, until
+-- none is marked. Without `agents` each round takes the recommended ones. `first`
+-- is set until a round starts after the user asked for them in a free session.
+CREATE TABLE IF NOT EXISTS code_review_rounds(
+    review TEXT PRIMARY KEY REFERENCES code_reviews(id) ON DELETE CASCADE,
+    agents TEXT CHECK (agents IS NULL OR json_valid(agents)),
+    accept_plans INTEGER NOT NULL,
+    first INTEGER NOT NULL);

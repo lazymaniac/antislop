@@ -2,7 +2,7 @@
 
 use super::movement::is_chord;
 use super::{Asked, Held, Hit, ReviewScreen, ScopeCheck, ScopeForm, Tab};
-use crate::lean::code_review::{Choices, Offered, Scope, Topic};
+use crate::lean::code_review::{Choices, FixRounds, Offered, Scope, Topic};
 use crate::lean::tasks::AgentSet;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::mem;
@@ -63,6 +63,8 @@ pub enum Act {
     /// Stops this review, not the session's other work.
     Stop,
     Continue,
+    /// Fixes the marked findings in rounds from now on, or ends that.
+    Rounds(Option<FixRounds>),
     /// What a fix of the marked findings would take.
     PreviewFix {
         request: u64,

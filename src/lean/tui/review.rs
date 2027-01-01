@@ -22,7 +22,7 @@ pub use findings::{
     CheckMeta, Choice, Detail, Finding, FindingText, Findings, Group, GroupKey, Grouping, Line,
     Page, title_of,
 };
-pub use fix::{Confirm, Counts, FixButton, FixLine, FixTab, Totals};
+pub use fix::{Bulk, Confirm, Counts, FixButton, FixLine, FixTab, Totals};
 pub use keys::Act;
 pub use reply::{
     Advice, CheckInfo, Failure, FileCheck, FileRow, FixCheck, FixReply, FixShown, Fresh, PartInfo,
@@ -335,7 +335,7 @@ impl ReviewScreen {
                 self.fix.detail.abandon();
             }
             Act::PreviewFix { .. } => self.fix.preview.forget(),
-            Act::Fix { .. } => self.fix.confirm = Confirm::Idle,
+            Act::Fix { .. } | Act::Rounds(_) => self.fix.confirm = Confirm::Idle,
             Act::Skipped => self.coverage.skipped = Skipped::Unread,
             Act::Files(_) | Act::FileChecks { .. } => self.coverage.files.abandon(),
             Act::Stop | Act::Continue => self.controlling = false,

@@ -76,6 +76,7 @@ mod tests {
         Arc::new(FixPreview {
             findings: Vec::new(),
             fixes: 0,
+            rounds: 0,
             recommendation: None,
             start: "main".into(),
             replaces_plan: false,

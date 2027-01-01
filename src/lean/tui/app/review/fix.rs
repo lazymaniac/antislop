@@ -17,6 +17,10 @@ impl App {
                 let result = daemon::start_fix(client, conversation, token, agents);
                 Reply::Fix(FixReply::Started(result))
             }),
+            Act::Rounds(rounds) => self.ask_review(move |client, conversation| {
+                let result = daemon::set_rounds(client, conversation, rounds);
+                Reply::Fix(FixReply::Rounds(result))
+            }),
             _ => {}
         }
     }

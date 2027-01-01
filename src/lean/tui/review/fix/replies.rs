@@ -35,6 +35,10 @@ impl ReviewScreen {
                 Act::None
             }
             FixReply::Started(result) => self.fix_started(result),
+            FixReply::Rounds(result) => {
+                self.fix.confirm = result.map_or_else(Confirm::Refused, |()| Confirm::Idle);
+                Act::Read
+            }
         }
     }
 

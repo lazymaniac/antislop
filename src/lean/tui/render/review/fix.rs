@@ -1,6 +1,7 @@
 //! The Fix tab: the marked findings with their button, then the fixes that
 //! were started, as one scrolling list. An opened finding takes its place.
 
+mod rounds;
 mod row;
 mod text;
 
@@ -112,7 +113,7 @@ fn button_hit(
     lines: &[FixLine],
     shown: &[&Slot],
 ) -> Option<(Rect, Hit)> {
-    let FixButton::Offer(_) = screen.fix_button() else {
+    let (FixButton::Offer(_) | FixButton::Queue(_)) = screen.fix_button() else {
         return None;
     };
     let button = |slot: &Slot| slot.first && lines[slot.line] == FixLine::Button;
@@ -133,7 +134,11 @@ fn finding_hits(area: Rect, lines: &[FixLine], shown: &[&Slot]) -> Hits {
     });
     let finding = |slot: &&Slot| {
         let line = lines[slot.line];
-        matches!(line, FixLine::Marked(_) | FixLine::Started(_)).then_some(slot.line)
+        let tapped = matches!(
+            line,
+            FixLine::Marked(_) | FixLine::Started(_) | FixLine::Bulk(..)
+        );
+        tapped.then_some(slot.line)
     };
     let rows: Vec<Option<usize>> = shown.iter().map(finding).collect();
     marks.chain(line_hits(area, &rows, |_| None)).collect()

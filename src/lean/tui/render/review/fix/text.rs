@@ -1,12 +1,16 @@
 //! The lines of the Fix tab that are no finding.
 
-use super::super::super::super::review::{Confirm, Counts, FixButton, FixLine, FixShown, Fresh};
+use super::super::super::super::review::{
+    Bulk, Confirm, Counts, FixButton, FixLine, FixShown, Fresh,
+};
 use super::super::super::super::review::{ReviewScreen, Totals};
 use super::super::super::super::theme::Theme;
 use super::super::super::super::*;
 use super::super::row::NARROW;
 use super::super::rows::{count, grouped};
 use super::super::text::button_label;
+use super::rounds;
+use crate::lean::code_review::Severity;
 use unicode_width::UnicodeWidthStr;
 
 /// From this many findings a smaller batch is suggested.
@@ -15,7 +19,7 @@ const APPROVE: &str = "You approve the plan before any agent changes code.";
 const SMALLER: &str =
     "50 findings or more make a large plan; smaller batches are easier to review.";
 const RUNNING: &str = "A fix is in progress. The next one can start when it is done.";
-const REPLACES: &str = "Its plan replaces the unfinished plan of this session.";
+pub(super) const REPLACES: &str = "Its plan replaces the unfinished plan of this session.";
 
 pub(super) type Texts = Vec<(String, Style)>;
 
@@ -25,6 +29,10 @@ pub(super) fn texts(screen: &ReviewScreen, line: FixLine, width: usize, theme: &
     match line {
         FixLine::Reading => reading(screen, theme),
         FixLine::NothingMarked => one("Nothing marked", theme.dim()),
+        FixLine::Bulk(bulk, found) => {
+            let label = button_label(&bulk_label(bulk, found, narrow), theme);
+            one(&label, theme.button())
+        }
         FixLine::Summary(counts) => summary(screen, counts, narrow, theme),
         FixLine::Agents => one(&agents(screen, narrow), theme.text()),
         FixLine::Heading(group, found) => {
@@ -37,6 +45,18 @@ pub(super) fn texts(screen: &ReviewScreen, line: FixLine, width: usize, theme: &
         FixLine::Totals(totals) => fixes(totals, narrow, theme),
         FixLine::Marked(_) | FixLine::Started(_) => Vec::new(),
     }
+}
+
+/// "Mark 47: high and worse"
+fn bulk_label(bulk: Bulk, found: u64, narrow: bool) -> String {
+    let what = match (bulk, narrow) {
+        (Bulk::From(Severity::Critical), _) => "critical".into(),
+        (Bulk::From(least), true) => format!("{}+", least.name()),
+        (Bulk::From(least), false) => format!("{} and worse", least.name()),
+        (Bulk::Everything, true) => "all".into(),
+        (Bulk::Everything, false) => "all, with what is over the size limits".into(),
+    };
+    format!("Mark {}: {what}", grouped(found))
 }
 
 fn reading(screen: &ReviewScreen, theme: &Theme) -> Texts {
@@ -111,6 +131,10 @@ fn agents(screen: &ReviewScreen, narrow: bool) -> String {
     let Some(agents) = screen.fix_agents() else {
         return String::new();
     };
+    let in_rounds = matches!(screen.fix_button(), FixButton::Queue(_) | FixButton::Rounds);
+    if in_rounds && let Some(text) = rounds::agents(screen, narrow) {
+        return text;
+    }
     let titles = agents.titles();
     if narrow {
         return titles;
@@ -151,6 +175,8 @@ fn button(screen: &ReviewScreen, width: usize, theme: &Theme) -> Texts {
     match screen.fix_button() {
         FixButton::Checking => Vec::new(),
         FixButton::Offer(shown) => offer(shown, width, theme),
+        FixButton::Queue(shown) => rounds::offer(screen, shown, width, theme),
+        FixButton::Rounds => rounds::running(screen, width, theme),
         FixButton::Sending => one("Creating the fix plan…".into(), theme.dim()),
         FixButton::Started => one("The fix started.".into(), theme.dim()),
         FixButton::Running => one(RUNNING.into(), theme.dim()),

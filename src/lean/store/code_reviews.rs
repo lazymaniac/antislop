@@ -17,6 +17,7 @@ mod parts;
 mod read;
 mod rechecks;
 mod restart;
+mod rounds;
 mod summary;
 #[cfg(test)]
 mod tests;
@@ -30,6 +31,7 @@ pub(in crate::lean) use outcomes::{FixEnd, FixStep};
 pub use read::PartResults;
 pub(in crate::lean) use read::not_reached;
 pub(in crate::lean) use rechecks::Rechecked;
+pub(in crate::lean) use rounds::SessionRounds;
 pub use summary::{FailingPlace, FindingCounts};
 
 /// Raises the revision of a review and returns it. Dropping the transaction

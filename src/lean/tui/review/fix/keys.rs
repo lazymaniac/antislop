@@ -1,6 +1,6 @@
 //! What a key means on the Fix tab.
 
-use super::{Confirm, FixButton, FixLine, ReviewScreen};
+use super::{Bulk, Confirm, FixButton, FixLine, ReviewScreen};
 use crate::lean::tui::review::Act;
 use crate::lean::tui::review::movement::{is_chord, travel};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
@@ -22,7 +22,9 @@ impl ReviewScreen {
             KeyCode::Char(' ') => self.fix_space(),
             KeyCode::Enter if key.kind == KeyEventKind::Press => self.fix_enter(),
             KeyCode::Enter => Act::None,
-            KeyCode::Char('t') => Act::ChooseFixAgents,
+            KeyCode::Char('t') if self.fix_rounds().is_none() => Act::ChooseFixAgents,
+            KeyCode::Char('a') => self.turn_plan_approval(),
+            KeyCode::Char('x') => self.end_rounds(),
             KeyCode::Char('p') => self.open_fix_session(),
             KeyCode::Char('r') => return self.fix_retry(),
             code => {
@@ -74,6 +76,9 @@ impl ReviewScreen {
     }
 
     fn fix_space(&mut self) -> Act {
+        if let Some(bulk) = self.bulk_at_cursor() {
+            return self.mark_bulk(bulk);
+        }
         let Some(id) = self.finding_at_cursor().map(|finding| finding.id.clone()) else {
             return Act::None;
         };
@@ -86,23 +91,36 @@ impl ReviewScreen {
             return Act::None;
         };
         self.place_fix(&lines, at);
-        if lines[at] == FixLine::Button {
-            return self.confirm_fix();
+        match lines[at] {
+            FixLine::Button => return self.confirm_fix(),
+            FixLine::Bulk(bulk, _) => return self.mark_bulk(bulk),
+            _ => {}
         }
         self.fix.detail.open = true;
         self.fix.detail.failed = None;
         Act::None
     }
 
+    /// A line that marks many findings is a button, which one tap presses.
     pub(in crate::lean::tui::review) fn tap_fix(&mut self, at: usize) -> Act {
         let lines = self.fix_lines();
-        if self.fix_cursor(&lines) == Some(at) {
-            return self.fix_enter();
+        let Some(line) = lines.get(at) else {
+            return Act::None;
+        };
+        let pressed = self.fix_cursor(&lines) == Some(at);
+        self.place_fix(&lines, at);
+        match pressed || matches!(line, FixLine::Bulk(..)) {
+            true => self.fix_enter(),
+            false => Act::None,
         }
-        if at < lines.len() {
-            self.place_fix(&lines, at);
+    }
+
+    pub fn bulk_at_cursor(&self) -> Option<Bulk> {
+        let lines = self.fix_lines();
+        match lines[self.fix_cursor(&lines)?] {
+            FixLine::Bulk(bulk, _) => Some(bulk),
+            _ => None,
         }
-        Act::None
     }
 
     pub(in crate::lean::tui::review) fn tap_fix_mark(&mut self, at: usize) -> Act {
@@ -124,17 +142,20 @@ impl ReviewScreen {
     }
 
     fn confirm_fix(&mut self) -> Act {
-        let FixButton::Offer(shown) = self.fix_button() else {
-            return Act::None;
+        let act = match self.fix_button() {
+            FixButton::Offer(shown) => Act::Fix {
+                token: shown.token.clone(),
+                agents: self.fix_agents().unwrap_or_default(),
+            },
+            FixButton::Queue(_) => Act::Rounds(Some(self.wanted_rounds())),
+            _ => return Act::None,
         };
-        let token = shown.token.clone();
         if self.observer {
             self.hint = Some(OBSERVER.into());
             return Act::None;
         }
-        let agents = self.fix_agents().unwrap_or_default();
         self.fix.confirm = Confirm::Sending(self.marked_ids());
-        Act::Fix { token, agents }
+        act
     }
 
     /// The session of the fix under the cursor, or the newest one from the new

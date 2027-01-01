@@ -182,7 +182,7 @@ impl Fixture {
         self.events(session, kind).pop()
     }
 
-    fn events(&self, session: &str, kind: &str) -> Vec<Value> {
+    pub fn events(&self, session: &str, kind: &str) -> Vec<Value> {
         let events = self.project.core.store.events_since(session, 0, 10_000);
         let events = events.unwrap().into_iter();
         let found = events.filter(|event| event.kind == kind);

@@ -1463,6 +1463,22 @@ summary and `090–099` first-open offer.
   3. `1 Findings` marks `src/b.rs` `failing`, keeps `src/c.rs` and no longer lists `src/a.rs`.
   4. The review itself is still running.
 
+### Additional case `UI-RV-065`: Fix All Findings in Rounds
+- **Component / Surface:** Code Review Screen → `3 Fix`
+- **Priority:** P1
+- **Configurations:** `120×40`, `40×24`.
+- **Preconditions:** A finished review with more than 100 findings, some of them of the size rules; nothing is marked.
+- **User Actions:**
+  1. Open `3 Fix` and choose the line that marks the findings of medium severity and worse.
+  2. Press `a`, then confirm the button.
+  3. While the first round works, mark one more finding.
+  4. Press `x` during the second round.
+- **Expected Design Results:**
+  1. One line for each severity says how many findings it marks; those of the size rules are only in the last line. The cursor then stands on `Fix … findings in … rounds`.
+  2. The text below says who approves the plans, and the first plan starts once its reviewer approved it.
+  3. The second round starts by itself and takes the files with the worst findings left.
+  4. The running fix goes on, and what is still marked can be confirmed again.
+
 ### Additional case `UI-RV-080`: The Written Summary of a Change
 - **Component / Surface:** Code Review Screen → `2 Coverage`, Conversation, `antislop chat`
 - **Priority:** P1

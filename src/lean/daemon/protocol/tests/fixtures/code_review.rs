@@ -1,7 +1,7 @@
 //! Frozen messages of the code review requests.
 
 use super::Fixture;
-use crate::lean::code_review::{CheckStatus, Choices, Offered, Scope, Topic};
+use crate::lean::code_review::{CheckStatus, Choices, FixRounds, Offered, Scope, Topic};
 use crate::lean::daemon::protocol::{ConversationRequest as Q, Request};
 use crate::lean::tasks::{AgentSet, OptionalAgent};
 use serde_json::{Value, json};
@@ -24,6 +24,7 @@ pub(in super::super) fn fixtures() -> Vec<Fixture> {
         mark(),
         preview_fix(),
         fix_findings(),
+        set_fix_rounds(),
         answer_review_offer(),
     ]
 }
@@ -253,6 +254,26 @@ fn fix_findings() -> Fixture {
         },
         json!({"op":"fix_findings","conversation":"c","operation_id":"o","token":"t","agents":["testing"]}),
     )
+}
+
+fn set_fix_rounds() -> Fixture {
+    let request = change(
+        Q::SetFixRounds {
+            conversation: "c".into(),
+            operation_id: Some("o".into()),
+            rounds: Some(FixRounds {
+                agents: Some(AgentSet::NONE.with(OptionalAgent::Testing)),
+                accept_plans: true,
+            }),
+        },
+        json!({"op":"set_fix_rounds","conversation":"c","operation_id":"o",
+            "rounds":{"agents":["testing"],"accept_plans":true}}),
+    );
+    Fixture {
+        defaults: json!({"operation_id":null,"rounds":null}),
+        optional: &["operation_id", "rounds"],
+        ..request
+    }
 }
 
 fn answer_review_offer() -> Fixture {

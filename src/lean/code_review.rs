@@ -20,6 +20,7 @@ mod places;
 mod preview;
 mod refusal;
 mod reviewed;
+mod rounds;
 mod scope;
 mod security;
 mod size;
@@ -34,7 +35,7 @@ pub(in crate::lean) use fix::{
 pub use fix_agents::Recommendation;
 use fix_agents::recommend;
 pub(in crate::lean) use freshness::{
-    File, Version, Versions, closest_size_line, fix_preview, fix_token,
+    File, Version, Versions, closest_size_line, fix_preview, fix_token, recommendation,
 };
 pub use freshness::{FixCheck, FixPreview, FixStart, Freshness, PreviewedFinding};
 pub use inventory::{Check, Source, check_title, inventory};
@@ -55,6 +56,8 @@ pub use preview::{Preview, Previews};
 pub use refusal::*;
 pub use reviewed::Reviewed;
 use reviewed::is_document;
+pub(in crate::lean) use rounds::next_round;
+pub use rounds::{FixRounds, ROUND, rounds};
 pub use scope::*;
 pub(in crate::lean) use security::UPGRADE_CHECKS;
 pub use size::{SizeReview, measure_sizes, size_review};

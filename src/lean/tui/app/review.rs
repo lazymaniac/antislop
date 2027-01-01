@@ -176,7 +176,7 @@ impl App {
             } => self.send_marks(request, ids, marked),
             Act::Stop => self.ask_review(stop),
             Act::Continue => self.ask_review(resume),
-            Act::PreviewFix { .. } | Act::Fix { .. } => self.send_fix_request(act),
+            Act::PreviewFix { .. } | Act::Fix { .. } | Act::Rounds(_) => self.send_fix_request(act),
             Act::ChooseFixAgents => self.open_fix_agents(),
             Act::OpenFix(session) => self.open_fix_session(session),
         }

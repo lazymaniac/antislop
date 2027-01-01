@@ -829,6 +829,12 @@ pub(crate) const FIX_DELETED: &str = "the fix session was deleted";
 pub(crate) const FIX_STOPPED: &str =
     "the plan stopped before it was done; cancel the work of its session to release the finding";
 
+// core/code_review/rounds.rs
+pub(crate) const ROUNDS_DONE: &str =
+    "Every marked finding went through a fix. The Fix tab of the code review lists what is left.";
+pub(crate) const ROUNDS_LEFT: &str = "Fixing in rounds ended: the code of the findings that are \
+     still marked is not on the branch where a fix starts.";
+
 // core/code_review/fix.rs
 pub(crate) const REPLACED_BY_FIX: &str = "replaced by a fix of review findings";
 

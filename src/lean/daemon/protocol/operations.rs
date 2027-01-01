@@ -600,6 +600,13 @@ operations! {
         token: String,
         agents: crate::lean::tasks::AgentSet,
     },
+    // Fixes the marked findings in rounds from now on; null ends that.
+    regular Conversation(ConversationRequest) SetFixRounds {
+        conversation: String,
+        #[serde(default)]
+        operation_id: Option<String>,
+        rounds: Option<crate::lean::code_review::FixRounds>,
+    },
     // The user's answer to the offer to review the whole project.
     regular Conversation(ConversationRequest) AnswerReviewOffer {
         conversation: String,

@@ -141,9 +141,11 @@ fn fix_keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {
     let mut keys = recheck_keys(screen, paused);
     keys.extend(cursor_keys(screen));
     let rows = &screen.findings.listing.rows;
-    if rows.iter().any(|row| screen.findings.marks.shown(row)) && screen.fix_agents().is_some() {
+    let marked = rows.iter().any(|row| screen.findings.marks.shown(row));
+    if marked && screen.fix_agents().is_some() && screen.fix_rounds().is_none() {
         keys.push("t agents");
     }
+    keys.extend(rounds_keys(screen));
     if rows.iter().any(|row| row.fix.is_some()) {
         keys.push("p show the fix");
     }
@@ -155,11 +157,29 @@ fn fix_keys(screen: &ReviewScreen, paused: bool) -> Vec<&'static str> {
     keys
 }
 
+/// Who approves the plans of rounds, and the end of rounds that run.
+fn rounds_keys(screen: &ReviewScreen) -> Vec<&'static str> {
+    let running = screen.fix_rounds().is_some();
+    if !running && !matches!(screen.fix_button(), FixButton::Queue(_)) {
+        return Vec::new();
+    }
+    let plans = match screen.accepts_plans() {
+        true => "a plans: reviewer approves",
+        false => "a plans: you approve",
+    };
+    let end = running.then_some("x end the rounds");
+    [plans].into_iter().chain(end).collect()
+}
+
 /// What Enter and Space do where the cursor is.
 fn cursor_keys(screen: &ReviewScreen) -> Vec<&'static str> {
     let Some(finding) = screen.finding_at_cursor() else {
-        let offered = matches!(screen.fix_button(), FixButton::Offer(_));
-        return offered.then_some("enter create plan").into_iter().collect();
+        let enter = match screen.fix_button() {
+            FixButton::Offer(_) => Some("enter create plan"),
+            FixButton::Queue(_) => Some("enter start the rounds"),
+            _ => screen.bulk_at_cursor().map(|_| "enter mark these"),
+        };
+        return enter.into_iter().collect();
     };
     let space = space_key(screen, finding);
     ["enter detail"].into_iter().chain(space).collect()

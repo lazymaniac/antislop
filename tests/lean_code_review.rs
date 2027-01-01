@@ -29,6 +29,8 @@ mod project;
 mod recheck;
 #[path = "lean_code_review/recheck_run.rs"]
 mod recheck_run;
+#[path = "lean_code_review/rounds.rs"]
+mod rounds;
 #[path = "lean_code_review/runner.rs"]
 mod runner;
 #[path = "lean_code_review/security.rs"]

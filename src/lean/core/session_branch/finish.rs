@@ -200,6 +200,7 @@ impl Core {
             }
         }
         self.recheck_ended_fixes();
+        self.advance_fix_rounds();
     }
 
     /// Finishes the session under its lease, unless work arrived meanwhile.

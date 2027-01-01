@@ -66,10 +66,12 @@ impl Core {
         }
     }
 
-    /// Releases the findings of the fix a cancelled session works on. A forced
-    /// shutdown cancels every session, which is no cancel of the user.
+    /// Releases the findings of the fix a cancelled session works on and starts
+    /// no further round. A forced shutdown cancels every session, which is no
+    /// cancel of the user.
     pub(in crate::lean) fn release_cancelled_fix(&self, session: &str) {
         if !self.fenced() {
+            self.end_cancelled_rounds(session);
             self.note_fix_step(session, FixStep::Cancelled);
         }
     }

@@ -85,6 +85,7 @@ pub(super) fn review(core: &Core, review: &CodeReview) -> Result<Value> {
         "skipped": skipped,
         "unreadable": unreadable,
         "marked": marked,
+        "rounds": core.store.fix_rounds(&review.id)?,
         "revision": review.revision,
     }))
 }

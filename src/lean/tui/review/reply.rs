@@ -2,7 +2,7 @@
 
 use super::findings::{FindingText, Page};
 use crate::lean::code_review::{
-    Check, CheckStatus, Choices, Offered, Scope, Source, Suggestions, Topic,
+    Check, CheckStatus, Choices, FixRounds, Offered, Scope, Source, Suggestions, Topic,
 };
 use crate::lean::store::{PartKind, PartState, ReviewState};
 use serde::Deserialize;
@@ -64,6 +64,9 @@ pub struct ReviewInfo {
     /// Parts that a continue would run.
     pub missing: u64,
     pub marked: u64,
+    /// How its marked findings are fixed in rounds, while they are.
+    #[serde(default)]
+    pub rounds: Option<FixRounds>,
     /// Raised by every change of the review.
     #[serde(default)]
     pub revision: u64,
@@ -285,4 +288,6 @@ pub enum FixReply {
     },
     /// The session that plans the fix, or why none was made.
     Started(Result<String, Failure>),
+    /// What became of a change of the rounds.
+    Rounds(Result<(), String>),
 }

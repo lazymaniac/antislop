@@ -1,6 +1,7 @@
 //! Whether the code of a marked finding is still where a fix starts, the local
 //! `main` or the session's branch: there, only in the working tree, or nowhere.
 
+use super::rounds::{fixable, rounds};
 use super::{Check, NewFinding, Origin, Recommendation, recommend};
 use crate::hash;
 use crate::lean::store::ReviewFinding;
@@ -50,6 +51,8 @@ pub struct FixPreview {
     pub findings: Vec<PreviewedFinding>,
     /// How many of the findings go into the fix.
     pub fixes: usize,
+    /// In how many rounds they can be fixed one after another.
+    pub rounds: usize,
     pub recommendation: Option<Recommendation>,
     /// The branch the fix starts from.
     pub start: String,
@@ -86,13 +89,15 @@ pub struct File {
 pub struct Version {
     /// The files of the findings, by path.
     pub files: HashMap<String, File>,
-    /// What the size rules report in these files.
+    /// What the size rules report in those that changed since the review.
     pub sizes: Vec<NewFinding>,
 }
 
 /// The reviewed snapshot, the commit a fix starts from and the working tree.
 pub struct Versions {
     pub reviewed: Version,
+    /// Where the session branch left `main`, when a fix starts from its work.
+    pub fork: Option<Version>,
     pub start: Version,
     pub work: Version,
 }
@@ -118,10 +123,10 @@ pub fn fix_preview(
         freshness: versions.freshness(finding),
     };
     let findings: Vec<PreviewedFinding> = marked.iter().map(judge).collect();
-    let taken = findings.iter().filter(|found| found.freshness.fixable());
-    let fixes = taken.count();
+    let taken = fixable(marked, &findings);
     FixPreview {
-        fixes,
+        fixes: taken.len(),
+        rounds: rounds(&taken).len(),
         findings,
         recommendation: recommendation(marked, inventory),
         start: start.branch.to_owned(),
@@ -130,8 +135,12 @@ pub fn fix_preview(
     }
 }
 
-fn recommendation(marked: &[ReviewFinding], inventory: &[Check]) -> Option<Recommendation> {
-    let sourced = marked.iter().filter_map(|finding| {
+/// The agents a fix of these findings needs.
+pub(in crate::lean) fn recommendation<'a>(
+    findings: impl IntoIterator<Item = &'a ReviewFinding>,
+    inventory: &[Check],
+) -> Option<Recommendation> {
+    let sourced = findings.into_iter().filter_map(|finding| {
         let check = inventory.iter().find(|check| check.id == finding.check)?;
         Some((check.source, finding.path.as_deref()))
     });
@@ -157,7 +166,8 @@ impl Versions {
             return Freshness::Ready { line };
         }
         let work = self.find(&self.work, finding, path);
-        if start != Found::Repeated && matches!(work, Found::At(_)) {
+        let in_work = matches!(work, Found::At(_));
+        if start != Found::Repeated && in_work && !self.changed_by_session(finding, path) {
             return Freshness::NotOnMain;
         }
         let gone = !self.start.files.contains_key(path) && !self.work.files.contains_key(path);
@@ -169,23 +179,33 @@ impl Versions {
         Freshness::Outdated { reason }
     }
 
+    /// Whether code that is not at the start was there before the work of the
+    /// session, such as that of an earlier fix.
+    fn changed_by_session(&self, finding: &ReviewFinding, path: &str) -> bool {
+        let fork = self.fork.as_ref();
+        fork.is_some_and(|fork| self.find(fork, finding, path) != Found::Nowhere)
+    }
+
     fn find(&self, version: &Version, finding: &ReviewFinding, path: &str) -> Found {
-        if finding.origin == Origin::Measured {
-            return version.measured(finding);
-        }
         let Some(file) = version.files.get(path) else {
             return Found::Nowhere;
         };
-        let reviewed = self.reviewed.files.get(path);
-        if reviewed.is_some_and(|reviewed| reviewed.blob == file.blob) {
+        if self.reviewed.blob(path) == Some(&file.blob) {
             return Found::At(finding.line);
         }
+        if finding.origin == Origin::Measured {
+            return version.measured(finding);
+        }
         let text = file.text.as_deref().unwrap_or_default();
-        found_once(&excerpt(reviewed, finding), text)
+        found_once(&excerpt(self.reviewed.files.get(path), finding), text)
     }
 }
 
 impl Version {
+    pub(in crate::lean) fn blob(&self, path: &str) -> Option<&str> {
+        self.files.get(path).map(|file| file.blob.as_str())
+    }
+
     fn measured(&self, finding: &ReviewFinding) -> Found {
         let line = closest_size_line(&self.sizes, finding);
         line.map_or(Found::Nowhere, |line| Found::At(Some(line)))
@@ -228,3 +248,6 @@ fn found_once(excerpt: &[&str], text: &str) -> Found {
         (None, _) => Found::Nowhere,
     }
 }
+
+#[cfg(test)]
+mod tests;

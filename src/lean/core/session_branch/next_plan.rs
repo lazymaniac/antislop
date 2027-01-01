@@ -9,6 +9,8 @@ pub(in crate::lean::core) struct PlanStart {
     pub commit: String,
     /// `main` or the session branch.
     pub branch: String,
+    /// The commit of `main`.
+    pub main: String,
 }
 
 /// The branch of a session and its commit.
@@ -33,10 +35,12 @@ impl Core {
             Some(line) => PlanStart {
                 commit: line.tip,
                 branch: line.branch,
+                main,
             },
             None => PlanStart {
-                commit: main,
+                commit: main.clone(),
                 branch: MAIN.into(),
+                main,
             },
         })
     }

@@ -87,6 +87,7 @@ fn changed_review(request: &ConversationRequest) -> Option<&String> {
         | C::ChooseForCodeReview { conversation, .. }
         | C::MarkFindings { conversation, .. }
         | C::FixFindings { conversation, .. }
+        | C::SetFixRounds { conversation, .. }
         | C::AnswerReviewOffer { conversation, .. } => Some(conversation),
         _ => None,
     }

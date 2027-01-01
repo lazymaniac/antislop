@@ -1,11 +1,16 @@
 //! The Fix tab: what a fix of the marked findings would take, and how far the
 //! fixes that were started are. It talks to no daemon and draws nothing.
 
+mod bulk;
+mod button;
 mod keys;
 mod lines;
 mod replies;
+mod rounds;
 
-pub use lines::{Counts, FixButton, FixLine, Totals};
+pub use bulk::Bulk;
+pub use button::FixButton;
+pub use lines::{Counts, FixLine, Totals};
 
 use super::findings::{Detail, Finding};
 use super::{Act, FixCheck, ReviewScreen, Tab};
@@ -77,6 +82,7 @@ pub enum Confirm {
 pub enum Cursor {
     #[default]
     Button,
+    Bulk(Bulk),
     Finding(String),
 }
 
@@ -85,6 +91,8 @@ pub struct FixTab {
     pub preview: PreviewState,
     /// The agents the user chose; the recommended ones until then.
     agents: Option<AgentSet>,
+    /// Whether the plans of the next rounds start without the user.
+    accept_plans: bool,
     pub confirm: Confirm,
     cursor: Cursor,
     /// The line of the cursor.
@@ -119,7 +127,13 @@ impl ReviewScreen {
     /// The agents a confirmation would be sent with.
     pub fn fix_agents(&self) -> Option<AgentSet> {
         let advised = || self.advice().map(|advice| advice.agents.clone());
-        self.fix.agents.clone().or_else(advised)
+        let running = self.fix_rounds().and_then(|rounds| rounds.agents.clone());
+        running.or_else(|| self.fix.agents.clone()).or_else(advised)
+    }
+
+    /// Whether the user chose the agents of the next fix.
+    pub fn chose_fix_agents(&self) -> bool {
+        self.fix.agents.is_some()
     }
 
     /// Only for the next fix.
@@ -145,7 +159,7 @@ impl ReviewScreen {
 
     /// Whether a fix in the session of the review is not finished. One at a
     /// time runs there.
-    fn fix_running(&self) -> bool {
+    pub fn fix_running(&self) -> bool {
         let mut rows = self.findings.listing.rows.iter();
         rows.any(|row| {
             let fix = row.fix.as_ref();

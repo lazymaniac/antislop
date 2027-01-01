@@ -112,6 +112,11 @@ impl ConversationRequest {
                 operation_id,
                 ..
             } => (conversation, operation_id, "fix_findings"),
+            Self::SetFixRounds {
+                conversation,
+                operation_id,
+                ..
+            } => (conversation, operation_id, "set_fix_rounds"),
             Self::MarkFindings {
                 conversation,
                 operation_id,

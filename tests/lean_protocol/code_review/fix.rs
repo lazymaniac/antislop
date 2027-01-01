@@ -49,3 +49,23 @@ fn a_repeated_fix_stays_in_the_session_whose_agents_can_still_change() {
         [json!(["testing"]), json!(["options"])]
     );
 }
+
+#[test]
+fn rounds_are_part_of_the_review_until_they_are_ended() {
+    let screen = Screen::held();
+    let conversation = screen.session();
+    start(&screen, &conversation);
+    let rounds = || {
+        let review = screen.ok(json!({"op":"code_review","conversation":conversation}));
+        review["rounds"].clone()
+    };
+    assert_eq!(rounds(), Value::Null);
+    let wanted = json!({"agents":["testing"],"accept_plans":true});
+
+    screen.ok(json!({"op":"pause","conversation":conversation,"paused":true}));
+    screen.ok(json!({"op":"set_fix_rounds","conversation":conversation,"rounds":wanted}));
+    assert_eq!(rounds(), wanted);
+
+    screen.ok(json!({"op":"set_fix_rounds","conversation":conversation,"rounds":null}));
+    assert_eq!(rounds(), Value::Null);
+}
