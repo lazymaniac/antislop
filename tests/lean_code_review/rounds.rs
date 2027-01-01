@@ -124,15 +124,16 @@ fn a_later_round_waits_for_a_plan_the_user_has_not_finished() {
     let fixture = Fixture::new(solved());
     let (core, session) = (&fixture.project.core, &fixture.project.conversation);
     mark_others(&fixture, false);
+    // The first round stays open until the plan is there and more is marked.
+    fixture.set(".hold-recheck", "");
     start(&fixture, true);
-    fixture.settled_as(JUDGED, Outcome::Fixed);
+    common::wait_until("the first fix is checked", || fixture.rechecks() == 1);
     let task = json!({"id": "a", "title": "a", "goal": "a", "kind": "analysis",
         "change_kind": "none", "acceptance_criteria": [{"id": "C1", "text": "checked"}]});
-    core.pause(session, true).unwrap();
     core.store.add_plan(session, &[task]).unwrap();
     mark_others(&fixture, true);
-    start(&fixture, true);
-    core.pause(session, false).unwrap();
+    fixture.unset(".hold-recheck");
+    fixture.settled_as(JUDGED, Outcome::Fixed);
 
     thread::sleep(A_FEW_LOOKS);
     assert_eq!(starts(&fixture), 1);
