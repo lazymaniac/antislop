@@ -129,6 +129,8 @@ fn run_merge_tree(
             "merge-tree",
             "--write-tree",
             "--name-only",
+            // Otherwise Git quotes the names that are not plain ASCII.
+            "-z",
             &merge_base,
             onto,
             change,
@@ -139,8 +141,9 @@ fn run_merge_tree(
 fn merge_tree_result(stdout: &[u8]) -> Result<String> {
     std::str::from_utf8(stdout)
         .map_err(|error| Error::Invalid(format!("git merge-tree: {error}")))?
-        .lines()
+        .split('\0')
         .next()
+        .filter(|tree| !tree.is_empty())
         .map(str::to_owned)
         .ok_or_else(|| Error::Invalid("git merge-tree returned no tree".into()))
 }
@@ -154,20 +157,27 @@ fn conflict_result(
         return None;
     }
     let conflicts = String::from_utf8_lossy(&check.stdout)
-        .lines()
+        .split('\0')
         .skip(1)
-        .take_while(|line| !line.is_empty())
+        .take_while(|path| !path.is_empty())
         .filter(|path| target.contains(&path.to_string()))
         .map(str::to_owned)
         .collect::<Vec<_>>();
     if conflicts.is_empty() {
         return None;
     }
-    Some(if conflicts.iter().any(|path| dirty.contains(path)) {
+    Some(if conflicts.iter().any(|path| is_dirty(path, dirty)) {
         Integration::UserEdits(conflicts)
     } else {
         Integration::Conflict(conflicts)
     })
+}
+
+/// `uncommitted` names a new directory instead of the files in it.
+fn is_dirty(path: &str, dirty: &[String]) -> bool {
+    dirty
+        .iter()
+        .any(|entry| path == entry || entry.ends_with('/') && path.starts_with(entry.as_str()))
 }
 
 fn can_cherry_pick(

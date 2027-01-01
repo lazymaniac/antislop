@@ -217,7 +217,8 @@ fn commit_only_paths(dir: &Path, files: &[&str], message: &str) -> Result<()> {
     Ok(())
 }
 
-/// Paths with uncommitted changes, untracked ones included.
+/// Paths with uncommitted changes, untracked ones included. A directory with
+/// nothing but untracked files is one entry that ends in `/`.
 pub fn uncommitted(dir: &Path) -> Result<Vec<String>> {
     // Not `ok()`: trimming would eat the leading space of " M path".
     let status = git(dir, &["status", "--porcelain=v1", "-z", "--no-renames"])?;

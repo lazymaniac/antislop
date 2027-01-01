@@ -809,6 +809,46 @@ mod tests {
     }
 
     #[test]
+    fn a_conflict_is_found_in_a_file_whose_name_git_quotes() {
+        let project = repo();
+        let name = "zażółć \"1\".txt";
+        std::fs::write(project.path().join(name), "one\n").unwrap();
+        commit_all(project.path(), CommitPurpose::TestFixture).unwrap();
+        let (_trees, base, change) = worker_change(project.path(), name, "worker\n");
+        std::fs::write(project.path().join(name), "user\n").unwrap();
+        commit_all(project.path(), CommitPurpose::TestFixture).unwrap();
+        let before = head(project.path()).unwrap();
+        for commit in [false, true] {
+            assert_eq!(
+                integrate(project.path(), &base, &change, commit).unwrap(),
+                Integration::Conflict(vec![name.into()])
+            );
+        }
+        assert_eq!(head(project.path()).unwrap(), before);
+        let kept = std::fs::read_to_string(project.path().join(name)).unwrap();
+        assert_eq!(kept, "user\n");
+    }
+
+    #[test]
+    fn a_file_in_a_new_directory_of_the_user_counts_as_an_edit() {
+        let project = repo();
+        let trees = tempfile::tempdir().unwrap();
+        let worker = trees.path().join("worker");
+        let base = head(project.path()).unwrap();
+        add_worktree(project.path(), &worker, "antislop/new", &base).unwrap();
+        for (root, text) in [(worker.as_path(), "worker\n"), (project.path(), "user\n")] {
+            std::fs::create_dir(root.join("new")).unwrap();
+            std::fs::write(root.join("new/file.txt"), text).unwrap();
+        }
+        commit_all(&worker, CommitPurpose::TestFixture).unwrap();
+        let change = squash(&worker, &base, CommitPurpose::TestFixture).unwrap();
+        assert_eq!(
+            integrate(project.path(), &base, &change, true).unwrap(),
+            Integration::UserEdits(vec!["new/file.txt".into()])
+        );
+    }
+
+    #[test]
     fn user_edits_and_conflicts_leave_the_project_untouched() {
         let project = repo();
         let (_trees, base, change) = worker_change(project.path(), "a.txt", "worker\n");
