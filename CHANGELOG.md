@@ -108,20 +108,26 @@ one kind of work, and you can switch each of them on or off.
   and the checks of the whole result, connections, compatibility, other work, and
   leftovers. A check that is not met, or that could not be made, rejects the result.
 - antislop takes much less disk space. When a task is approved, the directories
-  it left among its working files, such as copies of the project with their build
-  output, are deleted unless a report cites them by path; loose files stay. The
-  first start also does this for tasks approved earlier. The checkout that runs
-  your project's commands on the code before a task starts over when it grows
-  beyond 30 GB. Every agent also gets a temporary directory of its own, which is
-  deleted when the agent ends. Before, reviewers left copies of the project with
-  their build output in the temporary directory of the system, where nothing
-  deleted them.
+  it left among its working files, such as copies of the project with their
+  build output, are deleted unless a report cites them by path; loose files
+  stay. The first start also does this for tasks approved earlier. The checkout
+  that runs your project's commands starts over when it grows beyond 30 GB.
+  Every agent also gets a temporary directory of its own, which is deleted when
+  the agent ends. Before, reviewers left copies of the project with their build
+  output in the temporary directory of the system, where nothing deleted them.
 - antislop now recognizes Claude Code's "Trust this repository?" dialog, which
   Claude shows in a linked Git worktree, or a subfolder, of a repository it has
   never trusted. Before, agents waited at it and nothing told you. It now
   appears as an approval that names the repository's main folder and, when the
   dialog shows it, the folder the agent was started in. A yes trusts the whole
   repository.
+- The libraries of your project are built once and no longer anew for every task.
+  Your project's commands check all tasks in the same checkout, so each one finds
+  what the one before it has built, and an agent that builds for the first time gets
+  a copy of that. A command that fails there on the code before the task too, for
+  example because only the worker installed the packages it needs, runs in the
+  checkout of the task as before. The copies take no disk space until they change; a
+  file system that cannot do that, such as ext4, gets none.
 - A command of your project can run once at the end of a plan, on what all tasks
   built together, and no longer after every task. Choose it in the settings (`C`,
   page Project, `Enter` on the command). Until then each task runs only the tests of

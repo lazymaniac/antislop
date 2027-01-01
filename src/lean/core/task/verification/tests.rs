@@ -2,6 +2,7 @@ use super::*;
 use std::fs;
 
 mod baseline;
+mod place;
 
 struct Fixture {
     directory: tempfile::TempDir,

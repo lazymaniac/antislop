@@ -1,5 +1,5 @@
-//! The checkout where project checks run on a commit that has none of its own,
-//! such as a task's base or the joined work of a plan. A `git worktree
+//! The checkout where project checks run on any commit: the result of a task, its
+//! base, or the joined work of a plan. A `git worktree
 //! prune` can take its entry away and another worktree can then get the same
 //! one, so what is at its place is decided before any Git command runs there.
 
@@ -17,8 +17,8 @@ use std::ops::Deref;
 /// over, which costs one full build here and in every review that runs.
 const MAX_BYTES: u64 = 30_000_000_000;
 
-/// The baseline, for as long as a check needs it. Agents of a code review copy
-/// its build output, and wait for that until this is dropped.
+/// The baseline, for as long as a check needs it. Agents copy its build output,
+/// and wait for that until this is dropped.
 #[derive(Debug)]
 pub(in crate::lean::core) struct Baseline {
     path: PathBuf,
@@ -65,7 +65,7 @@ impl Core {
         if matches!(found, Found::Nothing) {
             create_directory(directory_of(&path))?;
         }
-        let alone = alone(directory_of(&path))?;
+        let alone = alone(&path)?;
         match found {
             Found::Usable => {
                 git::reset_to_commit(&path, base)?;
@@ -89,8 +89,12 @@ impl Core {
     }
 }
 
-/// Waits until no agent copies the build output, which takes seconds.
-fn alone(directory: &Path) -> Result<File> {
+/// Waits until no agent copies the build output, which takes seconds. An agent
+/// that waits for that holds the baseline itself and comes first: checks follow
+/// each other without a pause, and it would never find one.
+fn alone(baseline: &Path) -> Result<File> {
+    let directory = directory_of(baseline);
+    let _after_agents = File::open(baseline).and_then(|file| file.lock().map(|()| file));
     let locked = File::open(directory).and_then(|file| file.lock().map(|()| file));
     locked.map_err(|error| failed("lock", directory, error))
 }

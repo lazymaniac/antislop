@@ -2,9 +2,11 @@
 //! result, and on what all tasks of a plan built together. A passing result is
 //! kept by Git tree and command, so the same tree is never checked twice.
 mod baseline;
+mod checking;
 
 use crate::lean::process_tree::{self, MARKER};
 use crate::lean::*;
+use checking::{Checking, Listed};
 use rusqlite::OptionalExtension;
 use std::os::unix::process::CommandExt;
 use std::time::Duration;
@@ -81,12 +83,12 @@ impl Step<'_> {
     }
 }
 
-/// The commit to check and where it is checked out.
+/// The commit to check.
 #[derive(Clone, Copy)]
 pub(in crate::lean) struct Subject<'a> {
     pub project: &'a Path,
-    /// Without one the checks run in the checkout of the baselines, which has
-    /// build output already.
+    /// The checkout of whoever made the result, for a command that needs what is
+    /// only there.
     pub worktree: Option<&'a Path>,
     pub base: &'a str,
     pub result: &'a str,
@@ -200,71 +202,38 @@ impl Core {
         cancel: &AtomicBool,
         observe: &dyn Fn(Step<'_>),
     ) -> Result<Option<Report>> {
+        // Checks load the whole machine; two at once only slow each other and
+        // disturb timing-sensitive tests.
+        let Some(_running) = mail::lock_cancellable(&self.locks.verifying, cancel) else {
+            return Ok(None);
+        };
         let Subject {
             project,
             worktree,
             base,
             result,
         } = subject;
-        // Checks load the whole machine; two at once only slow each other and
-        // disturb timing-sensitive tests.
-        let Some(_running) = mail::lock_cancellable(&self.locks.verifying, cancel) else {
-            return Ok(None);
+        let checking = Checking {
+            core: self,
+            subject,
+            tree: git::tree_identity(worktree.unwrap_or(project), result)?,
+            base_tree: git::tree_identity(project, base)?,
+            cancel,
+            observe,
         };
-        let tree = git::tree_identity(worktree.unwrap_or(project), result)?;
-        let base_tree = git::tree_identity(project, base)?;
-        let mut checks = Vec::new();
-        for (index, command) in commands.iter().enumerate() {
-            let announce = |at_base, tree: &str| {
-                observe(Step::Running {
-                    command,
-                    position: index + 1,
-                    total: commands.len(),
-                    at_base,
-                    log: &self.check_log(tree, command),
-                });
-            };
-            let mut check = match self.recorded_check(&tree, command)? {
-                Some(check) if check.passed() => check,
-                _ => {
-                    announce(false, &tree);
-                    let ran = match worktree {
-                        Some(worktree) => self.run_check(&tree, command, worktree, cancel)?,
-                        None => self.run_at((project, result), &tree, command, cancel)?,
-                    };
-                    let Some(check) = ran else { return Ok(None) };
-                    check
-                }
-            };
-            if !check.passed() {
-                let at_base = match self.recorded_check(&base_tree, command)? {
-                    Some(check) => check,
-                    None => {
-                        announce(true, &base_tree);
-                        let ran = self.run_at((project, base), &base_tree, command, cancel)?;
-                        let Some(check) = ran else { return Ok(None) };
-                        check
-                    }
-                };
-                check.base_failure = (!at_base.passed()).then_some(at_base.log);
-            }
-            checks.push(check);
-        }
-        Ok(Some(Report { tree, checks }))
-    }
-
-    /// Runs the command on a commit in the checkout of the baselines. `None`
-    /// means it was cancelled meanwhile.
-    fn run_at(
-        &self,
-        (project, commit): (&Path, &str),
-        tree: &str,
-        command: &str,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Check>> {
-        match self.baseline_checkout(project, commit) {
+        let total = commands.len();
+        let listed = commands.iter().zip(1..).map(|(command, position)| Listed {
+            command,
+            position,
+            total,
+        });
+        match listed.map(|listed| checking.check(listed)).collect() {
+            Ok(checks) => Ok(Some(Report {
+                tree: checking.tree,
+                checks,
+            })),
             Err(Error::Cancelled) => Ok(None),
-            checkout => self.run_check(tree, command, &checkout?, cancel),
+            Err(error) => Err(error),
         }
     }
 

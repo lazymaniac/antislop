@@ -1,4 +1,4 @@
-//! Copies the build output of the baseline into a checkout of a review, where it
+//! Copies the build output of the baseline into the checkout of an agent, where it
 //! spares a build of all the libraries.
 //!
 //! The copies share their disk blocks with the original until one of them
@@ -15,34 +15,57 @@ use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 /// What a copy is called until it is complete.
 const UNFINISHED: &str = ".antislop-copy";
 
-/// A checkout that a review made.
-pub(super) struct ReviewCheckout {
+/// How long the agent of a task waits for the project's own commands. They run
+/// for every task, and a slow one takes longer than a build from nothing.
+const TASK_PATIENCE: Duration = Duration::from_secs(3 * 60);
+
+/// A checkout that antislop made for an agent: of a review, or of a task.
+pub(super) struct AgentCheckout {
     pub checkout: PathBuf,
     /// The state directory it belongs to.
     pub state: PathBuf,
 }
 
-impl ReviewCheckout {
+impl AgentCheckout {
     /// The one around `directory`; `None` for any other directory.
     pub fn around(directory: &Path) -> Option<Self> {
         let checkout = git::ok(directory, &["rev-parse", "--show-toplevel"]).ok()?;
         let checkout = PathBuf::from(checkout);
-        let state = Pin::state_of(&checkout)?.to_path_buf();
+        let state = Pin::state_of(&checkout).or_else(|| state_of_task(&checkout))?;
+        let state = state.to_path_buf();
         Some(Self { checkout, state })
     }
 
+    /// `None` when it is of a task.
     pub fn review(&self) -> Option<&str> {
+        Pin::state_of(&self.checkout)?;
         self.checkout.parent()?.file_name()?.to_str()
+    }
+
+    /// Gives `checkout`, in which a command of this agent runs, the build output
+    /// that it lacks. In a review the project's own commands run only once, so
+    /// its agents wait for their end.
+    pub fn supply(&self, checkout: &Path) -> Result<()> {
+        let patience = self.review().map_or(TASK_PATIENCE, |_| Duration::MAX);
+        give_output(checkout, &self.state, patience)
     }
 }
 
-/// Gives `checkout` the build output that it lacks.
-pub(super) fn give_output(checkout: &Path, state: &Path) -> Result<()> {
+/// The state directory that `checkout` belongs to, if it is of a task.
+fn state_of_task(checkout: &Path) -> Option<&Path> {
+    let tasks = checkout.parent()?;
+    let state = tasks.parent()?;
+    (tasks.file_name()? == "worktrees" && state.join(BASELINE).is_dir()).then_some(state)
+}
+
+/// Copies what `checkout` lacks, unless the project's own commands keep the
+/// baseline for longer than `patience`.
+pub(super) fn give_output(checkout: &Path, state: &Path, patience: Duration) -> Result<()> {
     let baseline = state.join(BASELINE);
     if !baseline.is_dir() {
         return Ok(());
@@ -51,7 +74,12 @@ pub(super) fn give_output(checkout: &Path, state: &Path) -> Result<()> {
     let alone = File::open(checkout)?;
     alone.lock()?;
     let builds_anew = git::ignored(checkout)?.is_empty();
-    let Some(_unchanged) = unchanged(&baseline, builds_anew)? else {
+    let patience = if builds_anew {
+        patience
+    } else {
+        Duration::ZERO
+    };
+    let Some(_unchanged) = unchanged(&baseline, patience)? else {
         return Ok(());
     };
     let mut copied = false;
@@ -62,25 +90,34 @@ pub(super) fn give_output(checkout: &Path, state: &Path) -> Result<()> {
 }
 
 /// Keeps the baseline from changing until the file is dropped. While a project
-/// command runs there, this waits for its end if `wait` is set, and otherwise
-/// returns `None`.
-fn unchanged(baseline: &Path, wait: bool) -> Result<Option<File>> {
+/// command runs there, this waits for its end; `None` if that takes longer than
+/// `patience`.
+fn unchanged(baseline: &Path, patience: Duration) -> Result<Option<File>> {
     let guard = baseline.parent().expect("the baseline has a directory");
     let guard = File::open(guard)?;
+    // Held while this waits, it keeps the next command from starting first.
+    let first = File::open(baseline)?;
+    let started = Instant::now();
     let mut told = false;
-    loop {
-        match guard.try_lock_shared() {
-            Ok(()) => return Ok(Some(guard)),
-            Err(TryLockError::WouldBlock) if !wait => return Ok(None),
-            Err(TryLockError::WouldBlock) => {
-                if !told {
-                    tell("waiting for the project's own commands, whose build output comes here");
-                    told = true;
-                }
-                thread::sleep(WAIT);
-            }
-            Err(TryLockError::Error(error)) => return Err(error.into()),
+    while !(shares(&first)? && shares(&guard)?) {
+        if started.elapsed() >= patience {
+            return Ok(None);
         }
+        if !told {
+            tell("waiting for the project's own commands, whose build output comes here");
+            told = true;
+        }
+        thread::sleep(WAIT);
+    }
+    Ok(Some(guard))
+}
+
+/// Takes the lock together with others that only read, unless it is held alone.
+fn shares(lock: &File) -> Result<bool> {
+    match lock.try_lock_shared() {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(error)) => Err(error.into()),
     }
 }
 

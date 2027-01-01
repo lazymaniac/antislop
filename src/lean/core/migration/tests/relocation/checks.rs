@@ -71,12 +71,16 @@ fn recorded_check_logs_follow_the_renamed_state_directory() {
     let command = format!("echo run >> '{}'; cat data; false", runs.display());
     let run_count = || fs::read_to_string(&runs).unwrap().lines().count();
     verify_after_start(&fixture, &command, subject);
-    assert_eq!(run_count(), 2, "the result and its base");
+    assert_eq!(
+        run_count(),
+        3,
+        "the result, its base, and the worker's checkout"
+    );
     let former = rename_state(&mut fixture);
 
     let report = verify_after_start(&fixture, &command, subject);
 
-    assert_eq!(run_count(), 3, "the base ran again");
+    assert_eq!(run_count(), 4, "the result ran again, its base did not");
     assert_logs_moved(&report, &fixture.state, &former);
 }
 

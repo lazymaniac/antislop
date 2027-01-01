@@ -7,7 +7,7 @@
 //! never moved. One command at a time works in each, and another is made only when
 //! the wait for the first gets too long.
 
-use super::copy::ReviewCheckout;
+use super::copy::AgentCheckout;
 use super::{WAIT, tell};
 use crate::Result;
 use crate::lean::code_review::Pin;
@@ -25,7 +25,7 @@ pub(super) struct Built {
 
 impl Built {
     /// The directory in it that stands for `directory` in the agent's checkout.
-    pub fn directory(&self, own: &ReviewCheckout, directory: &Path) -> PathBuf {
+    pub fn directory(&self, own: &AgentCheckout, directory: &Path) -> PathBuf {
         let inside = directory
             .strip_prefix(&own.checkout)
             .unwrap_or(Path::new(""));
@@ -44,7 +44,7 @@ pub(super) struct Supply {
 /// `None` when the agent has changed something, when a command names the files
 /// of its checkout, or when all that there may be stay taken.
 pub(super) fn take(
-    own: &ReviewCheckout,
+    own: &AgentCheckout,
     command: &[String],
     supply: Supply,
 ) -> Result<Option<Built>> {

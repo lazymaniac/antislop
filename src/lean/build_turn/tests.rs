@@ -9,6 +9,7 @@ use tempfile::TempDir;
 
 const SOON: Duration = Duration::from_secs(30);
 const REVIEWER: &str = "code-reviews/review-1/reviewer-1";
+const WORKER: &str = "worktrees/repair-it-1";
 const BASELINE: &str = "verification/baseline";
 
 fn write(root: &Path, path: &str, text: &str) {
@@ -21,7 +22,8 @@ fn read(root: &Path, path: &str) -> String {
     fs::read_to_string(root.join(path)).unwrap()
 }
 
-/// A state directory with a built baseline and the checkout of a reviewer.
+/// A state directory with a built baseline and the checkouts of a reviewer and of
+/// the worker of a task.
 fn state() -> TempDir {
     let directory = tempfile::tempdir().unwrap();
     let project = directory.path().join("project");
@@ -34,7 +36,7 @@ fn state() -> TempDir {
     write(&project, "src/main.c", "int main;\n");
     run(&["add", "."]);
     run(&["commit", "--quiet", "-m", "first"]);
-    for checkout in [BASELINE, REVIEWER] {
+    for checkout in [BASELINE, REVIEWER, WORKER] {
         let path = directory.path().join(checkout);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         git::add_detached(&project, &path, "HEAD").unwrap();
@@ -49,8 +51,8 @@ fn state() -> TempDir {
 
 /// Gives the checkout around `directory` its build output.
 fn give_output(directory: &Path) -> Result<()> {
-    let own = ReviewCheckout::around(directory).expect("a checkout of a review");
-    copy::give_output(&own.checkout, &own.state)
+    let own = AgentCheckout::around(directory).expect("a checkout of an agent");
+    own.supply(&own.checkout)
 }
 
 /// Whether copies share their disk blocks where the tests run. They do not on
@@ -262,18 +264,64 @@ fn a_command_of_a_review_is_stopped_with_all_it_started_at_its_limit() {
 }
 
 #[test]
-fn only_a_checkout_of_a_review_is_one() {
+fn a_workers_checkout_gets_the_build_output_and_stays_the_place_of_its_commands() {
     let state = state();
-    let own = ReviewCheckout::around(&state.path().join(REVIEWER).join("src")).unwrap();
+    let worker = state.path().join(WORKER);
+    let own = AgentCheckout::around(&worker).unwrap();
+    assert_eq!(runs_in(&own, "make test"), None);
+    if !shares_blocks(&state) {
+        return;
+    }
+    give_output(&worker).unwrap();
+    assert_eq!(read(&worker, "out/deep/library"), "built");
+}
+
+#[test]
+fn a_worker_builds_on_its_own_when_the_projects_commands_take_too_long() {
+    let state = state();
+    let root = state.path().canonicalize().unwrap();
+    let commands = File::open(root.join("verification")).unwrap();
+    commands.lock().unwrap();
+    copy::give_output(&root.join(WORKER), &root, WAIT).unwrap();
+    assert!(!root.join(WORKER).join("out").exists());
+}
+
+#[test]
+fn who_waits_for_the_build_output_comes_before_the_next_command_of_the_project() {
+    let state = state();
+    let root = state.path().canonicalize().unwrap();
+    let commands = File::open(root.join("verification")).unwrap();
+    let next = File::open(root.join(BASELINE)).unwrap();
+    commands.lock().unwrap();
+    thread::scope(|scope| {
+        let waiting = scope.spawn(|| give_output(&root.join(WORKER)).is_ok());
+        let started = Instant::now();
+        while next.try_lock().is_ok() && started.elapsed() < SOON {
+            next.unlock().unwrap();
+            thread::sleep(POLL);
+        }
+        assert!(next.try_lock().is_err());
+        commands.unlock().unwrap();
+        assert_eq!(waiting.join().unwrap(), shares_blocks(&state));
+    });
+    next.try_lock().unwrap();
+}
+
+#[test]
+fn only_a_checkout_of_a_review_or_a_task_is_one() {
+    let state = state();
+    let around = |place: &str| AgentCheckout::around(&state.path().join(place));
+    let own = around(&format!("{REVIEWER}/src")).unwrap();
     assert_eq!(own.review(), Some("review-1"));
+    assert_eq!(around(WORKER).unwrap().review(), None);
     for other in ["project", BASELINE] {
-        assert!(ReviewCheckout::around(&state.path().join(other)).is_none());
+        assert!(around(other).is_none());
     }
 }
 
 /// The state of [`state`] with its commit held for the review, and the checkout
 /// of the agent.
-fn reviewed() -> (TempDir, ReviewCheckout) {
+fn reviewed() -> (TempDir, AgentCheckout) {
     let state = state();
     let project = state.path().join("project");
     let commit = git::head(&project).unwrap();
@@ -284,7 +332,7 @@ fn reviewed() -> (TempDir, ReviewCheckout) {
         review: "review-1",
     };
     pin.keep(&commit).unwrap();
-    let own = ReviewCheckout::around(&root.join(REVIEWER)).unwrap();
+    let own = AgentCheckout::around(&root.join(REVIEWER)).unwrap();
     (state, own)
 }
 
@@ -299,7 +347,7 @@ const AT_ONCE: Supply = Supply {
 };
 
 /// The name of the checkout in which `command` runs, which is given back.
-fn runs_in(own: &ReviewCheckout, command: &str) -> Option<String> {
+fn runs_in(own: &AgentCheckout, command: &str) -> Option<String> {
     let built = built::take(own, &words(command), AT_ONCE).unwrap()?;
     let name = built.checkout.file_name().unwrap();
     Some(name.to_str().unwrap().to_owned())

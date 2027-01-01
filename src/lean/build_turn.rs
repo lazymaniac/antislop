@@ -1,5 +1,4 @@
-//! `antislop __build COMMAND`, by which the agents of a code review build and
-//! test the project.
+//! `antislop __build COMMAND`, by which agents build and test the project.
 //!
 //! Many agents work at the same time, in checkouts of their own. If each built
 //! the whole project there, and all of them at once, the computer would run out
@@ -8,10 +7,10 @@
 //! as a test that hangs, leaves its place to the next one, and takes one again
 //! when it works on.
 //!
-//! The command of an agent that has changed nothing runs in a checkout where the
-//! commit is built already. Only who has changed something builds in the own
-//! checkout, and gets the output of the *baseline* for it, in which antislop runs
-//! the project's own commands.
+//! The command of an agent of a code review that has changed nothing runs in a
+//! checkout where the commit is built already. Who has changed something, and every
+//! agent of a task, builds in the own checkout, and gets the output of the *baseline*
+//! for it, in which antislop runs the project's own commands.
 
 mod built;
 mod copy;
@@ -21,7 +20,7 @@ mod tests;
 use crate::lean::{daemon, paths, process_tree, terminal};
 use crate::{Result, invalid};
 use built::{Built, Supply};
-use copy::ReviewCheckout;
+use copy::AgentCheckout;
 use std::collections::HashMap;
 use std::fs::File;
 use std::os::unix::process::ExitStatusExt;
@@ -88,11 +87,11 @@ struct Prepared {
 }
 
 impl Prepared {
-    /// Has the command of an agent of a review start where it finds its build
-    /// output, and waits for a place.
+    /// Has the command of an agent start where it finds its build output, and
+    /// waits for a place.
     fn new(child: &mut Command, command: &[String]) -> Result<Self> {
         let directory = std::env::current_dir()?;
-        let own = ReviewCheckout::around(&directory);
+        let own = AgentCheckout::around(&directory);
         let built = own.as_ref().and_then(|own| prepare(own, command));
         if let (Some(own), Some(built)) = (&own, &built) {
             let directory = built.directory(own, &directory);
@@ -104,15 +103,15 @@ impl Prepared {
         });
         Ok(Self {
             turn: turn.ok(),
-            limit: own.map(|_| REVIEW_LIMIT),
+            limit: own.and_then(|own| own.review().map(|_| REVIEW_LIMIT)),
             built,
         })
     }
 }
 
-/// Chooses where a command of an agent of a review runs, and puts the build
-/// output there. `None` is the agent's own checkout.
-fn prepare(own: &ReviewCheckout, command: &[String]) -> Option<Built> {
+/// Chooses where a command of an agent runs, and puts the build output there.
+/// `None` is the agent's own checkout.
+fn prepare(own: &AgentCheckout, command: &[String]) -> Option<Built> {
     let supply = Supply {
         most: places(),
         patience: PATIENCE,
@@ -128,7 +127,7 @@ fn prepare(own: &ReviewCheckout, command: &[String]) -> Option<Built> {
         ));
         &built.checkout
     });
-    if let Err(error) = copy::give_output(checkout, &own.state) {
+    if let Err(error) = own.supply(checkout) {
         tell(&format!("no build output was copied: {error}"));
     }
     built
