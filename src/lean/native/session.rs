@@ -1179,7 +1179,7 @@ impl Session {
         let paused = core.store.paused_by_user(&self.conversation)?;
         let mut tracker = readiness.lock().map_err(invalid)?;
         let mut ready = self.ready_unless_gave_up(&mut tracker, paused)?;
-        if ready && self.waits_for_its_command() {
+        if ready && self.may_go_on() {
             tracker.remind_later();
             ready = false;
         }
@@ -1190,13 +1190,18 @@ impl Session {
         Ok(())
     }
 
-    /// Claude can end its answer while a command goes on in the background, and is
-    /// woken by its end. The screen then looks like that of one that is done.
-    fn waits_for_its_command(&self) -> bool {
-        self.spec.provider == ProviderKind::Claude
-            && self.pid().is_some_and(|pid| {
+    /// Whether the CLI can go on by itself though its screen looks like that of one
+    /// that is done. Claude can end its answer while a command goes on in the
+    /// background, and is woken by its end. Codex may show no status row while it
+    /// still prints.
+    fn may_go_on(&self) -> bool {
+        match self.spec.provider {
+            ProviderKind::Claude => self.pid().is_some_and(|pid| {
                 crate::lean::process_tree::runs_a_shell_command(pid.cast_signed())
-            })
+            }),
+            ProviderKind::Codex => terminal::quiet_for(&self.screen) < CODEX_PAUSE,
+            _ => false,
+        }
     }
 
     /// Fails the turn of a CLI that gave up; otherwise whether it is due a

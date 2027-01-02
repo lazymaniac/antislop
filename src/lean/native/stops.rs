@@ -1,7 +1,7 @@
 use crate::config::ProviderKind;
 use std::collections::HashMap;
 
-use super::{reset_time, store};
+use super::{blocks, reset_time, store};
 
 /// A provider-limit line, with its reset when that is a known future instant.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +15,21 @@ impl LimitBlock {
         Self {
             raw_line: raw.to_owned(),
             reset_at_ms: reset_time::next_reset_ms(raw, now_ms),
+        }
+    }
+
+    /// The limit whose message starts at the first of `rows`. Codex wraps its
+    /// own, and the reset stands at the end.
+    fn starting(provider: ProviderKind, rows: &[&str], now_ms: i64) -> Self {
+        let whole = (provider == ProviderKind::Codex)
+            .then(|| blocks::quota_starting(provider, rows))
+            .flatten();
+        let Some(block) = whole.map(|block| block.with_reset_as_of(now_ms)) else {
+            return Self::at(rows[0].trim(), now_ms);
+        };
+        Self {
+            raw_line: block.reason,
+            reset_at_ms: block.resets_at_ms,
         }
     }
 }
@@ -49,7 +64,8 @@ impl StopCause {
 fn screen_stop(provider: ProviderKind, screen: &str) -> Option<StopCause> {
     screen
         .lines()
-        .find_map(|line| line_stop(provider, &normalize(line)))
+        .find_map(|row| row_stop(provider, row))
+        .map(|(_, cause)| cause)
 }
 
 /// Stop lines counted by their text, for telling output printed since a prompt
@@ -58,10 +74,8 @@ pub(crate) type StopLines = HashMap<String, usize>;
 
 pub(crate) fn stop_lines(provider: ProviderKind, screen: &str) -> StopLines {
     let mut counts = StopLines::new();
-    for line in screen.lines().map(normalize) {
-        if line_stop(provider, &line).is_some() {
-            *counts.entry(line).or_default() += 1;
-        }
+    for (line, _) in screen.lines().filter_map(|row| row_stop(provider, row)) {
+        *counts.entry(line).or_default() += 1;
     }
     counts
 }
@@ -80,8 +94,7 @@ pub(crate) fn fresh_stop(
 ) -> Option<StopCause> {
     let shown = tail
         .lines()
-        .map(normalize)
-        .filter_map(|line| line_stop(provider, &line).map(|cause| (line, cause)))
+        .filter_map(|row| row_stop(provider, row))
         .collect::<Vec<_>>();
     if shown.is_empty() {
         return None;
@@ -102,7 +115,7 @@ pub(crate) fn fresh_stop(
 /// Whether the tail shows a provider-limit line at all, fresh or not.
 /// Agent prose and quoted reports do not count, as in `line_stop`.
 pub(crate) fn limit_showing(provider: ProviderKind, tail: &str) -> bool {
-    limits(provider, tail).next().is_some()
+    tail.lines().any(|row| row_limit(provider, row).is_some())
 }
 
 /// The first fresh provider-limit line in `tail`, mirroring `fresh_stop`
@@ -123,7 +136,8 @@ pub(crate) fn fresh_limit(
 }
 
 /// The first limit line in `tail` that `buffer` holds more copies of than
-/// `baseline`, with its reset read at `now_ms`.
+/// `baseline`, with its reset read at `now_ms`. Of its copies the last one is
+/// taken, as those of Codex can name different resets.
 pub(crate) fn limit_beyond(
     provider: ProviderKind,
     tail: &str,
@@ -132,11 +146,16 @@ pub(crate) fn limit_beyond(
     now_ms: i64,
 ) -> Option<LimitBlock> {
     let current = stop_lines(provider, buffer);
-    limits(provider, tail)
-        .find(|(_, line)| {
-            current.get(line).copied().unwrap_or(0) > baseline.get(line).copied().unwrap_or(0)
-        })
-        .map(|(raw, _)| LimitBlock::at(raw, now_ms))
+    let copies = |counts: &StopLines, line: &str| counts.get(line).copied().unwrap_or(0);
+    let rows: Vec<&str> = tail.lines().collect();
+    let fresh = rows
+        .iter()
+        .filter_map(|row| row_limit(provider, row))
+        .find(|line| copies(&current, line) > copies(baseline, line))?;
+    let last = rows
+        .iter()
+        .rposition(|row| row_limit(provider, row).as_ref() == Some(&fresh))?;
+    Some(LimitBlock::starting(provider, &rows[last..], now_ms))
 }
 
 /// The limit line printed last in `buffer`, whether replayed or new.
@@ -145,9 +164,11 @@ pub(crate) fn latest_limit(
     buffer: &str,
     now_ms: i64,
 ) -> Option<LimitBlock> {
-    limits(provider, buffer)
-        .last()
-        .map(|(raw, _)| LimitBlock::at(raw, now_ms))
+    let rows: Vec<&str> = buffer.lines().collect();
+    let last = rows
+        .iter()
+        .rposition(|row| row_limit(provider, row).is_some())?;
+    Some(LimitBlock::starting(provider, &rows[last..], now_ms))
 }
 
 /// Whether the row belongs to a login screen or dialog, by its words alone.
@@ -156,32 +177,54 @@ pub(crate) fn asks_user(provider: ProviderKind, row: &str) -> bool {
     cause.is_some_and(|cause| cause != StopCause::ProviderLimit)
 }
 
-/// Limit lines in `text` as printed, each with its normalized form.
-fn limits(provider: ProviderKind, text: &str) -> impl Iterator<Item = (&str, String)> {
-    text.lines()
-        .map(|raw| (raw.trim(), normalize(raw)))
-        .filter(move |(_, line)| line_stop(provider, line) == Some(StopCause::ProviderLimit))
+/// The text a limit row is counted by.
+fn row_limit(provider: ProviderKind, row: &str) -> Option<String> {
+    row_stop(provider, row)
+        .filter(|(_, cause)| *cause == StopCause::ProviderLimit)
+        .map(|(line, _)| line)
 }
 
+/// What a row stops for, and the text that copies of it are counted by.
+fn row_stop(provider: ProviderKind, row: &str) -> Option<(String, StopCause)> {
+    if provider == ProviderKind::Codex
+        && let Some(start) = codex_limit(row)
+    {
+        return Some((start.to_owned(), StopCause::ProviderLimit));
+    }
+    let line = normalize(row);
+    line_stop(provider, &line).map(|cause| (line, cause))
+}
+
+/// The start of Codex's own limit notice. It stands at the left edge, where what
+/// a tool printed never does, and the rest of it is wrapped anew at each width,
+/// so that a narrower view of an old notice would read like a new one.
+fn codex_limit(row: &str) -> Option<&'static str> {
+    let notice = normalize(row.strip_prefix('■')?);
+    [
+        "you've hit your usage limit",
+        "you have hit your usage limit",
+    ]
+    .into_iter()
+    .find(|start| notice.starts_with(start))
+}
+
+/// A row without its frame or mark. CLIs print either apostrophe.
 fn normalize(line: &str) -> String {
     line.trim()
         .trim_start_matches(['│', '┃', '╭', '╰', '❯', '⎿', '■'])
         .trim()
         .to_ascii_lowercase()
+        .replace('’', "'")
 }
 
 fn line_stop(provider: ProviderKind, line: &str) -> Option<StopCause> {
     let limit = match provider {
         ProviderKind::Claude => {
             line.starts_with("you've hit your 5-hour limit")
-                || line.starts_with("you’ve hit your 5-hour limit")
                 || line.starts_with("you've hit your usage limit")
                 || line.starts_with("you've hit your weekly limit")
         }
-        ProviderKind::Codex => {
-            line.starts_with("you've hit your usage limit")
-                || line.starts_with("you have hit your usage limit")
-        }
+        ProviderKind::Codex => false,
         _ => {
             line.starts_with("error: quota exceeded")
                 || line.starts_with("error: rate limit exceeded")
@@ -255,7 +298,7 @@ pub(crate) fn live_limit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jiff::{Timestamp, ToSpan, tz::TimeZone};
+    use jiff::{Timestamp, ToSpan, civil::Date, civil::date, tz::TimeZone};
     #[test]
     fn operational_limits_are_distinct_from_agent_prose() {
         assert_eq!(
@@ -298,6 +341,60 @@ mod tests {
             screen_stop(ProviderKind::Claude, "Do you want to allow Bash?"),
             Some(StopCause::UnexpectedDialog)
         );
+    }
+
+    const CODEX_LIMIT: &str =
+        include_str!("../../../tests/fixtures/provider_blocks/codex/quota-real-dated-screen.txt");
+
+    #[test]
+    fn codex_limit_is_read_from_its_wrapped_notice() {
+        let codex = ProviderKind::Codex;
+        let at = |day: Date, hour, minute| {
+            let local = day.at(hour, minute, 0, 0).to_zoned(TimeZone::system());
+            local.unwrap().timestamp().as_millisecond()
+        };
+        let printed = at(date(2027, 1, 1), 23, 23);
+        let read = |screen: &str, baseline, now| {
+            limit_beyond(codex, screen, screen, &baseline, now).expect("the notice is a limit")
+        };
+        let limit = read(CODEX_LIMIT, StopLines::new(), printed);
+        assert!(limit.raw_line.starts_with("■ You’ve hit your usage limit."));
+        assert!(limit.raw_line.ends_with("at Jan 2nd, 2027 3:01 AM."));
+        assert_eq!(limit.reset_at_ms, Some(at(date(2027, 1, 2), 3, 1)));
+
+        // Refused again, with the earlier notice still on the screen.
+        let next = CODEX_LIMIT.replace("Jan 2nd, 2027 3:01 AM", "Jan 9th, 2027 8:00 PM");
+        let both = format!("{CODEX_LIMIT}\n{next}");
+        let limit = read(
+            &both,
+            stop_lines(codex, CODEX_LIMIT),
+            at(date(2027, 1, 2), 3, 2),
+        );
+        assert_eq!(limit.reset_at_ms, Some(at(date(2027, 1, 9), 20, 0)));
+    }
+
+    #[test]
+    fn an_old_codex_notice_in_a_narrower_view_is_not_a_new_limit() {
+        let codex = ProviderKind::Codex;
+        let baseline = stop_lines(codex, CODEX_LIMIT);
+        let narrow = CODEX_LIMIT.replace("(https://chatgpt.com/explore/pro), ", "\n");
+        assert_ne!(narrow, CODEX_LIMIT);
+        let fresh = |screen: &str| fresh_stop(codex, screen, Some(&baseline), || screen.to_owned());
+        assert_eq!(fresh(&narrow), None);
+        let again = format!("{narrow}\n{CODEX_LIMIT}");
+        assert_eq!(fresh(&again), Some(StopCause::ProviderLimit));
+    }
+
+    #[test]
+    fn a_codex_notice_that_a_tool_printed_is_not_a_limit() {
+        for text in [
+            "  ■ You’ve hit your usage limit. Try again later.",
+            "  └ ■ You've hit your usage limit. Try again later.",
+            "• You’ve hit your usage limit. Try again later.",
+            "You've hit your usage limit. Try again later.",
+        ] {
+            assert_eq!(screen_stop(ProviderKind::Codex, text), None, "{text}");
+        }
     }
 
     #[test]

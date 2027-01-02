@@ -454,7 +454,7 @@ fn a_foreign_zone_or_an_unparsed_reset_gives_no_time() {
         "soon",
         "Mon 12:00am",
         "Oct 12, 9am",
-        "Jan 3rd, 2027 3:45 PM.",
+        "Jan 3rd 3:45 PM.",
         "14:30",
         "13pm",
         "2:75am",
@@ -466,6 +466,43 @@ fn a_foreign_zone_or_an_unparsed_reset_gives_no_time() {
         assert_eq!(reset_in_zone(&limit(reset), now, ZONE), None, "{reset}");
     }
     assert_eq!(reset_in_zone("Try again in ~180 min.", now, ZONE), None);
+}
+
+#[test]
+fn a_dated_codex_reset_is_read_on_that_day_only() {
+    let now = january_2026_local_ms(15, 23, 0);
+    let read = |time: &str, now| {
+        let message = format!("■ You’ve hit your usage limit. Visit x or try again at {time}.");
+        reset_in_zone(&message, now, ZONE)
+    };
+    let next_week = Some(january_2026_local_ms(22, 3, 1));
+    assert_eq!(read("Jan 22nd, 2026 3:01 AM", now), next_week);
+    assert_eq!(read("Jan 15th, 2026 3:01 AM", now), None);
+    for time in [
+        "Feb 30th, 2026 3:01 AM",
+        "Jam 22nd, 2026 3:01 AM",
+        "Jan 22nd, 2026",
+    ] {
+        assert_eq!(read(time, now), None, "{time}");
+    }
+}
+
+#[test]
+fn a_clock_that_has_just_passed_is_not_taken_for_tomorrow() {
+    let message = "■ You’ve hit your usage limit. Try again at 3:01 AM.";
+    let at = january_2026_local_ms(15, 3, 1);
+    for (seconds, reset) in [
+        (-60, Some(at)),
+        (0, None),
+        (30, None),
+        (600, Some(january_2026_local_ms(16, 3, 1))),
+    ] {
+        assert_eq!(
+            reset_in_zone(message, at + seconds * 1000, ZONE),
+            reset,
+            "{seconds}"
+        );
+    }
 }
 
 #[test]
@@ -504,7 +541,7 @@ fn a_weekly_reset_has_no_five_hour_bound() {
     assert_eq!(
         reset_in_zone(
             "⎿  You've hit your weekly limit · resets 2:30am",
-            january_2026_local_ms(15, 2, 31),
+            january_2026_local_ms(15, 2, 41),
             ZONE
         ),
         Some(january_2026_local_ms(16, 2, 30))
@@ -647,6 +684,7 @@ fn a_time_in_a_server_text_is_not_a_reset() {
 fn only_the_closing_advice_of_a_codex_sentence_with_a_variable_middle_gives_a_reset() {
     let now = january_2026_local_ms(15, 1, 0);
     let at = january_2026_local_ms(15, 15, 45);
+    let next_day = january_2026_local_ms(16, 15, 45);
     for sentence in [
         "Upgrade to Plus,",
         "Visit the usage page,",
@@ -656,7 +694,7 @@ fn only_the_closing_advice_of_a_codex_sentence_with_a_variable_middle_gives_a_re
             for (closing, expected) in [
                 ("try again later.", None),
                 ("try again at 3:45 PM.", Some(at)),
-                ("try again at Jan 3rd, 2027 3:45 PM.", None),
+                ("try again at Jan 16th, 2026 3:45 PM.", Some(next_day)),
             ] {
                 let message =
                     format!("■ You've hit your usage limit. {sentence} {middle} or {closing}");
@@ -674,7 +712,7 @@ fn only_the_closing_advice_of_a_codex_sentence_with_a_variable_middle_gives_a_re
 
 /// The hour and minute each quota sample states; the other quota samples give no
 /// reset time.
-const STATED_RESETS: [(&str, i32, i32); 13] = [
+const STATED_RESETS: [(&str, i32, i32); 14] = [
     ("agy/quota-documented-limit.txt", 18, 0),
     ("claude/quota-documented-again.txt", 2, 30),
     (
@@ -692,7 +730,10 @@ const STATED_RESETS: [(&str, i32, i32); 13] = [
     ("claude/quota-synthetic-weekly-limit-note.txt", 2, 30),
     ("codex/quota-documented-model-limit.txt", 15, 45),
     ("codex/quota-documented-plus.txt", 15, 45),
+    (DATED_SAMPLE, 3, 1),
 ];
+const DATED_SAMPLE: &str = "codex/quota-real-dated-screen.txt";
+const JANUARY_2_2027: i32 = 1 + 366;
 
 #[test]
 fn every_quota_sample_gives_the_reset_it_states() {
@@ -705,7 +746,13 @@ fn every_quota_sample_gives_the_reset_it_states() {
         let at = STATED_RESETS
             .iter()
             .find(|(name, ..)| sample.path.ends_with(name))
-            .map(|&(_, hour, minute)| january_2026_local_ms(15, hour, minute));
+            .map(|&(name, hour, minute)| {
+                let day = match name {
+                    DATED_SAMPLE => JANUARY_2_2027,
+                    _ => 15,
+                };
+                january_2026_local_ms(day, hour, minute)
+            });
         stated += usize::from(at.is_some());
         let now = at.unwrap_or_else(|| january_2026_local_ms(15, 1, 0)) - 3_600_000;
         assert_eq!(

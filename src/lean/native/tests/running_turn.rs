@@ -10,7 +10,7 @@ const MORE: &str = "     and the rest of the file";
 
 /// A turn of a double that shows `worked` while it works, then `idle` at its
 /// prompt until it is reminded, and records its result.
-fn quoting_turn(
+pub(super) fn quoting_turn(
     core: &Arc<Core>,
     root: &Path,
     name: &str,

@@ -99,6 +99,11 @@ pub(super) fn classify(provider: ProviderKind, screen: &str) -> ScreenState {
     {
         return state;
     }
+    if provider == ProviderKind::Codex
+        && let Some(state) = codex_composer(&lines)
+    {
+        return state;
+    }
     // Provider status and animation rows sit beside the input line. Older
     // assistant messages often remain visible above it and are not activity.
     let recent = lines.iter().rev().take(2).copied().collect::<Vec<_>>();
@@ -125,6 +130,26 @@ fn claude_composer(lines: &[&str]) -> Option<ScreenState> {
         return None;
     }
     let works = footer.iter().any(|line| line.contains("esc to interrupt"));
+    Some(match works {
+        true => ScreenState::Working,
+        false => ScreenState::Ready,
+    })
+}
+
+/// What the rows above Codex's empty input line tell, when its own status rows
+/// stand below it. While it works the last marked row above names the key that
+/// interrupts.
+fn codex_composer(lines: &[&str]) -> Option<ScreenState> {
+    let input = lines
+        .iter()
+        .rposition(|line| is_composer(ProviderKind::Codex, line))?;
+    if input + 1 == lines.len() && is_ready_prompt(ProviderKind::Codex, lines[input]) {
+        return None;
+    }
+    let status = lines[..input]
+        .iter()
+        .rfind(|line| line.starts_with(['•', '◦']));
+    let works = status.is_some_and(|line| line.contains("esc to interrupt"));
     Some(match works {
         true => ScreenState::Working,
         false => ScreenState::Ready,
@@ -427,6 +452,24 @@ mod tests {
             }
         }
         assert_eq!(state("· the first of two points"), ScreenState::Unknown);
+    }
+
+    #[test]
+    fn codex_is_judged_by_the_rows_above_its_input_line() {
+        let idle = include_str!(
+            "../../../tests/fixtures/provider_blocks/codex/quota-real-dated-screen.txt"
+        );
+        let composer = "› Ask Codex to do anything";
+        let status = "• Working (1m 41s • esc to interrupt)\n  └ Tip: Use /init.";
+        let works = idle.replace(composer, &format!("{status}\n\n\n{composer}"));
+        let typed = idle.replace(composer, "› my own words");
+        for (screen, state) in [
+            (idle, ScreenState::Ready),
+            (&works, ScreenState::Working),
+            (&typed, ScreenState::Unknown),
+        ] {
+            assert_eq!(classify(ProviderKind::Codex, screen), state, "{screen}");
+        }
     }
 
     #[test]

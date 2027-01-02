@@ -136,7 +136,7 @@ fn a_resumed_planner_request_whose_preparation_fails_is_not_asked_again() {
 fn a_request_waiting_for_a_parked_consultation_holds_nothing() {
     let fixture = fixture(AgentSet::default());
     write_planner_cli(&fixture);
-    let limit = "You've hit your usage limit\n";
+    let limit = "■ You’ve hit your usage limit. Try again later.\n";
     std::fs::write(beside_cli(&fixture, ".refusal"), limit).unwrap();
     std::fs::write(beside_cli(&fixture, ".refuse_times"), "1000000").unwrap();
     let probe = Duration::from_millis(200);

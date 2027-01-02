@@ -69,7 +69,10 @@ impl Session {
     }
 
     pub(super) fn redacted_tail(&self) -> String {
-        self.redacted_rows(SCREEN_LINES)
+        self.redacted_rows(match self.spec.provider {
+            ProviderKind::Codex => CODEX_SCREEN_LINES,
+            _ => SCREEN_LINES,
+        })
     }
 
     fn redacted_rows(&self, count: usize) -> String {

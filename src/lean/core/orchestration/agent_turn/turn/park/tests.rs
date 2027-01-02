@@ -5,7 +5,7 @@ use crate::lean::native::reset_time::ParkTiming;
 use crate::lean::store::parked_turns::ParkStage;
 use crate::lean::{Core, ORCHESTRATOR, QueryExt, SessionPolicy, TurnSetup, store};
 use crate::test_resources::{TestDir, tempdir};
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use serde_json::{Value, json};
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
@@ -249,11 +249,31 @@ fn reset_line() -> String {
 fn provider_limit_parks_and_wakes_at_reset_resuming_same_session() {
     let harness = Harness::new(ProviderKind::Claude);
     harness.refuse(1, &reset_line());
+    assert_wakes_at_reset(&harness);
+}
+
+#[test]
+fn a_codex_limit_wakes_at_the_date_its_wrapped_notice_names() {
+    let harness = codex("parked-session");
+    let reset = Timestamp::now().to_zoned(TimeZone::system());
+    let reset = reset.checked_add(30.hours()).unwrap();
+    let date = reset.strftime("%b %-dth, %Y %-I:%M %p");
+    harness.refuse(
+        1,
+        &format!("■ You’ve hit your usage limit. Upgrade to Pro or\ntry again at {date}."),
+    );
+    assert_wakes_at_reset(&harness);
+}
+
+/// One refused prompt parks the turn, which goes on in the same session once the
+/// reset and its grace are over, and not before.
+fn assert_wakes_at_reset(harness: &Harness) {
     let running = harness.start(ORCHESTRATOR);
     let turn = harness.wait_parked(ORCHESTRATOR);
-    let parked = harness.core.store.parked_turn(&turn).unwrap().unwrap();
-    let reset = parked.reset_at_ms.expect("a parsed reset");
-    let session = parked.identity.clone().expect("a bound session");
+    let parked = || harness.core.store.parked_turn(&turn).unwrap().unwrap();
+    let reset = parked().reset_at_ms.expect("a parsed reset");
+    until("the session is bound", || parked().identity.is_some());
+    let session = parked().identity.unwrap();
     assert!(harness.turn(ORCHESTRATOR).unwrap().error.is_none());
     // Far past the poll interval: a known reset is waited for, not polled.
     std::thread::sleep(Duration::from_secs(1));
@@ -522,7 +542,7 @@ fn codex(rollouts: &str) -> Harness {
     harness.put(".codex_home", home.to_str().unwrap());
     harness.put(".rollouts", rollouts);
     harness.put(".effect", "");
-    harness.refuse(1, "You've hit your usage limit");
+    harness.refuse(1, "■ You’ve hit your usage limit. Try again later.");
     *harness.core.native.park.timing.lock().unwrap() = Some(ParkTiming::new(
         Duration::from_millis(200),
         Duration::from_secs(3),

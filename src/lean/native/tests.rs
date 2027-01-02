@@ -4110,6 +4110,7 @@ mod network;
 mod raw_error;
 use raw_error::assert_raw_errors;
 mod before_prompt;
+mod codex_limit;
 mod printed_dialogs;
 mod running_turn;
 #[test]

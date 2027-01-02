@@ -93,9 +93,10 @@ chain, the last one included. While on:
 A line **starts like a limit** when, after any spaces, box borders and `❯`, `⎿`
 or `■` marks, it begins with one of these, in any letter case:
 
-- Claude: `You've hit your 5-hour limit` (also with `’`),
-  `You've hit your usage limit` or `You've hit your weekly limit`;
-- Codex: `You've hit your usage limit` or `You have hit your usage limit`;
+- Claude: `You've hit your 5-hour limit`, `You've hit your usage limit` or
+  `You've hit your weekly limit`;
+- Codex: `You've hit your usage limit` or `You have hit your usage limit`, here
+  only right after a `■` at the left edge, where what a tool printed never stands;
 - Agy, Gemini, OpenCode and Pi: `Error: quota exceeded`,
   `Error: rate limit exceeded` or `Error: 429`.
 
@@ -106,7 +107,7 @@ so it does not count by itself.
 
 - **Before the next prompt of a kept CLI** the session looks only while the limit
   menu, or a line that starts like a limit and was printed since the last prompt,
-  is among the last 12 rows. The limit then counts when the menu is open, or when
+  is among the last 12 rows, or 24 for Codex. The limit then counts when the menu is open, or when
   the CLI is not working and a recognised limit message is its last output. This
   way a limit printed after a finished result can be noticed. Otherwise the
   prompt is typed, and a real limit then refuses it.
@@ -155,8 +156,7 @@ With a fallback configured, a running turn also ends at an error of the CLI's
 own that no shape matches. The turn fails with that error, followed by the last
 screen lines. The error has no `[provider_…]` marker, no block is stored, there
 is no switch and the CLI is not restarted within the turn. Without this rule such
-a turn would keep running, because no reminder is typed while the CLI shows its
-input box.
+a turn would keep running, with at most a few reminders typed.
 
 Only a line the CLI marks as an error counts:
 
@@ -183,7 +183,7 @@ The turn ends when all of this holds, and still holds about 2 s later:
 - no shape matches the whole of it. A recognised message keeps its block.
 
 No reminder is typed during those 2 s. A turn with a single profile is left as it
-is, reminders included: under the input boxes it keeps running.
+is, reminders included: once those are used up it keeps running.
 
 ## How to read the table
 
@@ -228,8 +228,9 @@ Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
 | quota | Claude | a weekly, 5-hour or plain limit message with `/upgrade …`, `Your admin can …` or one of the two `/usage-credits …` rows above as its second row | May switch; reset time read when stated | synthetic: `claude/quota-synthetic-weekly-limit-note.txt` (this layout was not observed: no recording shows a note below a weekly or 5-hour limit, and a web search found none. The texts are from the Claude Code binary and, for `/upgrade …` and `Your admin can …`, from recorded spend limit screens) |
 | quota | Claude | `⎿` or `∷`, then `Credit balance is too low` or `Credit balance too low · Add funds: https://platform.claude.com/settings/billing` | May switch; no reset time | documented: `claude/quota-documented-credit-balance.txt`, `claude/quota-documented-credit-balance-add-funds.txt` (source: errors page, "Credit balance is too low"; it shows no mark) |
 | quota | Claude | `⎿ Credit balance too low · Add funds: https://platform.claude.com/spending/billing`, the page Claude Code 2.1.358 names on screen | May switch; no reset time | real: `claude/quota-real-credit-balance-screen.txt` (a local fake API answered `400` to a fake API key; the message and the screen are Claude's own) |
-| quota | Codex | `■ You've hit your usage limit.`, alone or with `Try again at …` or `Try again later.`; or with its `Upgrade to`, `Visit` or `To get more access now` sentence and `try again …` | May switch; reset time read when it is today | documented: `codex/quota-documented-plus.txt`, `codex/quota-documented-plain.txt` (source: codex-cli binary) |
-| quota | Codex | `■ You've hit your usage limit for …. Switch to another model now, or try again …` | May switch; reset time read when it is today | documented: `codex/quota-documented-model-limit.txt` (source: codex-cli binary) |
+| quota | Codex | `■ You've hit your usage limit.`, alone or with `Try again at …` or `Try again later.`; or with its `Upgrade to`, `Visit` or `To get more access now` sentence and `try again …` | May switch; reset time read | documented: `codex/quota-documented-plus.txt`, `codex/quota-documented-plain.txt` (source: codex-cli binary) |
+| quota | Codex | `■ You’ve hit your usage limit. Upgrade to …, visit … or try again at Jan 2nd, 2027 3:01 AM.`, as codex-cli 0.180.0 draws it: with `’`, wrapped to the left edge and over an input line without rules | May switch; reset time read | real: `codex/quota-real-dated-screen.txt` |
+| quota | Codex | `■ You've hit your usage limit for …. Switch to another model now, or try again …` | May switch; reset time read | documented: `codex/quota-documented-model-limit.txt` (source: codex-cli binary) |
 | quota | Agy | `You've reached your quota limit.`, optionally `Resets ….` | May switch; reset time read when it is a clock time | documented: `agy/quota-documented-limit.txt` (source: agy binary) |
 | quota | Gemini | `Usage limit reached for ….` (a model name, or `all Pro models`) together with `/model to switch models.` | May switch; no reset time (the dialog states it on another line) | documented: `gemini/quota-documented-dialog.txt` (source: gemini-cli bundle) |
 | quota | OpenCode | `Free usage exceeded, subscribe to Go [retrying … attempt #…]` | May switch; no reset time | documented: `opencode/quota-documented-free-tier.txt` (source: opencode binary) |
@@ -321,8 +322,11 @@ read.
 
 In a limit message, `resets …`, `… automatically at …` and `try again at …` are
 read when they are a clock time (`2:30am`, `3:45 PM`), with no zone or with this
-machine's IANA zone. The next occurrence is used. There is no time for another
-zone, a date or any other form, nor for a 5-hour limit whose next occurrence is
+machine's IANA zone, or such a time after a whole date as Codex prints it for
+another day (`Jan 2nd, 2027 3:01 AM`). Without a date the next occurrence is used.
+There is no time for another zone, a date without its year or any other form. Nor
+is there one for a clock that passed less than 10 min ago, as the reset is due
+now, or for a 5-hour limit whose next occurrence is
 more than 5 h 10 min away: its reset has just passed. A 5-hour limit is one
 named `5-hour limit` or `session limit`, or shown by Claude's
 `Usage limit reached ·` or `Usage limit reached again ·` lines.
@@ -438,8 +442,9 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
   so after 13 minutes, with no final message, so there is no switch. Its
   source retries a failed connection without limit while the feature
   `unbounded_connection_retries` is on, which it is by default.
-- Readiness reminders still look for a bare prompt as the last line, so none
-  is typed while the CLI shows one of the input boxes described above.
+- Readiness reminders of Agy, Gemini and OpenCode still look for a bare prompt as
+  the last line, so none is typed while they show one of the input boxes described
+  above. Codex gets one once it has printed nothing for 5 s.
 - Agy's quota and overload messages, Gemini's dialogs, OpenCode's retry lines
   and the login screens have no leading mark, so agent text that puts such a
   whole message (both lines, where two are required) alone on a line would

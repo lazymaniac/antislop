@@ -47,6 +47,11 @@ const SETTLE: Duration = Duration::from_millis(400);
 /// UI animation must not block a CLI whose MCP tools are already available.
 const SETTLE_LIMIT: Duration = Duration::from_secs(2);
 pub(crate) const SCREEN_LINES: usize = 12;
+/// Codex's status rows below its input line and its wrapped notice above it
+/// take more of a narrow screen.
+const CODEX_SCREEN_LINES: usize = 2 * SCREEN_LINES;
+/// How long Codex must have printed nothing before it counts as done.
+const CODEX_PAUSE: Duration = Duration::from_secs(5);
 /// A dialog can be taller than the lines shown in a failure.
 pub(crate) const APPROVAL_LINES: usize = 40;
 /// How far up the screen the last tool line is looked for.

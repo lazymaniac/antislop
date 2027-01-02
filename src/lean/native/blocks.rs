@@ -121,6 +121,15 @@ pub(super) fn closing_quotas(
     .collect()
 }
 
+/// The quota message whose first row is the first of `rows`.
+pub(super) fn quota_starting(provider: ProviderKind, rows: &[&str]) -> Option<ProviderBlock> {
+    let rows = &rows[..rows.len().min(MOST_ROWS_OF_A_MESSAGE)];
+    let end = rows.iter().position(|row| row.trim().is_empty());
+    matched_blocks(provider, &rows[..end.unwrap_or(rows.len())].join("\n"))
+        .find(|(block, rows)| block.cause == BlockCause::Quota && *rows.start() == 0)
+        .map(|(block, _)| block)
+}
+
 fn matched_blocks(
     provider: ProviderKind,
     fresh_lines: &str,

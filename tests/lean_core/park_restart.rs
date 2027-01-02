@@ -18,7 +18,10 @@ fn limited_project(dir: &Path) {
     std::fs::write(dir.join("settings.toml"), config).unwrap();
     let home = dir.join("codex-home");
     for (suffix, text) in [
-        ("refusal", "You've hit your usage limit\n"),
+        (
+            "refusal",
+            "■ You’ve hit your usage limit. Try again later.\n",
+        ),
         ("refuse_times", "1000000"),
         ("rollouts", "parked-session"),
         ("codex_home", home.to_str().unwrap()),

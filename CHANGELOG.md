@@ -179,6 +179,10 @@ one kind of work, and you can switch each of them on or off.
   was no longer recognized, so that an agent could stand still for hours. One that
   waits for a command of its own is left alone, and nobody is reminded more than
   three times.
+- A Codex agent that stops at its usage limit waits for the reset and then goes on by
+  itself. Its message was not recognized, so that the session stood still until you
+  typed into each agent. The reset is now read with a date too, and an idle Codex is
+  reminded of its open turn again.
 - antislop no longer takes text that an agent shows inside an approval dialog for
   the question of the dialog itself. Such text could make a dialog look like one
   that antislop answers by itself.
