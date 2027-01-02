@@ -94,7 +94,11 @@ fn live(limit: Option<LimitBlock>, evidence: String) -> StartupObservation {
 }
 
 /// The last empty composer in `buffer`, with the stop lines printed above it.
+/// One that stands there while the history is still to come ends nothing.
 fn composer_boundary(provider: ProviderKind, buffer: &str) -> Option<(HistoryBoundary, StopLines)> {
+    if readiness::is_resuming(provider, buffer) {
+        return None;
+    }
     let lines = buffer.lines().collect::<Vec<_>>();
     let at = lines
         .iter()

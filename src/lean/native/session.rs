@@ -540,14 +540,19 @@ impl Session {
     }
 
     fn wait_for_settle(&self, cancel: &AtomicBool) -> Result<()> {
-        let settle_until = Instant::now() + SETTLE_LIMIT;
+        let loaded_by = Instant::now() + LOADING_LIMIT;
+        let mut settle_until = Instant::now() + SETTLE_LIMIT;
         loop {
             if cancel.load(Ordering::SeqCst) {
                 return Err(invalid(mcp::CANCELLED));
             }
+            let loads = Instant::now() < loaded_by && self.is_resuming();
+            if loads {
+                settle_until = Instant::now() + SETTLE_LIMIT;
+            }
             // Decided before the check, so the last check saw the settled screen.
-            let settled =
-                terminal::quiet_for(&self.screen) >= SETTLE || Instant::now() >= settle_until;
+            let quiet = terminal::quiet_for(&self.screen) >= SETTLE;
+            let settled = !loads && (quiet || Instant::now() >= settle_until);
             self.check_alive_for_wait()?;
             self.serve_approval(cancel)?;
             if settled {
@@ -555,6 +560,11 @@ impl Session {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    fn is_resuming(&self) -> bool {
+        let screen = terminal::tail(&self.screen, CODEX_SCREEN_LINES);
+        readiness::is_resuming(self.spec.provider, &screen)
     }
 
     /// Whether the last turn parked on a fresh provider limit.

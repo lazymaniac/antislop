@@ -7,6 +7,17 @@ use jiff::Unit;
 const SCREEN: &str = captured!("codex/quota-real-dated");
 /// How long a turn that does not park is left running.
 const UNNOTICED: Duration = Duration::from_secs(10);
+/// What a resumed Codex shows until it has loaded its conversation.
+const LOADING: &str = "  >_ OpenAI Codex (v0.180.0)
+     ~/project
+
+  Resuming session…
+
+
+› Ask Codex to do anything
+
+  ? for shortcuts
+";
 const PRINTED: &str = "Jan 2nd, 2027 3:01 AM";
 
 /// [`SCREEN`] with a reset that is still to come, and that time.
@@ -59,6 +70,26 @@ fn wrapped(row: &str, width: usize) -> Vec<String> {
         }
     }
     rows
+}
+
+#[test]
+fn an_old_codex_limit_that_is_drawn_late_does_not_park_the_resumed_turn() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let binary = claude_double(dir.path(), None, None);
+    for (suffix, text) in [(".loading", LOADING), (".loaded", SCREEN)] {
+        let mut path = binary.as_os_str().to_owned();
+        path.push(suffix);
+        fs::write(path, text).unwrap();
+    }
+    let mut spec = claude_spec(&core, dir.path(), binary);
+    spec.provider = ProviderKind::Codex;
+    spec.resume = Some("previous-session".into());
+    let session = double_session(&core, "resumed", &spec, false);
+    let running = AtomicBool::new(false);
+    let outcome = session.run_completed(&core.native, "turn-1", "Report", &running);
+    assert_eq!(outcome.unwrap().text, "claude answer");
+    core.native.shutdown().unwrap();
 }
 
 #[test]

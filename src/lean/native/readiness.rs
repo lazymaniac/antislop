@@ -244,6 +244,17 @@ pub(super) fn is_composer(provider: ProviderKind, line: &str) -> bool {
         || (provider == ProviderKind::Codex && line.trim() == "› Ask Codex to do anything")
 }
 
+/// Whether a resumed CLI still loads its conversation. Codex connects to its tools
+/// and takes input before it has drawn that, with any limit it hit then.
+pub(super) fn is_resuming(provider: ProviderKind, screen: &str) -> bool {
+    let mut rows = screen.lines().rev().filter(|row| !row.trim().is_empty());
+    provider == ProviderKind::Codex
+        && rows.any(|row| row.starts_with('›'))
+        && rows
+            .next()
+            .is_some_and(|row| row.trim() == "Resuming session…")
+}
+
 fn is_work_signal(provider: ProviderKind, line: &str) -> bool {
     let text_signal = is_status_label(provider, line);
     let animation = match provider {
@@ -452,6 +463,20 @@ mod tests {
             }
         }
         assert_eq!(state("· the first of two points"), ScreenState::Unknown);
+    }
+
+    #[test]
+    fn codex_loads_its_history_while_that_stands_above_its_input_line() {
+        let codex = ProviderKind::Codex;
+        let loading = "  >_ OpenAI Codex\n\n  Resuming session…\n\n› Ask Codex to do anything";
+        let typed = loading.replace("Ask Codex to do anything", "my words\n  go on");
+        assert!(is_resuming(codex, loading));
+        assert!(is_resuming(codex, &format!("{typed}\n\n  ? for shortcuts")));
+        let quoted = loading.replace("…\n", "…\n• That row means that it loads.\n");
+        for loaded in [&quoted, "› Ask Codex to do anything", "  Resuming session…"] {
+            assert!(!is_resuming(codex, loaded), "{loaded}");
+        }
+        assert!(!is_resuming(ProviderKind::Claude, loading));
     }
 
     #[test]

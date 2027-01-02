@@ -759,6 +759,13 @@ def main():
     with open(here + ".launches", "a") as record:
         record.write(json.dumps({"pid": os.getpid(), "resume": resume, "tools": sorted(tools),
                                  "argv": sys.argv[2:], "watched_alive": watched()}) + "\n")
+    # A resumed Codex connects while it still loads its conversation (`.loading`),
+    # and draws that (`.loaded`) a moment later, before it works on a prompt.
+    if show(".loading"):
+        time.sleep(1.5)
+        sys.stdout.write("\x1b[2J\x1b[H")
+        show(".loaded")
+        time.sleep(0.5)
     buffer = b""
     while True:
         chunk = os.read(fd, 65536)

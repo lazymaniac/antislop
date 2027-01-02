@@ -114,7 +114,9 @@ so it does not count by itself.
 - **Before the first prompt** of a newly started or resumed CLI only an open
   limit menu counts, as any other limit line may be replayed history. A CLI that
   was not resumed also needs a line that starts like a limit among the last 12
-  rows; without one the prompt is typed.
+  rows; without one the prompt is typed. Codex takes input before it has drawn the
+  history, so the prompt waits while `Resuming session…` stands above its input
+  line, for a minute at most. An old limit drawn after the prompt would count.
 - **During a turn** a limit ends the turn when a recognised limit message is the
   last output of a CLI that is not working. Except with Pi, it also ends the turn
   when a line that starts like a limit is among the last 12 rows and either the

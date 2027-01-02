@@ -46,6 +46,8 @@ const IDLE: Duration = Duration::from_secs(10 * 60);
 const SETTLE: Duration = Duration::from_millis(400);
 /// UI animation must not block a CLI whose MCP tools are already available.
 const SETTLE_LIMIT: Duration = Duration::from_secs(2);
+/// How long a resumed CLI may take to load its conversation.
+const LOADING_LIMIT: Duration = Duration::from_secs(60);
 pub(crate) const SCREEN_LINES: usize = 12;
 /// Codex's status rows below its input line and its wrapped notice above it
 /// take more of a narrow screen.
