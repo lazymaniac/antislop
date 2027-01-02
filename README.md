@@ -118,9 +118,18 @@ in public registries and advisory databases.
 
 ## Installation
 
-You need macOS or Linux, Git, at least one of the agent CLIs above, installed and
-logged in, and [Rust](https://rustup.rs) 1.98 or later. `rustc --version` tells which
-one you have, and `rustup update stable` gets the newest.
+You need macOS or Linux, Git, and at least one of the agent CLIs above, installed
+and logged in.
+
+```sh
+brew install lazymaniac/tap/antislop
+```
+
+There are also [binaries](https://github.com/lazymaniac/antislop/releases) for arm64
+and x86_64, each with a `.sha256` next to it. On Linux they need glibc 2.35 or later.
+
+From source you need [Rust](https://rustup.rs) 1.98 or later. `rustc --version` tells
+which one you have, and `rustup update stable` gets the newest.
 
 ```sh
 cargo install --locked --git https://github.com/lazymaniac/antislop
