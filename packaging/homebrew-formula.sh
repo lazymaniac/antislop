@@ -56,7 +56,6 @@ class Antislop < Formula
 
   def install
     bin.install "antislop"
-    pkgshare.install "examples"
   end
 
   test do

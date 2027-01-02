@@ -3,7 +3,7 @@
 Each release lists what changed for people using antislop. Draft a section
 from the commits since the last tag with `packaging/changelog.sh`.
 
-## Unreleased
+## 0.2.0
 
 Before you update from 0.1.0:
 
@@ -349,9 +349,9 @@ one kind of work, and you can switch each of them on or off.
   profile it is started again once. Before, the turn could fail instead.
 - Opening a project waits up to a minute for a daemon that is still starting.
 - Long documents in the TUI are laid out with far fewer disk writes.
-- antislop can run a project's own checks on every committed code result:
-  `[verification] commands = [...]` in `antislop.toml`. Failures go back to the
-  worker in the same round, before any review; the reviewer gets the results for
+- antislop can run a project's own checks on every committed code result. You enter
+  the commands in the settings (`C`, Project). Failures go back to the worker in the
+  same round, before any review; the reviewer gets the results for
   the exact tree under review. A command that already fails on the task's base is
   left to the reviewer. Nothing runs unless commands are configured.
 - Review tools accept harmless extra arguments, say which rounds have a review
@@ -364,11 +364,11 @@ one kind of work, and you can switch each of them on or off.
   nesting up to 3, parameters up to 5, up to 10 branches in a function, no spaces
   at the end of lines. The worker fixes the listed places in the same turn or
   gives a reason, which the reviewer judges (H005). Limits are set in
-  `[code_size]` of `antislop.toml`.
+  the settings (`C`, Project).
 - The model picker's built-in lists match the current CLIs, including Claude
   Opus 5.6 and Sonnet 5.6.
-- Reviewer risk checks can be replaced or disabled per work kind in
-  `[review_risks]` of `antislop.toml`. A task keeps the checks its review
+- Reviewer risk checks can be switched off, or replaced by your own, in the settings
+  (`C`, Checks). A task keeps the checks its review
   started with. The goal, the acceptance criteria and the hygiene checks always
   stay.
 - A code review asked for while a finished session cleans up is refused with
@@ -475,7 +475,6 @@ one kind of work, and you can switch each of them on or off.
 - `antislop doctor` checks the configuration, the state directory and that
   every profile's CLI launches; a plan no longer starts while a CLI it needs
   is missing, and the refusal names the profiles that would launch.
-- `antislop init` writes a starting `antislop.toml` from the CLIs on `PATH`.
 - `--version` prints the build identity.
 - Several terminals can follow one conversation: the first to act on it
   steers, the others watch until they take control from the palette.

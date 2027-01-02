@@ -1,12 +1,14 @@
 """The packaging scripts, with a stand-in for `gh`; run with
 python3 -B tests/test_packaging.py."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 
-PACKAGING = Path(__file__).resolve().parents[1] / 'packaging'
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGING = ROOT / 'packaging'
 TARGETS = ('aarch64-apple-darwin', 'x86_64-apple-darwin',
            'aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu')
 # `gh release download TAG --repo REPO --pattern PATTERN --dir DIR`: leaves a
@@ -16,6 +18,35 @@ for target in $TARGETS; do
   echo "sum-of-$target  file" > "$9/antislop-$3-$target.tar.gz.sha256"
 done
 '''
+
+
+class ArchiveTest(unittest.TestCase):
+    """The step of the release workflow that packs the archive, run as it stands."""
+
+    def step(self):
+        lines = (ROOT / '.github/workflows/release.yml').read_text().splitlines()
+        start = lines.index('        run: |', lines.index('      - name: Package')) + 1
+        end = next(at for at in range(start, len(lines)) if not lines[at].startswith(' ' * 10))
+        return '\n'.join(line[10:] for line in lines[start:end]).replace('${{ matrix.target }}', TARGETS[0])
+
+    def test_the_archive_holds_what_the_formula_installs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            archive = subprocess.run(['git', 'archive', 'HEAD'], cwd=ROOT, check=True, capture_output=True).stdout
+            subprocess.run(['tar', '-x', '-C', directory], input=archive, check=True)
+            binary = work / 'target' / TARGETS[0] / 'release' / 'antislop'
+            binary.parent.mkdir(parents=True)
+            binary.write_text('binary')
+            env = dict(os.environ, GITHUB_REF_NAME='v1.2.3')
+            packed = subprocess.run(['bash', '-e', '-c', self.step()], cwd=work, env=env, capture_output=True, text=True)
+            self.assertEqual(packed.returncode, 0, packed.stderr)
+            name = f'antislop-v1.2.3-{TARGETS[0]}'
+            listed = subprocess.run(['tar', '-tzf', f'{name}.tar.gz'], cwd=work, check=True, capture_output=True, text=True)
+            self.assertTrue((work / f'{name}.tar.gz.sha256').is_file())
+        installs = re.findall(r'install "([^"]+)"', (PACKAGING / 'homebrew-formula.sh').read_text())
+        self.assertIn('antislop', installs)
+        for path in installs:
+            self.assertIn(f'{name}/{path}', [line.rstrip('/') for line in listed.stdout.splitlines()])
 
 
 class FormulaTest(unittest.TestCase):
